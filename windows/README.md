@@ -4,6 +4,12 @@ Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm 
 
 The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The .NET UI talks to its own hidden Node process over redirected input and output. A setup file supplies candidate folders. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
+## Windows icon
+
+The compiler embeds `windows/pinbase.ico` directly. Windows uses this resource for the executable, tray and dialogs. The 32-bit ICO contains the Pinbase brand artwork from `pinbase-brand/aktuell`. Use `kachel-klein.svg` at 16, 20, 24, 32, 40 and 48 px and `kachel.svg` at 64, 96, 128 and 256 px. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.
+
+Check the built EXE in Explorer at small and large icon sizes. Firefox on Windows can show its generic executable symbol in the downloads list even when the file has a custom icon.
+
 ## Release
 
 - Use the approved commit for the version in `package.json`. Check the package version against `node device.mjs --version`.

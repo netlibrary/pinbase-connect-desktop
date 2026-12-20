@@ -33,6 +33,7 @@ namespace Pinbase {
         bool stopping;
         string code;
         Form pairing;
+        static readonly Icon ProductIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         static readonly Color Blue = Color.FromArgb(43,98,230);
 
         [STAThread]
@@ -46,6 +47,7 @@ namespace Pinbase {
                     if(test.grants.DropDownItems.Count!=1 || test.grants.DropDownItems[0].Text!=@"C:\Test") return 3;
                     using(var dialog=Dialog("Test","Example","Folder","OK",f=>{})) {
                         if(dialog.Controls.Count!=5 || dialog.Visible) return 4;
+                        if(ProductIcon==null || test.tray.Icon!=ProductIcon || dialog.Icon!=ProductIcon) return 5;
                     }
                 }
                 return 0;
@@ -102,7 +104,7 @@ namespace Pinbase {
             return path;
         }
 
-        ConnectDesktop() {ui.CreateControl();}
+        ConnectDesktop() {ui.CreateControl(); tray.Icon=ProductIcon;}
         ConnectDesktop(string setup) : this() {
             string node=Node();
             string folder=Path.Combine(Root,"1.2.0");
@@ -125,7 +127,6 @@ namespace Pinbase {
                 reload=true; Stop();
             });
             menu.Items.Add(T("Beenden","Quit"),null,(s,e)=>Stop());
-            tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             tray.Text=Product;
             tray.ContextMenuStrip=menu;
             tray.DoubleClick+=(s,e)=> {if (code!=null) ShowCode(); else menu.Show(Cursor.Position);};
@@ -215,7 +216,7 @@ namespace Pinbase {
         }
 
         static Form Dialog(string title,string details,string value,string positive,Action<Form> act) {
-            var f=new Form {Text=Product,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
+            var f=new Form {Text=Product,Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
                 MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(504,300),BackColor=Color.White,
                 Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi,AutoScaleDimensions=new SizeF(96,96)};
             f.Controls.Add(new Label {Left=24,Top=22,Width=456,Height=54,Text=title,UseMnemonic=false,
