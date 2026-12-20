@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tgz
+*.zip
+*.log
+.env*
+*.machine
+*.device
+machine*.json

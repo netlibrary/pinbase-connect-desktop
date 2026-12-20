@@ -1,0 +1,14 @@
+[Unit]
+Description=Pinbase Agent
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/pinbase-agent
+ExecStart=/usr/bin/node device.mjs machine.json --remember
+Restart=on-failure
+RestartSec=20
+UMask=0077
+
+[Install]
+WantedBy=default.target

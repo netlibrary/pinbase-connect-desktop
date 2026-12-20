@@ -1,0 +1,143 @@
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { receiver, readyCodex,validate } from './device.mjs'
+
+const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
+const a=place('a'),b=place('b')
+const config={anchor:a.id,tool:'codex',places:[a,b]}
+const slot = p => ({...p,folder:'remote',grant:randomUUID()})
+test('granted workspaces only, no remote paths, no duplicated clients, revocation and individual close',async ()=>{
+  const started=[], polled=[],closed=[]
+  const one=slot(a),two=slot(b)
+  let enabled=[one]
+  const device=receiver(config,async p=>{
+    started.push(p.folder)
+    return {busy:false,close:()=>closed.push(p.id)}
+  },async (_,opts)=>{
+    const data=JSON.parse(opts.body)
+    if(data.device) return Response.json({enabled})
+    polled.push(data)
+    return Response.json({task:null})
+  })
+  await device.poll('test')
+  assert.deepEqual(started,[a.folder])
+  assert.equal(polled[0].grant,one.grant)
+  assert.equal(polled[0].anchor,a.id)
+  enabled=[one,two,slot(place('unknown'))]
+  await device.poll('test')
+  assert.deepEqual(started,[a.folder,b.folder])
+  enabled=[two]
+  await device.poll('test')
+  assert.deepEqual(closed,[a.id])
+  assert.equal(polled.at(-1).folder,b.folder)
+  enabled=[]
+  await device.poll('test')
+  assert.deepEqual(closed,[a.id,b.id])
+  device.close()
+})
+test('missing agent never dequeues a task',async()=>{
+  const reports=[]
+  const device=receiver(config,async()=>{throw Error('offline')},async (_,opts)=>{
+    const data=JSON.parse(opts.body)
+    reports.push(data)
+    return Response.json({enabled:[slot(a)]})
+  })
+  await device.poll('test')
+  await device.poll('test')
+  assert.equal(reports.length,2)
+  assert.deepEqual(reports[1].problems,[a.id])
+  assert.throws(()=>validate({...config,places:[{...a,folder:'relative'}]}))
+  assert.throws(()=>validate({...config,places:[a,a]}))
+})
+test('Codex readiness requires both Memory tools and never embeds a credential in arguments',async()=>{
+  let closed=false
+  const mock=async(folder,cmd,args)=>{
+    assert.equal(cmd,'codex')
+    assert.equal(folder,a.folder)
+    assert.ok(args.every(arg=>['-c','app-server','--listen','stdio://','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"'].includes(arg) ||
+      /^mcp_servers\.pinbase-memory\.bearer_token_env_var="PINBASE_MEMORY_KEY(_CODEX)?"$/.test(arg)))
+    return {checkWorkspace:async()=>{},memoryReady:async()=>{throw Error('missing')},close:()=>{closed=true}}
+  }
+  await assert.rejects(readyCodex(a.folder,mock),/missing/)
+  assert.equal(closed,true)
+})
+
+test('Windows checks the requested folder and retries only a missing package identity with native isolation', async () => {
+  const calls = []
+  let closed = 0
+  const mock = async (folder, cmd, args) => {
+    assert.equal(folder, a.folder)
+    calls.push(args)
+    return {
+      async checkWorkspace() {
+        if (!args.includes('windows.sandbox=mxc')) throw Error('windows-identity')
+      },
+      memoryReady: async () => true,
+      close() { closed++ }
+    }
+  }
+  const client = await readyCodex(a.folder, mock, 'win32')
+  assert.equal(closed, 1)
+  assert.deepEqual(calls[1], ['-c', 'windows.sandbox=mxc', ...calls[0]])
+  client.close()
+  assert.equal(closed, 2)
+  const blocked = async () => ({
+    checkWorkspace: async () => { throw Error('workspace') },
+    close() { closed++ }
+  })
+  await assert.rejects(readyCodex(a.folder, blocked, 'win32'), /workspace/)
+  assert.equal(closed, 3)
+})
+
+test('interrupted version stays with its original grant until the next successful poll',async()=>{
+  const grant = slot(a), version = randomUUID()
+  const requests = []
+  const dead = { close() {}, offline:false, busy:false }
+  let first = true
+  const device = receiver(config,async()=>first ? dead : {close() {},busy:false},async (_,opts)=>{
+    const data = JSON.parse(opts.body)
+    if(data.device) return Response.json({enabled:[grant]})
+    requests.push(data.failed)
+    if(requests.length === 2) throw Error('offline')
+    return Response.json({task:null})
+  })
+  await device.poll('test')
+  first = false
+  Object.assign(dead,{offline:true,endedVersion:version})
+  await device.poll('test')
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual(requests,[undefined,version,version,undefined])
+  device.close()
+})
+
+test('nur lokal aufgeführte Codex-Arbeitsorte können freigegeben werden',()=>{
+  assert.equal(validate(config).taskApprovals,undefined)
+  assert.deepEqual(validate({...config,taskApprovals:[a.id]}).taskApprovals,[a.id])
+  for(const taskApprovals of [true,'all',[randomUUID()],[a.projectId]]) {
+    assert.throws(()=>validate({...config,taskApprovals}),/taskApprovals/)
+  }
+  assert.throws(()=>validate({...config,tool:'claude',taskApprovals:[a.id]}),/taskApprovals/)
+})
+
+test('version matches package and offline check never starts pairing',async t=>{
+  const {spawnSync}=await import('node:child_process')
+  const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const folder=await mkdtemp(join(tmpdir(),'pinbase-agent-test-'))
+  t.after(()=>rm(folder,{recursive:true,force:true}))
+  const run=(...args)=>spawnSync(process.execPath,['device.mjs',...args],{encoding:'utf8',timeout:4500,windowsHide:true})
+  const {version}=JSON.parse(await readFile('package.json','utf8'))
+  assert.equal(run('--version').stdout.trim(),'Pinbase Agent '+version)
+  const file=join(folder,'machine.json')
+  await writeFile(file,JSON.stringify(config))
+  const check=run(file,'--check')
+  assert.equal(check.status,0)
+  assert.ok(check.stdout.includes(JSON.stringify(a.folder)))
+  assert.doesNotMatch(check.stdout,/Confirm only|Connected/)
+  assert.equal(run(file,'--unknown').status,1)
+  await writeFile(file,JSON.stringify({...config,taskApprovals:[randomUUID()]}))
+  assert.equal(run(file,'--check').status,1)
+})

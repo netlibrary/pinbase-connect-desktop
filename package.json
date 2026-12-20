@@ -1,0 +1,11 @@
+{
+  "name": "@pinbase/agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Receive Pinbase tasks on an approved computer or VM",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "repository": "https://github.com/netlibrary/pinbase-agent",
+  "scripts": { "test": "node --test connect.test.mjs device.test.mjs pinbase-codex.test.mjs" },
+  "files": ["device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "README.de.md", "pinbase-agent.service"]
+}

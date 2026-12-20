@@ -1,0 +1,135 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
+import { hostname, homedir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { spawn } from 'node:child_process'
+import { connectCodex, taskPrompt } from './codex-client.mjs'
+
+const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+export const pairing = (connectionId, token) =>
+  createHash('sha256').update(connectionId + ':' + token).digest('hex').slice(0, 20)
+
+export function delivery(data, projectId) {
+  if (!uuid(projectId) || data?.projectId !== projectId || !uuid(data.id) || !uuid(data.version)
+    || !(data.roleId === null || uuid(data.roleId)) || typeof data.reply !== 'boolean') throw new Error('invalid')
+  const { id, version, roleId, free, repo, number } = data
+  if (free !== true && !(free === false && typeof repo === 'string' && /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo)
+    && Number.isSafeInteger(number) && number > 0)) throw new Error('invalid')
+  return { id, projectId, version, roleId, free, reply: data.reply, delivery: true, ...(free ? {} : { repo, number }) }
+}
+
+// Der lokale Prozess legt Werkzeug und Ordner fest. Vom Dienst kommen ausschließlich Auftragsreferenzen.
+export function claudeClient(cwd, launch = spawn) {
+  let child
+  const sessions = new Map()
+  return {
+    get receiving() { return [...sessions.keys()].slice(-40) },
+    get busy() { return !!child },
+    close() { child?.kill() },
+    async dispatch(input) {
+      if (sessions.get(input.id)?.version === input.version) throw new Error('duplicate')
+      const session = input.reply ? sessions.get(input.id)?.session : randomUUID()
+      if (!session || child) throw new Error('unavailable')
+      const args = ['-p', '--permission-mode', 'default', input.reply ? '--resume' : '--session-id', session]
+      child = launch('claude', args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']})
+      await new Promise((resolve, reject) => {
+        child.once('error', () => { child = null; reject(new Error('claude')) })
+        child.once('exit', status => { child = null; if (status) console.error('Claude Code · check the task in Pinbase') })
+        child.stdin.on('error', reject)
+        child.stdin.end(taskPrompt(input, session), error => {
+          if (error) return reject(error)
+          sessions.set(input.id, {session,version:input.version})
+          resolve()
+        })
+      })
+    }
+  }
+}
+
+export async function receive(client, local, token, fetcher = fetch) {
+  const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
+  const failed = local.failed ?? client.endedVersion
+  const response = await fetcher('https://api.pinbase.app/mcp/computer', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant, busy: client.busy, receiving: client.receiving, failed })
+  })
+  if (response.status === 401) return false
+  if (!response.ok) throw new Error('offline')
+  const { task } = await response.json()
+  if (failed) client.acknowledgeEnd?.(failed)
+  delete local.failed
+  if (task) {
+    const input = delivery(task, projectId)
+    try { await client.dispatch(input) }
+    catch {
+      local.failed = input.version
+      console.error('Pinbase Connect · start failed. Check your agent and task.')
+    }
+  }
+  return true
+}
+
+async function main() {
+  const [projectId, connectionId, tool = 'codex', option] = process.argv.slice(2)
+  if (!uuid(projectId) || !uuid(connectionId) || !['codex','claude'].includes(tool)
+    || ![undefined,'--remember','--forget'].includes(option)) {
+    throw new Error('usage')
+  }
+  const folder = await realpath(process.cwd())
+  const local = { projectId, connectionId, machine: hostname(), folder, tool }
+  const home = join(homedir(), '.pinbase', 'connect')
+  const file = join(home, connectionId + '.device')
+  if (option === '--forget') {
+    await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e })
+    console.log('Local pairing removed. Disconnect this folder in Pinbase Connect too.')
+    return
+  }
+  const stored = await readFile(file, 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e })
+  const token = stored || randomBytes(32).toString('hex')
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('device')
+  const client = tool === 'codex' ? await connectCodex(folder) : claudeClient(folder)
+  const deadline = Date.now() + 600000
+  let paired = !!stored
+  console.log('Pinbase Connect ·', local.machine, '·', folder, '·', tool)
+  if (!paired) console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',
+    pairing(connectionId, token).match(/.{4}/g).join('-'))
+  try {
+    let failures = 0
+    while (!client.offline) {
+      if (!paired && Date.now() >= deadline) { console.error('Pairing expired.'); break }
+      let accepted
+      try {
+        accepted = await receive(client, local, token)
+        failures = 0
+      } catch {
+        if (!failures++) console.error('Pinbase Connect · offline. Retrying…')
+        await delay(Math.min(60000, 5000 * failures))
+        continue
+      }
+      if (!accepted && paired) {
+        console.error('Access denied. Check the workspace or pair again after --forget.')
+        break
+      }
+      if (accepted && !paired) {
+        if (option === '--remember') {
+          await mkdir(home, {recursive:true, mode:0o700})
+          await writeFile(file, token, {mode:0o600, flag:'wx'})
+        }
+        paired = true
+        console.log('Connected. Stop with Ctrl+C.')
+      }
+      await delay(paired ? 12000 : 4000)
+    }
+    while (client.busy && !client.offline) await delay(1000)
+  } finally { client.close() }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(() => {
+    console.error('Check Node 22+, the agent CLI, and your setup. Usage: node connect.mjs PROJECT_ID CONNECTION_ID codex|claude [--remember|--forget]')
+    process.exitCode = 1
+  })
+}

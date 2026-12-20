@@ -1,0 +1,192 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, readFile, realpath, writeFile, unlink } from 'node:fs/promises'
+import { hostname, homedir } from 'node:os'
+import { isAbsolute, join, normalize, parse } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { connectCodex } from './codex-client.mjs'
+import { claudeClient, receive } from './connect.mjs'
+
+const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+export function validate(config) {
+  if (!uuid(config.anchor) || !['codex', 'claude'].includes(config.tool) || !Array.isArray(config.places)
+    || !config.places.some(p => p.id === config.anchor) || new Set(config.places.map(p=>p.id)).size !== config.places.length) throw Error('config')
+  for (const p of config.places) {
+    if (!uuid(p.id) || !uuid(p.projectId) || !isAbsolute(p.folder) || normalize(p.folder) === parse(p.folder).root ||
+      p.folder.split(/[\\/]/).includes('..')) throw Error('folder')
+  }
+  if (config.taskApprovals !== undefined && (config.tool !== 'codex' ||
+      !Array.isArray(config.taskApprovals) || !config.taskApprovals.every(id => config.places.some(p => p.id === id)))) {
+    throw Error('taskApprovals')
+  }
+  return config
+}
+
+export async function readyCodex(folder, connect = connectCodex, platform = process.platform, projectId) {
+  const args = ['app-server','--listen','stdio://']
+  // Nur der Variablenname wird konfiguriert. Codex liest seinen Zugang selbst.
+  const keyName = Object.hasOwn(process.env,'PINBASE_MEMORY_KEY_CODEX') ? 'PINBASE_MEMORY_KEY_CODEX' : null
+  if (projectId && !keyName) throw Error('memory')
+  if (keyName) args.unshift('-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
+    '-c','mcp_servers.pinbase-memory.bearer_token_env_var="'+keyName+'"')
+  let client = await connect(folder, 'codex', args, projectId)
+  try {
+    if (platform === 'win32') {
+      try {
+        await client.checkWorkspace()
+      } catch (e) {
+        if (e.message !== 'windows-identity') throw e
+        client.close()
+        // Nur für diesen Prozess die native Windows-Isolation verwenden.
+        client = await connect(folder, 'codex', ['-c', 'windows.sandbox=mxc', ...args], projectId)
+        await client.checkWorkspace()
+      }
+    }
+    for (let i=0;i<5;i++) {
+      if (await client.memoryReady()) return client
+      await delay(1000)
+    }
+    throw Error('memory')
+  } catch (e) {
+    client.close()
+    throw e
+  }
+}
+
+// Der Dienst wählt ausschließlich Kennungen aus der lokal bestätigten Liste.
+// Werkzeug, Prozessargumente und Arbeitsverzeichnis kommen nie aus der Antwort.
+export function receiver(config, launch, fetcher = fetch) {
+  validate(config)
+  const {anchor,tool,places} = config
+  const machine = hostname()
+  const active = new Map()
+  const problems = new Set()
+  const interrupted = new Map()
+  async function start(p) {
+    const folder = await realpath(p.folder)
+    const canonical = path => {
+      const trimmed=normalize(path).replace(/[\\/]+$/, '')
+      return process.platform==='win32' ? trimmed.toLowerCase() : trimmed
+    }
+    if (canonical(folder)!==canonical(p.folder)) throw Error('folder')
+    const projectId = config.taskApprovals?.includes(p.id) ? p.projectId : undefined
+    return tool==='codex' ? readyCodex(folder, connectCodex, process.platform, projectId) : claudeClient(folder)
+  }
+  return {
+    get busy() { return [...active.values()].some(s=>s.client.busy && !s.client.offline) },
+    close() { for (const {client} of active.values()) client.close() },
+    async poll(token) {
+      const response = await fetcher('https://api.pinbase.app/mcp/computer', {
+        method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
+        headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+        body:JSON.stringify({device:anchor,machine,tool,problems:[...problems]})
+      })
+      if (response.status===401) return false
+      if (!response.ok) throw Error('offline')
+      const {enabled} = await response.json()
+      if (!Array.isArray(enabled)) throw Error('invalid')
+      const approved = places.flatMap(p => {
+        const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
+        return match ? [{...p,grant:match.grant}] : []
+      })
+      for (const [id,{client,local}] of active) {
+        if (client.offline || (!approved.some(p=>p.id===id && p.grant===local.grant) && !client.busy)) {
+          const version = local.failed ?? client.endedVersion
+          if (version && approved.some(p => p.id === id && p.grant === local.grant)) interrupted.set(local.grant,version)
+          client.close()
+          active.delete(id)
+        }
+      }
+      problems.clear()
+      for (const slot of enabled) if (uuid(slot.id) && !approved.some(p=>p.id===slot.id)) problems.add(slot.id)
+      await Promise.all(approved.map(async p => {
+        try {
+          if (!active.has(p.id)) {
+            const client = await (launch || start)(p)
+            active.set(p.id,{client,local:{grant:p.grant,connectionId:p.id,projectId:p.projectId,folder:p.folder,machine,tool,anchor}})
+          }
+          const {client,local} = active.get(p.id)
+          if (interrupted.has(p.grant)) {
+            local.failed = interrupted.get(p.grant)
+            interrupted.delete(p.grant)
+          }
+          if (client.memoryReady && !client.busy && !await client.memoryReady()) {
+            problems.add(p.id)
+            return
+          }
+          if (local.grant!==p.grant || !await receive(client,local,token,fetcher)) problems.add(p.id)
+        } catch { problems.add(p.id) }
+      }))
+      return true
+    }
+  }
+}
+
+async function main() {
+  if (process.argv[2] === '--version') {
+    console.log('Pinbase Agent 1.0.0')
+    return
+  }
+  if (!process.argv[2] || process.argv[2] === '--help') {
+    console.log('node device.mjs machine.json [--check | --remember | --forget]')
+    return
+  }
+  if (process.argv.length > 4 || (process.argv[3] && !['--remember','--forget','--check'].includes(process.argv[3]))) throw Error('usage')
+  const config = validate(JSON.parse((await readFile(process.argv[2],'utf8')).replace(/^\uFEFF/,'')))
+  if (process.argv[3] === '--check') {
+    console.log('Pinbase Agent ·', hostname(), '·', config.tool)
+    for (const p of config.places) {
+      console.log(config.taskApprovals?.includes(p.id) ? '[Pinbase task approval]' : '[workspace]', JSON.stringify(p.folder))
+    }
+    console.log('Configuration format checked. No connection or task started.')
+    if (config.taskApprovals?.length && !Object.hasOwn(process.env, 'PINBASE_MEMORY_KEY_CODEX')) {
+      console.error('Codex task approval requires PINBASE_MEMORY_KEY_CODEX in the agent environment.')
+      process.exitCode = 1
+    }
+    return
+  }
+  const device = receiver(config)
+  const home = join(homedir(),'.pinbase','connect')
+  const file = join(home,config.anchor+'.machine')
+  if (process.argv[3]==='--forget') {
+    await unlink(file).catch(e=>{ if(e.code!=='ENOENT') throw e })
+    console.log('Local pairing removed. Disconnect the computer in Pinbase too.')
+    return
+  }
+  const saved = await readFile(file,'utf8').catch(e=>{ if(e.code!=='ENOENT') throw e })
+  const token = saved || randomBytes(32).toString('hex')
+  if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid')
+  let paired = !!saved
+  const expiry = Date.now()+600000
+  console.log('Pinbase Connect ·', hostname(), '·', config.tool)
+  if (!paired) console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',
+    createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-'))
+  let errors=0
+  try {
+    while (paired || Date.now()<expiry) {
+      let ok
+      try {
+        ok=await device.poll(token)
+        errors=0
+      } catch {
+        if (!errors++) console.error('Pinbase Connect · offline. Retrying…')
+        await delay(Math.min(60000,errors*5000))
+        continue
+      }
+      if (paired && !ok) { console.error('Pinbase Connect · disconnected.'); break }
+      if (!paired && ok) {
+        if (process.argv[3]==='--remember') {
+          await mkdir(home,{recursive:true,mode:0o700})
+          await writeFile(file,token,{flag:'wx',mode:0o600})
+        }
+        paired=true
+        console.log('Connected. Stop with Ctrl+C.')
+      }
+      await delay(paired ? Math.max(10000,config.places.length*1100) : 4000)
+    }
+    while (device.busy) await delay(1000)
+  } finally { device.close() }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(()=>{console.error('Check Node 22+, the local device configuration and folder permissions.');process.exitCode=1})
+}
