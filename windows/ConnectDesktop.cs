@@ -11,13 +11,13 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pinbase Connect Desktop")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Connect Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "device.mjs", "connect.mjs", "codex-client.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -27,11 +27,11 @@ namespace Pinbase {
         readonly ToolStripMenuItem status = new ToolStripMenuItem(Product);
         readonly ToolStripMenuItem grants = new ToolStripMenuItem(T("Lokale Freigaben", "Local approvals"));
         readonly ToolStripMenuItem connect = new ToolStripMenuItem(T("Connect öffnen","Open Connect"));
-        readonly ToolStripMenuItem codeItem = new ToolStripMenuItem(T("Kopplungscode anzeigen", "Show pairing code"));
         readonly Dictionary<string, Form> prompts = new Dictionary<string, Form>();
         readonly Process worker = new Process();
         bool stopping;
-        string code;
+        Label heading, explanation;
+        Button action;
         Form pairing;
         static readonly Icon ProductIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         static readonly Color Blue = Color.FromArgb(43,98,230);
@@ -45,6 +45,10 @@ namespace Pinbase {
                     if(!test.ui.IsHandleCreated) return 2;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.grants.DropDownItems.Count!=1 || test.grants.DropDownItems[0].Text!=@"C:\Test") return 3;
+                    using(var welcome=test.Welcome()) {
+                        if(welcome.Visible || welcome.Controls.Count!=4 || test.action==null) return 6;
+                        foreach(Control c in welcome.Controls) if(c is TextBox) return 7;
+                    }
                     using(var dialog=Dialog("Test","Example","Folder","OK",f=>{})) {
                         if(dialog.Controls.Count!=5 || dialog.Visible) return 4;
                         if(ProductIcon==null || test.tray.Icon!=ProductIcon || dialog.Icon!=ProductIcon) return 5;
@@ -59,36 +63,15 @@ namespace Pinbase {
                 if (!first) { MessageBox.Show(T("Connect läuft bereits im Infobereich.","Connect is running in the system tray."), Product); return 0; }
                 try {
                     do {
-                        string setup = null;
-                        if (!File.Exists(Path.Combine(Root,"machine.json")) || Array.IndexOf(args,"--setup") >= 0) {
-                            using (var picker = new OpenFileDialog()) {
-                                picker.Title=T("Einrichtung aus Pinbase Connect auswählen","Select the setup file downloaded from Pinbase Connect");
-                                picker.Filter="Pinbase Connect|*.pinbase;machine.json";
-                                picker.InitialDirectory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
-                                using (var welcome=Dialog(T("Rechner verbinden","Connect computer"),
-                                    T("Öffne in Pinbase Connect deinen Rechner. Lade unter „Windows · Codex“ die Einrichtungsdatei und wähle sie hier aus.",
-                                      "Open your computer in Pinbase Connect. Under Windows · Codex, download the setup file and select it here."),
-                                    "Pinbase-Connect.pinbase",T("Datei auswählen","Choose file"),f=>{
-                                        if(picker.ShowDialog(f)==DialogResult.OK) f.DialogResult=DialogResult.OK;
-                                    })) {
-                                    var link=new LinkLabel {Left=24,Top=247,Width=123,Text=T("Connect öffnen","Open Connect"),LinkColor=Blue};
-                                    link.LinkClicked+=(s,e)=>Process.Start("https://pinbase.app/app/connect");
-                                    welcome.Controls.Add(link);
-                                    if(welcome.ShowDialog()!=DialogResult.OK) return 0;
-                                    setup=picker.FileName;
-                                }
-                            }
-                        }
-                        using (var app = new ConnectDesktop(setup)) {
+                        using (var app = new ConnectDesktop(true)) {
                             Application.Run(app);
                             if (!app.reload) break;
                         }
-                        args=new[]{"--setup"};
                     } while(true);
                     return 0;
                 } catch {
-                    MessageBox.Show(T("Start fehlgeschlagen. Prüfe die Installation von Node.js 22 oder neuer und die Einrichtungsdatei.",
-                                      "Could not start. Check Node.js 22 or later and your setup file."),Product);
+                    MessageBox.Show(T("Pinbase Connect Desktop konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
+                                      "Pinbase Connect Desktop could not start. Check that Node.js 22 or later is installed."),Product);
                     return 1;
                 }
             }
@@ -105,9 +88,9 @@ namespace Pinbase {
         }
 
         ConnectDesktop() {ui.CreateControl(); tray.Icon=ProductIcon;}
-        ConnectDesktop(string setup) : this() {
+        ConnectDesktop(bool start) : this() {
             string node=Node();
-            string folder=Path.Combine(Root,"1.2.0");
+            string folder=Path.Combine(Root,"1.3.0");
             Directory.CreateDirectory(folder);
             foreach (string m in Modules) {
                 using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
@@ -117,21 +100,13 @@ namespace Pinbase {
             status.Enabled=false;
             menu.Items.Add(connect);
             connect.Click += (s,e)=> Process.Start("https://pinbase.app/app/connect");
-            menu.Items.Add(codeItem);
-            codeItem.Visible=false;
-            codeItem.Click += (s,e)=> ShowCode();
             menu.Items.Add(grants);
-            menu.Items.Add(T("Einrichtung öffnen …","Load setup…"), null,(s,e)=> {
-                if (MessageBox.Show(T("Neue Einrichtung laden? Bestätige die Arbeitsordner anschließend erneut.",
-                    "Load a new setup? You will need to approve the folders again."),Product,MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
-                reload=true; Stop();
-            });
             menu.Items.Add(T("Beenden","Quit"),null,(s,e)=>Stop());
             tray.Text=Product;
             tray.ContextMenuStrip=menu;
-            tray.DoubleClick+=(s,e)=> {if (code!=null) ShowCode(); else menu.Show(Cursor.Position);};
+            tray.DoubleClick+=(s,e)=> {if (pairing!=null) pairing.Activate(); else menu.Show(Cursor.Position);};
             tray.Visible=true;
-            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs"+(setup==null?"":" \""+setup+"\"")) {
+            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs") {
                 WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                 RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
             };
@@ -143,7 +118,7 @@ namespace Pinbase {
             worker.EnableRaisingEvents=true;
             worker.Exited+=(s,e)=> Post(()=> {
                 if(!stopping) {
-                    var retry=MessageBox.Show(T("Verbindung beendet. Einrichtung erneut öffnen?", "Connection ended. Open setup again?"),Product,MessageBoxButtons.YesNo);
+                    var retry=MessageBox.Show(T("Die Verbindung wurde getrennt. Erneut verbinden?", "Disconnected. Connect again?"),Product,MessageBoxButtons.YesNo);
                     reload=retry==DialogResult.Yes;
                 }
                 ExitThread();
@@ -183,11 +158,17 @@ namespace Pinbase {
             if(stopping) return;
             var m=json.Deserialize<Dictionary<string,object>>(line);
             switch((string)m["type"]) {
-                case "code": code=(string)m["code"];codeItem.Visible=true;ShowCode();break;
+                case "welcome": case "retry": case "expired": ShowWelcome((string)m["type"]);break;
+                case "browser":
+                    string link=(string)m["url"];
+                    if(!link.StartsWith("https://pinbase.app/app/connect#desktop/",StringComparison.Ordinal)) break;
+                    ShowWelcome("waiting");
+                    try {Process.Start(link);} catch {ShowWelcome("retry");}
+                    break;
                 case "online":
                     if(status.Text!="Online") Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
                                                       "Computer connected. Manage folder approvals here in the system tray."));
-                    status.Text="Online";code=null;codeItem.Visible=false;
+                    status.Text="Online";
                     if(pairing!=null) pairing.Close();
                     break;
                 case "offline": status.Text="Offline";break;
@@ -234,14 +215,52 @@ namespace Pinbase {
             f.Shown+=(s,e)=>cancel.Focus();
             return f;
         }
-        void ShowCode() {
-            if(pairing!=null) {pairing.Activate();return;}
-            pairing=Dialog(T("Rechner verbinden","Connect computer"),
-                T("Gib diesen Code innerhalb von zehn Minuten nur auf deiner eigenen Connect-Seite ein. Teile ihn nicht im Chat.",
-                  "Enter this code only on your own Connect page within ten minutes. Do not share it in chat."),code,
-                  T("Connect öffnen","Open Connect"),f=>Process.Start("https://pinbase.app/app/connect"));
-            pairing.FormClosed+=(s,e)=>pairing=null;
-            pairing.Show();
+        Form Welcome() {
+            var f=new Form {Text=Product,Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,
+                FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=true,
+                ClientSize=new Size(490,242),BackColor=Color.White,Font=new Font("Segoe UI",10),
+                AutoScaleMode=AutoScaleMode.Dpi,ForeColor=Color.FromArgb(12,30,66)};
+            var logo=new PictureBox {Left=26,Top=27,Width=40,Height=40,SizeMode=PictureBoxSizeMode.Zoom,
+                Image=new Icon(ProductIcon,48,48).ToBitmap()};
+            f.Controls.Add(logo);
+            heading=new Label {Left=80,Top=30,Width=395,Height=44,Font=new Font("Segoe UI",15,FontStyle.Bold)};
+            f.Controls.Add(heading);
+            explanation=new Label {Left=26,Top=86,Width=438,Height=78,Font=new Font("Segoe UI",11),
+                ForeColor=Color.FromArgb(47,64,92)};
+            f.Controls.Add(explanation);
+            action=new Button {Left=26,Top=175,Width=438,Height=42,FlatStyle=FlatStyle.Flat,
+                Font=new Font("Segoe UI",10,FontStyle.Bold),BackColor=Blue,ForeColor=Color.White};
+            action.FlatAppearance.BorderSize=0;
+            action.Click+=(s,e)=>{action.Enabled=false;Send(new {action="connect"});};
+            f.Controls.Add(action);f.AcceptButton=action;
+            f.FormClosed+=(s,e)=>{pairing=null;if(status.Text!="Online") Stop();};
+            UpdateWelcome("welcome");
+            return f;
+        }
+        void ShowWelcome(string state) {
+            if(pairing==null) {pairing=Welcome();pairing.Show();}
+            UpdateWelcome(state);
+            pairing.Activate();
+        }
+        void UpdateWelcome(string state) {
+            bool waiting=state=="waiting";
+            bool retry=state=="retry" || state=="expired";
+            heading.Text=waiting?T("Im Browser bestätigen","Confirm in your browser"):
+                retry?T("Noch nicht verbunden","Not connected yet"):T("Diesen PC verbinden","Connect this PC");
+            explanation.Text=waiting
+                ? T("Bestätige die Verbindung in Pinbase. Dieses Fenster schließt sich danach automatisch.",
+                    "Confirm the connection in Pinbase. This window will close automatically.")
+                : state=="expired"
+                ? T("Die Anfrage ist abgelaufen. Starte die Verbindung noch einmal.",
+                    "The request expired. Start a new connection to try again.")
+                : retry
+                ? T("Pinbase ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.",
+                    "Could not reach Pinbase. Check your internet connection and try again.")
+                : T("Verbinde diesen PC mit deinem Pinbase-Konto. Im Browser bestätigst du die Verbindung. Du entscheidest danach, in welchen Ordnern Codex arbeiten darf.",
+                    "Connect this PC to your Pinbase account. Confirm in your browser, then choose which folders Codex can work in.");
+            action.Text=waiting?T("Browser erneut öffnen","Reopen browser"):
+                retry?T("Erneut versuchen","Try again"):T("Mit Pinbase verbinden","Connect to Pinbase");
+            action.Enabled=true;
         }
         void Ask(Dictionary<string,object> m) {
             string id=(string)m["id"],request=(string)m["request"],folder=(string)m["folder"];

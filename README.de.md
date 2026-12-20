@@ -12,20 +12,21 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 
 ## Windows mit Codex
 
-1. Wähle in [Connect](https://pinbase.app/app/connect) **Rechner verbinden**, deinen PC und den gewünschten Projektordner. Weitere Arbeitsordner findest du unter dem Projektnamen. Eine Freigabe gilt nur für den jeweils angezeigten Arbeitsort.
-2. Lade unter **Windows · Codex** die Anwendung und die Einrichtungsdatei herunter. Die Windows-App setzt Windows 10 oder 11 (x64) und Node.js ab Version 22 im Standardinstallationsordner voraus. Starte `Pinbase-Connect-Desktop.exe` und wähle `Pinbase-Connect.pinbase` aus. Die Datei enthält deine Ordnerliste und erteilt keine lokalen Freigaben.
-3. Gib den Code aus dem Fenster innerhalb von zehn Minuten auf deiner Connect-Seite ein. Im Infobereich lässt sich der Code erneut anzeigen. Beim Wechsel vom bisherigen Helfer beendest du zuerst dessen Prozess nach dem letzten Auftrag. Eine gespeicherte Kopplung wird im selben Benutzerkonto weiterverwendet.
-4. Wähle **Freigeben** beim gewünschten Ordner und bestätige den angezeigten Pfad am PC innerhalb von zwei Minuten. Für einen bisher unbekannten Arbeitsort wählst du den Ordner zusätzlich direkt am Rechner aus. Ein Neustart ist dafür nicht nötig.
-5. Connect prüft die Anmeldung in Codex, den Ordner, den Zugriff auf das Gedächtnis und die lokale Freigabe. Diese Prüfung verbraucht kein KI-Kontingent. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden.
+1. Lade [Pinbase Connect Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v1.3.0/Pinbase-Connect-Desktop.exe) herunter und starte die Anwendung. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner. Beende bei einem Update zuerst den bisherigen Helfer nach dem letzten Auftrag.
+2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
+3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
+4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
 
-**Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du die Freigabe für einen Ordner widerrufen. Bestätige nur eigene Anfragen. Zum Wechsel der Einrichtungsdatei wähle **Einrichtung öffnen**. Danach bestätigst du die gewünschten Ordner erneut. Die lokale Konfiguration liegt unter `%LOCALAPPDATA%\Pinbase\Connect Desktop`. Die App muss laufen, damit Aufträge ankommen.
+**Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du den Zugriff auf einen Ordner widerrufen. Die App muss laufen, damit Aufträge ankommen.
+
+**Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Connect, prüfe den bestätigten Arbeitsort im Gedächtnis. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
 
 ## Agentenchat, Terminal und Server
 
 Für unbeaufsichtigte Codex-Aufträge muss die lokale Freigabe bei der Einrichtung bestätigt sein.
 
 1. Öffne **Connect → Deine Rechner → Rechner verbinden**. Wähle den Rechner, die Ordner und dein Werkzeug. Bei **Agentenchat** prüfst du den Einrichtungstext und fügst ihn auf dem Zielrechner in deinen Chat ein. Bestätige dort die Installation. Für die manuelle Einrichtung folge den Schritten 2 und 3.
-2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.2.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
+2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.3.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
 3. Öffne im entpackten Ordner ein Terminal. Prüfe die Ordner und Freigaben, bevor du den Agenten startest. Zusätzliche Pakete brauchst du nicht.
 
 ```sh

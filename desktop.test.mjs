@@ -8,7 +8,9 @@ import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { importSetup, localDecisions, saveSetup } from './desktop.mjs'
+import { request as httpRequest } from 'node:http'
+import { browserRequest, restorePairing, rememberPairing } from './pairing.mjs'
+import { syncedSetup, importSetup, localDecisions, saveSetup } from './desktop.mjs'
 import { receiver } from './device.mjs'
 
 const place = name => ({id:randomUUID(),projectId:randomUUID(), folder:join(process.cwd(),name)})
@@ -41,22 +43,64 @@ test('Import grants nothing and each explicit decision needs the same live reque
   assert.equal(writes.length,2)
 })
 
+test('The desktop opens the default browser and saves the pairing only after account confirmation', {timeout:14000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connect-first-'))
+  const stub=join(dir,'stub.mjs')
+  const slot={...place('ipc'),folder:dir}
+  writeFileSync(stub,[
+    "import { homedir } from 'node:os'",
+    "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
+    "let count=0",
+    "globalThis.fetch=async(_,options)=>{",
+    "  const report=JSON.parse(options.body)",
+    "  if(report.device!=="+JSON.stringify(slot.id)+" || report.desktop!=='windows') process.exit(6)",
+    "  if(report.discover) return ++count===1 ? new Response(null,{status:401}) : Response.json({places:["+JSON.stringify(slot)+"]})",
+    "  if(report.approved.length!==0) process.exit(7)",
+    "  return Response.json({desktop:'windows',enabled:[]})",
+    "}"
+  ].join('\n'))
+  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
+    env:{HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,SystemRoot:process.env.SystemRoot??''},
+    stdio:['pipe','pipe','ignore'],windowsHide:true
+  })
+  t.after(()=>{child.kill();rmSync(dir,{recursive:true,force:true})})
+  const done=once(child,'exit')
+  const send=action=>child.stdin.write(JSON.stringify({action})+'\n')
+  const events=[]
+  for await(const line of createInterface({input:child.stdout})){
+    if(!line.startsWith('PBC '))continue
+    const event=JSON.parse(line.slice(4))
+    events.push(event.type)
+    if(event.type==='welcome')send('connect')
+    if(event.type==='browser'){
+      const [,port,challenge]=new URL(event.url).hash.split('/')
+      const r=await visit('http://127.0.0.1:'+port+'/pinbase/'+challenge+'/'+slot.id+'/'+'f'.repeat(64))
+      assert.equal(r.status,303)
+      assert.throws(()=>readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json')))
+    }
+    if(event.type==='online')send('stop')
+  }
+  assert.equal((await done)[0],0)
+  assert.deepEqual(events,['welcome','browser','grants','online'])
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
+})
+
 test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or network', {timeout:14000}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),'connect-ipc-'))
-  const setup=join(dir,'setup.pinbase')
   const stub=join(dir,'stub.mjs')
   const slot={...place('ipc'),folder:dir,request:randomUUID(),grant:randomUUID(),expires:new Date(Date.now()+90000).toISOString()}
-  writeFileSync(setup,JSON.stringify({anchor:slot.id,tool:'codex',places:[slot],taskApprovals:[slot.id]}))
+  await rememberPairing({anchor:slot.id,token:'a'.repeat(64)},join(dir,'.pinbase','connect'))
   writeFileSync(stub,[
     "import { homedir } from 'node:os'",
     "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
     "globalThis.fetch=async(_,options)=>{",
     "  const report=JSON.parse(options.body)",
     "  if(!report.device || report.desktop!=='windows') process.exit(6)",
+    "  if(report.discover) return Response.json({places:["+JSON.stringify(slot)+"]})",
     "  return Response.json({desktop:'windows',enabled:["+JSON.stringify(slot)+"]})",
     "}"
   ].join('\n'))
-  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs',setup],{
+  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
     env:{HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,SystemRoot:process.env.SystemRoot??''},
     stdio:['pipe','pipe','ignore'],windowsHide:true
   })
@@ -68,7 +112,7 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   for await (const line of events) {
     if(!line.startsWith('PBC '))continue
     const event=JSON.parse(line.slice(4))
-    if(event.type==='code')code=true
+    if(['code','welcome','retry'].includes(event.type))code=true
     if(event.type==='ask')send({action:'allow',id:slot.id,request:slot.request})
     if(event.type==='grants' && event.items.length) {
       approved=true
@@ -79,7 +123,7 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     }
   }
   assert.equal((await done)[0],0)
-  assert.ok(code && approved && revoked)
+  assert.ok(!code && approved && revoked)
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 
@@ -160,4 +204,58 @@ test('Local persistence is atomic and failed writes do not enable tasks',t=>{
   assert.deepEqual(config.taskApprovals,[])
   saveSetup(file,{...config,taskApprovals:[slot.id]})
   assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).taskApprovals,[slot.id])
+})
+
+function visit(url,headers={}) {
+  return new Promise((ok,fail)=>{
+    httpRequest(url,{headers:{'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document',...headers}},res=>{
+      res.resume()
+      ok({status:res.statusCode,location:res.headers.location})
+    }).on('error',fail).end()
+  })
+}
+
+test('Browser round trip is local, one-use and returns no device credential',async t=>{
+  const session=await browserRequest({machine:'work-pc'})
+  t.after(session.close)
+  const link=new URL(session.url)
+  assert.equal(link.origin,'https://pinbase.app')
+  const [,port,challenge,machine]=link.hash.split('/')
+  assert.equal(machine,'work-pc')
+  const anchor=randomUUID(),state='d'.repeat(64)
+  const target='http://127.0.0.1:'+port+'/pinbase/'+challenge+'/'+anchor+'/'+state
+  assert.equal((await visit(target.replace(challenge,'bad'))).status,404)
+  assert.equal((await visit(target,{'Sec-Fetch-Mode':'cors'})).status,404)
+  assert.equal((await visit(target,{Host:'other.example'})).status,404)
+  const {status,location}=await visit(target)
+  assert.equal(status,303)
+  const result=await session.result
+  assert.equal(result.anchor,anchor)
+  assert.ok(location.startsWith('https://pinbase.app/app/connect#desktop-return/'+state+'/'))
+  assert.ok(!location.includes(result.token) && !session.url.includes(result.token))
+  await assert.rejects(visit(target))
+})
+
+test('Closing the pairing window cancels an outstanding request',async()=>{
+  const session=await browserRequest()
+  session.close()
+  assert.equal(await session.result,null)
+})
+
+test('Reuse only an authenticated device and identical local folders. Never inherit remote permissions',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connect-restore-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const {config,local,other}=fixture()
+  await rememberPairing({anchor:local.id,token:'c'.repeat(64)},dir)
+  assert.equal(await restorePairing(null,async()=>new Response(null,{status:401}),dir),null)
+  const found=await restorePairing(null,async(url,options)=>{
+    assert.equal(url,'https://api.pinbase.app/mcp/computer')
+    assert.equal(JSON.parse(options.body).discover,true)
+    return Response.json({places:[local,other],taskApprovals:[other.id]})
+  },dir)
+  config.taskApprovals=[local.id]
+  assert.deepEqual(syncedSetup(found,config).taskApprovals,[local.id])
+  assert.deepEqual(syncedSetup(found).taskApprovals,[])
+  found.places[0].folder=other.folder
+  assert.deepEqual(syncedSetup(found,config).taskApprovals,[])
 })

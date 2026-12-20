@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat, writeFile, unlink } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
 import { isAbsolute, join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -160,7 +160,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop 1.2.0')
+    console.log('Pinbase Connect Desktop 1.3.0')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
@@ -194,18 +194,17 @@ export async function runDevice(config, option, desktop) {
     return
   }
   const saved = await readFile(file,'utf8').catch(e=>{ if(e.code!=='ENOENT') throw e })
-  let token = saved || randomBytes(32).toString('hex')
+  if (desktop && !saved) throw Error('pairing')
+  const token = saved || randomBytes(32).toString('hex')
   if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid')
   let paired = !!saved
-  let expiry = Date.now()+600000
+  const expiry = Date.now()+600000
   console.log('Pinbase Connect ·', hostname(), '·', config.tool)
   function showCode() {
     const code = createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-')
-    if (desktop) desktop.notify({type:'code',code})
-    else console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',code)
+    console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',code)
   }
   if (!paired) showCode()
-  let connected=false
   let errors=0
   try {
     while (!desktop?.stopping && (paired || Date.now()<expiry)) {
@@ -221,25 +220,11 @@ export async function runDevice(config, option, desktop) {
         else await delay(backoff)
         continue
       }
-      if (desktop && paired && !connected && !ok) {
-        paired=false
-        token=randomBytes(32).toString('hex')
-        expiry=Date.now()+600000
-        showCode()
-      }
       if (paired && !ok) { console.error('Pinbase Connect · disconnected.'); break }
-      if (ok) connected=true
       if (!paired && ok) {
         if (option==='--remember') {
           await mkdir(home,{recursive:true,mode:0o700})
-          if (desktop && saved) {
-            // Replace an expired pairing only after the new code was confirmed.
-            const replacement=file+'.'+randomBytes(8).toString('hex')+'.tmp'
-            try {
-              await writeFile(replacement,token,{flag:'wx',mode:0o600})
-              await rename(replacement,file)
-            } finally { await unlink(replacement).catch(()=>{}) }
-          } else await writeFile(file,token,{flag:'wx',mode:0o600})
+          await writeFile(file,token,{flag:'wx',mode:0o600})
         }
         paired=true
         console.log('Connected. Stop with Ctrl+C.')

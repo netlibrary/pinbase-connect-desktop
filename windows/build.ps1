@@ -3,7 +3,7 @@ Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $null=New-Item -ItemType Directory -Force 'dist'
 $exe=Join-Path $PWD 'dist\Pinbase-Connect-Desktop.exe'
-$files=@('connect.mjs','device.mjs','codex-client.mjs','desktop.mjs')
+$files=@('connect.mjs','device.mjs','codex-client.mjs','desktop.mjs','pairing.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 & $compiler /nologo /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$exe" $resources windows\ConnectDesktop.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}

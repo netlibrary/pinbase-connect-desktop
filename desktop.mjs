@@ -1,3 +1,4 @@
+import { browserRequest, discover, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, normalize, parse } from 'node:path'
@@ -17,7 +18,7 @@ function verifyLocal(folder) {
 
 export function importSetup(data) {
   if (data.tool !== 'codex' || !Array.isArray(data.places) || data.places.some(p => !safeFolder(p.folder))) throw Error('config')
-  // An imported setup describes candidates only. Permissions come from the local dialog.
+  // The server supplies candidates only. Permissions come from the local dialog.
   return validate({anchor:data.anchor, tool:'codex', taskApprovals:[],
     places:data.places.map(({id,projectId,folder})=>({id,projectId,folder}))})
 }
@@ -118,34 +119,81 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
   }
 }
 
+export function syncedSetup(remote,previous) {
+  const config=importSetup(remote)
+  if(previous?.anchor===config.anchor && previous.tool==='codex'){
+    config.taskApprovals=config.places.filter(p=>previous.taskApprovals?.includes(p.id) &&
+      previous.places.some(old=>p.id===old.id && p.projectId===old.projectId && sameFolder(p.folder,old.folder))
+    ).map(p=>p.id)
+  }
+  return config
+}
+
 async function main() {
-  const root = join(process.env.LOCALAPPDATA,'Pinbase','Connect Desktop')
+  const root=join(process.env.LOCALAPPDATA,'Pinbase','Connect Desktop')
   mkdirSync(root,{recursive:true})
   const file=join(root,'machine.json')
-  const read = path => JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''))
-  const config=process.argv[2] ? importSetup(read(process.argv[2])) : validate(read(file))
-  if (process.argv[2]) saveSetup(file,config)
-  const notify = event => process.stdout.write('PBC '+JSON.stringify(event)+'\n')
-  const desktop=localDecisions(config,data=>saveSetup(file,data),notify)
-  let wake
-  desktop.wait = ms=>desktop.stopping ? Promise.resolve() : new Promise(resolve=>{
+  let previous
+  try {previous=validate(JSON.parse(readFileSync(file,'utf8')))} catch(e) {if(e.code!=='ENOENT') throw e}
+  const notify=event=>process.stdout.write('PBC '+JSON.stringify(event)+'\n')
+  const input=createInterface({input:process.stdin})
+  let desktop,wake,request,stopping=false,clicked=false
+  const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}
   })
-  const input=createInterface({input:process.stdin})
-  const stop=()=>{ desktop.stopping=true; wake?.() }
+  const stop=()=>{stopping=true; if(desktop) desktop.stopping=true; request?.close(); wake?.()}
   input.on('close',stop)
   input.on('line',line=>{
     try {
       const msg=JSON.parse(line)
-      if (msg.action==='stop') { stop(); return }
-      desktop.handle(msg)
+      if(msg.action==='stop'){stop();return}
+      if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
+      else desktop?.handle(msg)
       wake?.()
-    } catch (e) {notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
+    } catch(e){notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
   })
-  desktop.display()
-  try { await runDevice(config,'--remember',desktop) }
-  finally { input.close(); process.stdin.pause() }
+  try {
+    let config, retry=false
+    while(!stopping && !config){
+      try {
+        const saved=await restorePairing(previous?.anchor)
+        if(saved){config=syncedSetup(saved,previous);break}
+        if(stopping) return
+        notify({type:retry?'expired':'welcome'})
+        while(!clicked && !stopping)await wait(60000)
+        if(stopping) return
+        clicked=false
+        request=await browserRequest()
+        if(stopping)return
+        notify({type:'browser',url:request.url})
+        const auth=await request.result
+        retry=true
+        while(auth && !stopping && !clicked && Date.now()<auth.expires){
+          const remote=await discover(auth)
+          if(remote){
+            const fresh=syncedSetup(remote)
+            if(stopping) return
+            await rememberPairing(auth)
+            config=fresh
+            break
+          }
+          await wait(1800)
+        }
+      } catch {
+        if(stopping)return
+        clicked=false
+        notify({type:'retry'})
+        while(!clicked && !stopping)await wait(60000)
+      } finally {request?.close()}
+    }
+    if(!config || stopping) return
+    saveSetup(file,config)
+    desktop=localDecisions(config,data=>saveSetup(file,data),notify)
+    desktop.wait=wait
+    desktop.display()
+    await runDevice(config,'--remember',desktop)
+  } finally {request?.close();input.close();process.stdin.pause()}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{process.exitCode=1})

@@ -12,20 +12,21 @@ Receive a task on a computer or VM and run it in a confirmed project folder with
 
 ## Windows with Codex
 
-1. In [Connect](https://pinbase.app/app/connect) choose **Connect computer**, your PC and the project folder. Expand the project to see other workspaces. Each approval applies to the specific workspace shown.
-2. Under **Windows · Codex**, download the app and the setup file. The app requires 64-bit Windows 10 or 11 and Node.js 22 or later in its default installation folder. Open `Pinbase-Connect-Desktop.exe` and select `Pinbase-Connect.pinbase`. This file lists candidate folders. Importing it grants no local permissions.
-3. Enter the code in your own Connect tab within ten minutes. You can reopen the code from the system tray. When upgrading, let the old helper finish any active task and stop it first. A saved pairing carries over for the same Windows account.
-4. Choose **Allow** on the folder and confirm the path on your PC within two minutes. For a new workspace, select the matching folder on the computer. No restart is required.
-5. Connect checks Codex sign-in, folder access, Memory and local approval without using AI credits. When the folder shows **Ready**, you can send an optional real test task.
+1. Download [Pinbase Connect Desktop for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v1.3.0/Pinbase-Connect-Desktop.exe) and open the app. It requires 64-bit Windows 10 or 11 and Node.js 22 or later in its default installation folder. When upgrading, let the old helper finish any active task and stop it first.
+2. Click **Connect to Pinbase**. Sign in if needed and check the PC name before you select **Confirm connection** in your browser. Only confirm connections you started on this PC. The app loads your projects. It automatically detects a valid saved connection in the same Windows account.
+3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then confirm the path on your PC within two minutes. Expand a project to see more folders.
+4. When the folder shows **Ready**, you can send an optional real test task. The readiness check uses no AI credits.
 
-**Disable** stops new deliveries. To revoke local permission, select the folder under **Local approvals** in the system tray. Only confirm requests you made. Use **Load setup** to import another setup file and approve folders again. Local configuration is stored in `%LOCALAPPDATA%\Pinbase\Connect Desktop`. Keep the app running to receive tasks.
+**Disable** stops new deliveries. To revoke access to a folder, select it under **Local approvals** in the system tray. Keep the app running to receive tasks.
+
+**If the connection stalls** – Reopen your browser from the desktop app. The browser uses a one-time return address on `127.0.0.1` on your PC. The window stays open until you confirm. If the PC is missing, verify your workspace in Memory. Disconnect an existing PC only if you intend to replace its connection.
 
 ## Agent chat, terminal and server
 
 For unattended Codex tasks, approve the selected folders during setup.
 
 1. Open **Connect → Your computers → Connect computer**. Select the computer, folders and CLI. With **Agent chat**, review the generated text, then paste it into your local agent chat on that machine. Confirm the installation there. For a manual setup follow steps 2 and 3.
-2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.2.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
+2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.3.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
 3. In the extracted directory, check the paths and approvals, then start the agent. No dependency installation is needed.
 
 ```sh
