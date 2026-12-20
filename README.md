@@ -13,7 +13,7 @@ Receive a task on a computer or VM and run it in a confirmed project folder with
 ## Pair a computer
 
 1. Open **Connect → Your computers → Connect computer**. Select the computer, folders and CLI. With **Agent chat**, review the generated text, then paste it into your local agent chat on that machine. Confirm the installation there. For a manual setup follow steps 2 and 3.
-2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.0.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
+2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.1.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
 3. In the extracted directory, check the paths and approvals, then start the agent. No dependency installation is needed.
 
 ```sh
@@ -25,6 +25,12 @@ node device.mjs machine.json --remember
 4. Enter the pairing code **only in your own Pinbase Connect tab** within ten minutes. Keep it out of chats and logs. Verify that the selected folders are online. In **Memory → Project overview**, create a task and choose this computer.
 
 `--check` validates the configuration format and lists folders without making a connection. Confirm the CLI login and actual folder access separately. On Windows the agent checks the Codex sandbox before receiving tasks. An online agent does not guarantee that the CLI can reach services on the host.
+
+## Test the connection
+
+In Connect, open your computer, select an enabled folder and choose **Send test task**. This sends a real task and may use your CLI allowance. The agent is asked to confirm the project and working folder without changing files. A successful reply confirms this route, not access to other services.
+
+For Codex, check the CLI sign-in and Pinbase Memory tools under the same OS user. If a folder check fails, verify the path and sandbox access without disabling isolation. A changed folder list requires a new configuration. The agent sends short diagnostic codes, never raw error messages. Older servers may show only a general warning.
 
 ## Permissions and data
 

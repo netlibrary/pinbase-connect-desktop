@@ -137,6 +137,10 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     throw e
   }
   return {
+    async signedIn() {
+      const status = await call('account/read', { refreshToken: false })
+      return !status.requiresOpenaiAuth || !!status.account
+    },
     async checkWorkspace() {
       const result = await call('command/exec', {
         command: [process.execPath, '-p', 'process.cwd()'], cwd, timeoutMs: 5000,

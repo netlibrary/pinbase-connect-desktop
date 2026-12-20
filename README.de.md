@@ -13,7 +13,7 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 ## Rechner koppeln
 
 1. Öffne **Connect → Deine Rechner → Rechner verbinden**. Wähle den Rechner, die Ordner und dein Werkzeug. Bei **Agentenchat** prüfst du den Einrichtungstext und fügst ihn auf dem Zielrechner in deinen Chat ein. Bestätige dort die Installation. Für die manuelle Einrichtung folge den Schritten 2 und 3.
-2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.0.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
+2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.1.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
 3. Öffne im entpackten Ordner ein Terminal. Prüfe die Ordner und Freigaben, bevor du den Agenten startest. Zusätzliche Pakete brauchst du nicht.
 
 ```sh
@@ -25,6 +25,12 @@ node device.mjs machine.json --remember
 4. Gib den Kopplungscode innerhalb von zehn Minuten **nur in deinem eigenen Pinbase Connect** ein. Teile ihn nicht im Chat. Prüfe, ob die ausgewählten Ordner online sind. Erstelle unter **Gedächtnis → Projektübersicht** einen Auftrag und wähle den Rechner aus.
 
 `--check` prüft das Dateiformat und listet Ordner ohne Netzwerkverbindung auf. Prüfe Anmeldung und Ordnerzugriff gesondert. Unter Windows prüft der Agent vor dem Empfang die Codex-Sandbox. Auch wenn der Rechner online ist, können lokale Dienste für die Sandbox unerreichbar sein.
+
+## Verbindung testen
+
+Öffne in Connect deinen Rechner, wähle einen aktivierten Ordner und klicke auf **Testauftrag senden**. Der echte Auftrag kann Kontingent bei deinem KI-Anbieter verbrauchen. Der Agent soll Projekt und Arbeitsordner ohne Dateiänderungen bestätigen. Eine erfolgreiche Antwort bestätigt diesen Weg. Andere Dienste können eigene Freigaben benötigen.
+
+Prüfe für Codex Anmeldung und Pinbase Memory unter demselben Betriebssystemkonto. Prüfe bei Ordnerproblemen Pfad und Sandbox-Zugriff und lass die Isolation aktiv. Bei einer geänderten Ordnerliste brauchst du eine neue Konfiguration. Der Agent übermittelt kurze Fehlercodes ohne den Wortlaut lokaler Fehler. Ältere Server zeigen eventuell nur eine allgemeine Warnung.
 
 ## Freigaben und Daten
 

@@ -26,20 +26,21 @@ export async function readyCodex(folder, connect = connectCodex, platform = proc
   const args = ['app-server','--listen','stdio://']
   // Nur der Variablenname wird konfiguriert. Codex liest seinen Zugang selbst.
   const keyName = Object.hasOwn(process.env,'PINBASE_MEMORY_KEY_CODEX') ? 'PINBASE_MEMORY_KEY_CODEX' : null
-  if (projectId && !keyName) throw Error('memory')
+  if (projectId && !keyName) throw Error('approval')
   if (keyName) args.unshift('-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
     '-c','mcp_servers.pinbase-memory.bearer_token_env_var="'+keyName+'"')
   let client = await connect(folder, 'codex', args, projectId)
   try {
+    if (client.signedIn && !await client.signedIn()) throw Error('login')
     if (platform === 'win32') {
       try {
         await client.checkWorkspace()
       } catch (e) {
-        if (e.message !== 'windows-identity') throw e
+        if (e.message !== 'windows-identity') throw Error('workspace')
         client.close()
         // Nur für diesen Prozess die native Windows-Isolation verwenden.
         client = await connect(folder, 'codex', ['-c', 'windows.sandbox=mxc', ...args], projectId)
-        await client.checkWorkspace()
+        await client.checkWorkspace().catch(() => { throw Error('workspace') })
       }
     }
     for (let i=0;i<5;i++) {
@@ -60,7 +61,15 @@ export function receiver(config, launch, fetcher = fetch) {
   const {anchor,tool,places} = config
   const machine = hostname()
   const active = new Map()
-  const problems = new Set()
+  const problems = new Map()
+  // Only these codes leave the device, never local exception text or CLI output.
+  const reason = error => {
+    if (['EACCES','EPERM','ENOENT','ENOTDIR'].includes(error?.code)) return 'folder'
+    if (['folder','memory','workspace','approval','login','offline','claude'].includes(error?.message)) {
+      return error.message
+    }
+    return 'unknown'
+  }
   const interrupted = new Map()
   async function start(p) {
     const folder = await realpath(p.folder)
@@ -79,7 +88,7 @@ export function receiver(config, launch, fetcher = fetch) {
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-        body:JSON.stringify({device:anchor,machine,tool,problems:[...problems]})
+        body:JSON.stringify({device:anchor,machine,tool,problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
       if (response.status===401) return false
       if (!response.ok) throw Error('offline')
@@ -98,7 +107,7 @@ export function receiver(config, launch, fetcher = fetch) {
         }
       }
       problems.clear()
-      for (const slot of enabled) if (uuid(slot.id) && !approved.some(p=>p.id===slot.id)) problems.add(slot.id)
+      for (const slot of enabled) if (uuid(slot.id) && !approved.some(p=>p.id===slot.id)) problems.set(slot.id,'manifest')
       await Promise.all(approved.map(async p => {
         try {
           if (!active.has(p.id)) {
@@ -111,11 +120,11 @@ export function receiver(config, launch, fetcher = fetch) {
             interrupted.delete(p.grant)
           }
           if (client.memoryReady && !client.busy && !await client.memoryReady()) {
-            problems.add(p.id)
+            problems.set(p.id,'memory')
             return
           }
-          if (local.grant!==p.grant || !await receive(client,local,token,fetcher)) problems.add(p.id)
-        } catch { problems.add(p.id) }
+          if (local.grant!==p.grant || !await receive(client,local,token,fetcher)) problems.set(p.id,'access')
+        } catch (error) { problems.set(p.id,reason(error)) }
       }))
       return true
     }
@@ -124,7 +133,7 @@ export function receiver(config, launch, fetcher = fetch) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Agent 1.0.0')
+    console.log('Pinbase Agent 1.1.0')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {

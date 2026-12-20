@@ -141,3 +141,36 @@ test('version matches package and offline check never starts pairing',async t=>{
   await writeFile(file,JSON.stringify({...config,taskApprovals:[randomUUID()]}))
   assert.equal(run(file,'--check').status,1)
 })
+
+test('Codex login is checked before work and a signed-out client closes', async () => {
+  let closed = false
+  await assert.rejects(readyCodex(a.folder, async () => ({
+    signedIn: async () => false,
+    close() { closed = true }
+  })), /login/)
+  assert.equal(closed,true)
+})
+
+test('only diagnostic codes travel, and recovery clears the previous problem', async () => {
+  const reports = []
+  const grant = slot(a)
+  let error = 'workspace'
+  const device = receiver(config, async () => {
+    if (error) throw Error(error)
+    return { close() {}, busy:false }
+  }, async (_,options) => {
+    const data = JSON.parse(options.body)
+    if (!data.device) return Response.json({task:null})
+    reports.push(data)
+    return Response.json({enabled:[grant]})
+  })
+  await device.poll('test')
+  error = 'sensitive text'
+  await device.poll('test')
+  error = null
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual(reports.map(r=>r.diagnostics),[{}, {[a.id]:'workspace'}, {[a.id]:'unknown'}, {}])
+  assert.ok(!JSON.stringify(reports).includes('sensitive text'))
+  device.close()
+})
