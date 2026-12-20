@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/pinbase-agent
+WorkingDirectory=%h/pinbase-connect-desktop
 ExecStart=/usr/bin/node device.mjs machine.json --remember
 Restart=on-failure
 RestartSec=20

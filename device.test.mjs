@@ -126,7 +126,7 @@ test('version matches package and offline check never starts pairing',async t=>{
   const {spawnSync}=await import('node:child_process')
   const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises')
   const {tmpdir}=await import('node:os')
-  const folder=await mkdtemp(join(tmpdir(),'pinbase-agent-test-'))
+  const folder=await mkdtemp(join(tmpdir(),'pinbase-connect-desktop-test-'))
   t.after(()=>rm(folder,{recursive:true,force:true}))
   const run=(...args)=>spawnSync(process.execPath,['device.mjs',...args],{encoding:'utf8',timeout:4500,windowsHide:true})
   const {version}=JSON.parse(await readFile('package.json','utf8'))

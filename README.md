@@ -1,6 +1,6 @@
 # Pinbase Connect Desktop
 
-[Deutsch](README.de.md) · [Connect](https://pinbase.app/app/connect) · [Downloads](https://github.com/netlibrary/pinbase-agent/releases)
+[Deutsch](README.de.md) · [Connect](https://pinbase.app/app/connect) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Receive a task on a computer or VM and run it in a confirmed project folder with Codex or Claude Code. The browser can close after pairing. Keep the computer and **one copy of the agent** running. Sent tasks wait in Pinbase when it is offline.
 
@@ -25,7 +25,7 @@ Receive a task on a computer or VM and run it in a confirmed project folder with
 For unattended Codex tasks, approve the selected folders during setup.
 
 1. Open **Connect → Your computers → Connect computer**. Select the computer, folders and CLI. With **Agent chat**, review the generated text, then paste it into your local agent chat on that machine. Confirm the installation there. For a manual setup follow steps 2 and 3.
-2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.2.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
+2. With **Manual**, download the [versioned ZIP](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.2.0) and `machine.json`. Check the ZIP against `SHA256SUMS` with `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract it outside your projects and place `machine.json` beside `device.mjs`. The file lists candidate paths and local approvals. Keep it private.
 3. In the extracted directory, check the paths and approvals, then start the agent. No dependency installation is needed.
 
 ```sh
@@ -53,22 +53,24 @@ For Codex, check the CLI sign-in and Pinbase Memory tools under the same OS user
 
 ## Linux VM
 
-Use a dedicated non-root user and a separate checkout. Select the VM's own workspace in Connect. Transfer its configuration securely and pair in a terminal first. The desktop app can stay closed. For an optional [systemd user service](https://man7.org/linux/man-pages/man1/systemctl.1.html), stop the foreground process with Ctrl+C after connecting. Adapt the supplied example to your Node path, CLI PATH, working directory and service environment. The example expects the files under `~/pinbase-agent`. Recheck access as the service user.
+Use a dedicated non-root user and a separate checkout. Select the VM's own workspace in Connect. Transfer its configuration securely and pair in a terminal first. The desktop app can stay closed. For an optional [systemd user service](https://man7.org/linux/man-pages/man1/systemctl.1.html), stop the foreground process with Ctrl+C after connecting. Adapt the supplied example to your Node path, CLI PATH, working directory and service environment. The example expects the files under `~/pinbase-connect-desktop`. Recheck access as the service user.
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp pinbase-agent.service ~/.config/systemd/user/
+cp pinbase-connect-desktop.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now pinbase-agent.service
-systemctl --user status pinbase-agent.service
+systemctl --user enable --now pinbase-connect-desktop.service
+systemctl --user status pinbase-connect-desktop.service
 ```
 
 For operation after logout, check with your administrator whether [user lingering](https://man7.org/linux/man-pages/man1/loginctl.1.html) is enabled. Never run two receivers against the same pairing.
 
 ## Update or remove
 
-Stop the process after any active task finishes. For the example service use `systemctl --user disable --now pinbase-agent.service`. To update, verify and extract a new release, retain your configuration and start again as the same user. Existing devices do not update automatically. To remove, disconnect in Connect, stop the agent, run `node device.mjs machine.json --forget` as the original user and remove the installation, configuration and any service you installed.
+If you used the previous systemd service, wait for active tasks to finish, then run `systemctl --user disable --now pinbase-agent.service`. Keep your configuration and verify the installation path before starting the new service.
+
+Stop the process after any active task finishes. For the example service use `systemctl --user disable --now pinbase-connect-desktop.service`. To update, verify and extract a new release, retain your configuration and start again as the same user. Existing devices do not update automatically. To remove, disconnect in Connect, stop the agent, run `node device.mjs machine.json --forget` as the original user and remove the installation, configuration and any service you installed.
 
 ## Development
 
-Run `npm test` in the repository to exercise the protocol and permission checks with synthetic data. Report problems without sharing tokens, pairing codes, project paths or task contents. Download releases from [netlibrary/pinbase-agent](https://github.com/netlibrary/pinbase-agent/releases).
+Run `npm test` in the repository to exercise the protocol and permission checks with synthetic data. Report problems without sharing tokens, pairing codes, project paths or task contents. Download releases from [netlibrary/pinbase-connect-desktop](https://github.com/netlibrary/pinbase-connect-desktop/releases).

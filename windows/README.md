@@ -8,5 +8,5 @@ The portable executable embeds the receiver and extracts the modules under the c
 
 - Use the approved commit for the version in `package.json`. Check the package version against `node device.mjs --version`.
 - Use the matching set in `dist`. Verify the SHA-256 for the ZIP matches `frontend/src/p_connect/pinbaseAgent.ts`. If signing the executable, refresh its checksum afterward.
-- After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-agent-<version>.zip`, `pinbase-agent-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Connect Desktop. Existing repository and package identifiers stay stable.
+- After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-connect-desktop-<version>.zip`, `pinbase-connect-desktop-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Connect Desktop. The repository is netlibrary/pinbase-connect-desktop and the package is @pinbase/connect-desktop.
 - Verify downloads before deploying the frontend. The backend must support desktop status reports and approval requests before the desktop flow is enabled.

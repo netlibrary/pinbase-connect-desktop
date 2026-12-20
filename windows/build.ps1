@@ -23,8 +23,8 @@ if ($LASTEXITCODE) {throw 'Compilation failed'}
 $result=Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
 $version=(Get-Content package.json -Raw |ConvertFrom-Json).version
-$zip=Join-Path $PWD "dist\pinbase-agent-$version.zip"
-$include=$files+@('package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-agent.service')
+$zip=Join-Path $PWD "dist\pinbase-connect-desktop-$version.zip"
+$include=$files+@('package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-connect-desktop.service')
 Add-Type -AssemblyName System.IO.Compression
 $stream=[IO.File]::Create($zip)
 $archive=New-Object IO.Compression.ZipArchive($stream,[IO.Compression.ZipArchiveMode]::Create)
@@ -39,7 +39,7 @@ try {
 } finally { $archive.Dispose();$stream.Dispose() }
 & npm.cmd pack --ignore-scripts --pack-destination dist --silent
 if ($LASTEXITCODE) {throw 'npm pack failed'}
-$artifacts=@($exe,$zip,(Join-Path $PWD "dist\pinbase-agent-$version.tgz"))
+$artifacts=@($exe,$zip,(Join-Path $PWD "dist\pinbase-connect-desktop-$version.tgz"))
 $artifacts | ForEach-Object {
   $sha=[Security.Cryptography.SHA256]::Create()
   try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_))).Replace('-','').ToLowerInvariant()+'  '+(Split-Path -Leaf $_) }

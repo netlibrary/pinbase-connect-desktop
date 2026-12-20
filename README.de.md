@@ -1,6 +1,6 @@
 # Pinbase Connect Desktop
 
-[English](README.md) · [Connect](https://pinbase.app/app/connect) · [Downloads](https://github.com/netlibrary/pinbase-agent/releases)
+[English](README.md) · [Connect](https://pinbase.app/app/connect) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Pinbase Connect Desktop empfängt Aufträge auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
 
@@ -25,7 +25,7 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 Für unbeaufsichtigte Codex-Aufträge muss die lokale Freigabe bei der Einrichtung bestätigt sein.
 
 1. Öffne **Connect → Deine Rechner → Rechner verbinden**. Wähle den Rechner, die Ordner und dein Werkzeug. Bei **Agentenchat** prüfst du den Einrichtungstext und fügst ihn auf dem Zielrechner in deinen Chat ein. Bestätige dort die Installation. Für die manuelle Einrichtung folge den Schritten 2 und 3.
-2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-agent/releases/tag/v1.2.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
+2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.2.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
 3. Öffne im entpackten Ordner ein Terminal. Prüfe die Ordner und Freigaben, bevor du den Agenten startest. Zusätzliche Pakete brauchst du nicht.
 
 ```sh
@@ -55,21 +55,23 @@ Prüfe für Codex Anmeldung und Pinbase Memory unter demselben Betriebssystemkon
 
 Verwende einen eigenen Benutzer ohne Administratorrechte und eine eigene Projektkopie. Wähle in Connect den Arbeitsort der VM. Übertrage die Konfiguration geschützt und kopple die VM im Terminal. Die Desktop-App kann geschlossen bleiben.
 
-Für den optionalen [systemd-Benutzerdienst](https://man7.org/linux/man-pages/man1/systemctl.1.html) beende nach der Kopplung den Prozess mit Strg+C. Passe Node-Pfad, Suchpfad zur CLI, Arbeitsordner und Dienstumgebung an. Das Beispiel erwartet die Dateien unter `~/pinbase-agent`. Prüfe den Zugriff unter dem Dienstbenutzer.
+Für den optionalen [systemd-Benutzerdienst](https://man7.org/linux/man-pages/man1/systemctl.1.html) beende nach der Kopplung den Prozess mit Strg+C. Passe Node-Pfad, Suchpfad zur CLI, Arbeitsordner und Dienstumgebung an. Das Beispiel erwartet die Dateien unter `~/pinbase-connect-desktop`. Prüfe den Zugriff unter dem Dienstbenutzer.
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp pinbase-agent.service ~/.config/systemd/user/
+cp pinbase-connect-desktop.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now pinbase-agent.service
-systemctl --user status pinbase-agent.service
+systemctl --user enable --now pinbase-connect-desktop.service
+systemctl --user status pinbase-connect-desktop.service
 ```
 
 Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](https://man7.org/linux/man-pages/man1/loginctl.1.html) aktiviert ist. Starte pro Kopplung nur einen Agenten.
 
 ## Update und Entfernung
 
-Lass laufende Aufträge fertig werden und stoppe den Agenten. Für den Beispieldienst verwende `systemctl --user disable --now pinbase-agent.service`. Beim Update das neue Paket prüfen und entpacken, die Konfiguration behalten und den Agenten unter demselben Benutzer starten. Es gibt kein automatisches Update.
+Bei einem Wechsel von einer früheren Version des systemd-Dienstes deaktiviere zuerst den bisherigen Dienst mit `systemctl --user disable --now pinbase-agent.service`, sobald alle Aufträge abgeschlossen sind. Übernimm deine Konfiguration und prüfe den Installationspfad, bevor du den neuen Dienst startest.
+
+Lass laufende Aufträge fertig werden und stoppe den Agenten. Für den Beispieldienst verwende `systemctl --user disable --now pinbase-connect-desktop.service`. Beim Update das neue Paket prüfen und entpacken, die Konfiguration behalten und den Agenten unter demselben Benutzer starten. Es gibt kein automatisches Update.
 
 Zum Entfernen die Verbindung in Connect trennen, den Agenten stoppen und im ursprünglichen Benutzerkonto `node device.mjs machine.json --forget` ausführen. Anschließend den Installationsordner, die Konfiguration und den gegebenenfalls eingerichteten Dienst entfernen.
 
