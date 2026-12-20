@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, realpath, writeFile, unlink } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, stat, writeFile, unlink } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
 import { isAbsolute, join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -56,7 +56,7 @@ export async function readyCodex(folder, connect = connectCodex, platform = proc
 
 // Der Dienst wählt ausschließlich Kennungen aus der lokal bestätigten Liste.
 // Werkzeug, Prozessargumente und Arbeitsverzeichnis kommen nie aus der Antwort.
-export function receiver(config, launch, fetcher = fetch) {
+export function receiver(config, launch, fetcher = fetch, desktop) {
   validate(config)
   const {anchor,tool,places} = config
   const machine = hostname()
@@ -71,50 +71,69 @@ export function receiver(config, launch, fetcher = fetch) {
     return 'unknown'
   }
   const interrupted = new Map()
-  async function start(p) {
+  let grants = []
+  const permits = p => tool !== 'codex' || config.taskApprovals?.includes(p.id)
+  const report = () => grants.filter(permits).map(p=>p.grant)
+  const checkFolder = async p => {
     const folder = await realpath(p.folder)
-    const canonical = path => {
-      const trimmed=normalize(path).replace(/[\\/]+$/, '')
-      return process.platform==='win32' ? trimmed.toLowerCase() : trimmed
-    }
-    if (canonical(folder)!==canonical(p.folder)) throw Error('folder')
+    if (!sameFolder(folder,p.folder) || !(await stat(folder)).isDirectory()) throw Error('folder')
+    return folder
+  }
+  async function start(p) {
+    const folder = p.folder
     const projectId = config.taskApprovals?.includes(p.id) ? p.projectId : undefined
     return tool==='codex' ? readyCodex(folder, connectCodex, process.platform, projectId) : claudeClient(folder)
   }
   return {
+    get interval() { return (grants.length+1)*1100 },
     get busy() { return [...active.values()].some(s=>s.client.busy && !s.client.offline) },
     close() { for (const {client} of active.values()) client.close() },
     async poll(token) {
+      const approved = report()
+      const declined = desktop?.declined() ?? []
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-        body:JSON.stringify({device:anchor,machine,tool,problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
+        body:JSON.stringify({device:anchor,machine,tool,desktop:desktop?'windows':'console',approved,declined,
+          problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
       if (response.status===401) return false
       if (!response.ok) throw Error('offline')
-      const {enabled} = await response.json()
+      const {enabled,desktop:protocol} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
-      const approved = places.flatMap(p => {
+      desktop?.sync(enabled,declined)
+      grants = places.flatMap(p => {
         const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
         return match ? [{...p,grant:match.grant}] : []
       })
+      const current = grants.filter(permits)
       for (const [id,{client,local}] of active) {
-        if (client.offline || (!approved.some(p=>p.id===id && p.grant===local.grant) && !client.busy)) {
+        if (client.offline || (!current.some(p=>p.id===id && p.grant===local.grant) && !client.busy)) {
           const version = local.failed ?? client.endedVersion
-          if (version && approved.some(p => p.id === id && p.grant === local.grant)) interrupted.set(local.grant,version)
+          if (version && current.some(p => p.id === id && p.grant === local.grant)) interrupted.set(local.grant,version)
           client.close()
           active.delete(id)
         }
       }
       problems.clear()
-      for (const slot of enabled) if (uuid(slot.id) && !approved.some(p=>p.id===slot.id)) problems.set(slot.id,'manifest')
-      await Promise.all(approved.map(async p => {
+      for (const slot of enabled) if (uuid(slot.id) && !grants.some(p=>p.id===slot.id)) problems.set(slot.id,'manifest')
+      await Promise.all(grants.map(async p => {
         try {
+          if (!permits(p)) {
+            problems.set(p.id,'permission')
+            return
+          }
+          if (protocol && !approved.includes(p.grant)) return
+          if (!launch) await checkFolder(p)
           if (!active.has(p.id)) {
             const client = await (launch || start)(p)
             active.set(p.id,{client,local:{grant:p.grant,connectionId:p.id,projectId:p.projectId,folder:p.folder,machine,tool,anchor}})
           }
           const {client,local} = active.get(p.id)
+          if (!client.busy && client.signedIn && !await client.signedIn()) {
+            problems.set(p.id,tool==='codex'?'login':'claude')
+            return
+          }
           if (interrupted.has(p.grant)) {
             local.failed = interrupted.get(p.grant)
             interrupted.delete(p.grant)
@@ -123,7 +142,7 @@ export function receiver(config, launch, fetcher = fetch) {
             problems.set(p.id,'memory')
             return
           }
-          if (local.grant!==p.grant || !await receive(client,local,token,fetcher)) problems.set(p.id,'access')
+          if (local.grant!==p.grant || !permits(p) || !await receive(client,local,token,fetcher,()=>permits(p))) problems.set(p.id,'access')
         } catch (error) { problems.set(p.id,reason(error)) }
       }))
       return true
@@ -131,9 +150,17 @@ export function receiver(config, launch, fetcher = fetch) {
   }
 }
 
+export function sameFolder(a,b) {
+  const canonical = path => {
+    const trimmed = normalize(path).replace(/[\\/]+$/, '')
+    return process.platform==='win32' ? trimmed.toLowerCase() : trimmed
+  }
+  return canonical(a) === canonical(b)
+}
+
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Agent 1.1.0')
+    console.log('Pinbase Connect Desktop 1.2.0')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
@@ -143,7 +170,7 @@ async function main() {
   if (process.argv.length > 4 || (process.argv[3] && !['--remember','--forget','--check'].includes(process.argv[3]))) throw Error('usage')
   const config = validate(JSON.parse((await readFile(process.argv[2],'utf8')).replace(/^\uFEFF/,'')))
   if (process.argv[3] === '--check') {
-    console.log('Pinbase Agent ·', hostname(), '·', config.tool)
+    console.log('Pinbase Connect Desktop ·', hostname(), '·', config.tool)
     for (const p of config.places) {
       console.log(config.taskApprovals?.includes(p.id) ? '[Pinbase task approval]' : '[workspace]', JSON.stringify(p.folder))
     }
@@ -154,44 +181,72 @@ async function main() {
     }
     return
   }
-  const device = receiver(config)
+  await runDevice(config, process.argv[3])
+}
+
+export async function runDevice(config, option, desktop) {
+  const device = receiver(config, undefined, fetch, desktop)
   const home = join(homedir(),'.pinbase','connect')
   const file = join(home,config.anchor+'.machine')
-  if (process.argv[3]==='--forget') {
+  if (option==='--forget') {
     await unlink(file).catch(e=>{ if(e.code!=='ENOENT') throw e })
     console.log('Local pairing removed. Disconnect the computer in Pinbase too.')
     return
   }
   const saved = await readFile(file,'utf8').catch(e=>{ if(e.code!=='ENOENT') throw e })
-  const token = saved || randomBytes(32).toString('hex')
+  let token = saved || randomBytes(32).toString('hex')
   if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid')
   let paired = !!saved
-  const expiry = Date.now()+600000
+  let expiry = Date.now()+600000
   console.log('Pinbase Connect ·', hostname(), '·', config.tool)
-  if (!paired) console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',
-    createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-'))
+  function showCode() {
+    const code = createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-')
+    if (desktop) desktop.notify({type:'code',code})
+    else console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',code)
+  }
+  if (!paired) showCode()
+  let connected=false
   let errors=0
   try {
-    while (paired || Date.now()<expiry) {
+    while (!desktop?.stopping && (paired || Date.now()<expiry)) {
       let ok
       try {
         ok=await device.poll(token)
         errors=0
       } catch {
+        desktop?.notify({type:'offline'})
         if (!errors++) console.error('Pinbase Connect · offline. Retrying…')
-        await delay(Math.min(60000,errors*5000))
+        const backoff=Math.min(60000,errors*5000)
+        if (desktop) await desktop.wait(backoff)
+        else await delay(backoff)
         continue
       }
+      if (desktop && paired && !connected && !ok) {
+        paired=false
+        token=randomBytes(32).toString('hex')
+        expiry=Date.now()+600000
+        showCode()
+      }
       if (paired && !ok) { console.error('Pinbase Connect · disconnected.'); break }
+      if (ok) connected=true
       if (!paired && ok) {
-        if (process.argv[3]==='--remember') {
+        if (option==='--remember') {
           await mkdir(home,{recursive:true,mode:0o700})
-          await writeFile(file,token,{flag:'wx',mode:0o600})
+          if (desktop && saved) {
+            // Replace an expired pairing only after the new code was confirmed.
+            const replacement=file+'.'+randomBytes(8).toString('hex')+'.tmp'
+            try {
+              await writeFile(replacement,token,{flag:'wx',mode:0o600})
+              await rename(replacement,file)
+            } finally { await unlink(replacement).catch(()=>{}) }
+          } else await writeFile(file,token,{flag:'wx',mode:0o600})
         }
         paired=true
         console.log('Connected. Stop with Ctrl+C.')
       }
-      await delay(paired ? Math.max(10000,config.places.length*1100) : 4000)
+      const interval = paired ? Math.max(7000,device.interval) : 4000
+      if (desktop) await desktop.wait(interval)
+      else await delay(interval)
     }
     while (device.busy) await delay(1000)
   } finally { device.close() }

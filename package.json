@@ -1,11 +1,14 @@
 {
   "name": "@pinbase/agent",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Receive Pinbase tasks on an approved computer or VM",
+  "description": "Pinbase Connect Desktop for approved project folders",
   "type": "module",
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-agent",
-  "scripts": { "test": "node --test connect.test.mjs device.test.mjs pinbase-codex.test.mjs" },
-  "files": ["device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "README.de.md", "pinbase-agent.service"]
+  "scripts": {
+    "test": "node --test connect.test.mjs device.test.mjs desktop.test.mjs pinbase-codex.test.mjs",
+    "build:windows": "powershell.exe -NoProfile -File windows/build.ps1"
+  },
+  "files": ["device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "README.de.md", "pinbase-agent.service"]
 }

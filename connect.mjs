@@ -48,7 +48,7 @@ export function claudeClient(cwd, launch = spawn) {
   }
 }
 
-export async function receive(client, local, token, fetcher = fetch) {
+export async function receive(client, local, token, fetcher = fetch, allowed = () => true) {
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
   const response = await fetcher('https://api.pinbase.app/mcp/computer', {
@@ -63,7 +63,10 @@ export async function receive(client, local, token, fetcher = fetch) {
   delete local.failed
   if (task) {
     const input = delivery(task, projectId)
-    try { await client.dispatch(input) }
+    try {
+      if (!allowed()) throw Error('revoked')
+      await client.dispatch(input)
+    }
     catch {
       local.failed = input.version
       console.error('Pinbase Connect · start failed. Check your agent and task.')

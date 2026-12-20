@@ -1,0 +1,12 @@
+# Windows build
+
+Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm and the .NET Framework 4.8 developer tools. No signing certificate is used by this build. The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
+
+The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The .NET UI talks to its own hidden Node process over redirected input and output. A setup file supplies candidate folders. Local approvals come only from the desktop dialog. Keep one helper per device running.
+
+## Release
+
+- Use the approved commit for the version in `package.json`. Check the package version against `node device.mjs --version`.
+- Use the matching set in `dist`. Verify the SHA-256 for the ZIP matches `frontend/src/p_connect/pinbaseAgent.ts`. If signing the executable, refresh its checksum afterward.
+- After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-agent-<version>.zip`, `pinbase-agent-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Connect Desktop. Existing repository and package identifiers stay stable.
+- Verify downloads before deploying the frontend. The backend must support desktop status reports and approval requests before the desktop flow is enabled.

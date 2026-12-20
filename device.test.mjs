@@ -6,7 +6,7 @@ import { receiver, readyCodex,validate } from './device.mjs'
 
 const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
 const a=place('a'),b=place('b')
-const config={anchor:a.id,tool:'codex',places:[a,b]}
+const config={anchor:a.id,tool:'codex',places:[a,b],taskApprovals:[a.id,b.id]}
 const slot = p => ({...p,folder:'remote',grant:randomUUID()})
 test('granted workspaces only, no remote paths, no duplicated clients, revocation and individual close',async ()=>{
   const started=[], polled=[],closed=[]
@@ -114,7 +114,7 @@ test('interrupted version stays with its original grant until the next successfu
 })
 
 test('nur lokal aufgeführte Codex-Arbeitsorte können freigegeben werden',()=>{
-  assert.equal(validate(config).taskApprovals,undefined)
+  assert.equal(validate({...config,taskApprovals:undefined}).taskApprovals,undefined)
   assert.deepEqual(validate({...config,taskApprovals:[a.id]}).taskApprovals,[a.id])
   for(const taskApprovals of [true,'all',[randomUUID()],[a.projectId]]) {
     assert.throws(()=>validate({...config,taskApprovals}),/taskApprovals/)
@@ -130,9 +130,9 @@ test('version matches package and offline check never starts pairing',async t=>{
   t.after(()=>rm(folder,{recursive:true,force:true}))
   const run=(...args)=>spawnSync(process.execPath,['device.mjs',...args],{encoding:'utf8',timeout:4500,windowsHide:true})
   const {version}=JSON.parse(await readFile('package.json','utf8'))
-  assert.equal(run('--version').stdout.trim(),'Pinbase Agent '+version)
+  assert.equal(run('--version').stdout.trim(),'Pinbase Connect Desktop '+version)
   const file=join(folder,'machine.json')
-  await writeFile(file,JSON.stringify(config))
+  await writeFile(file,JSON.stringify({...config,taskApprovals:[]}))
   const check=run(file,'--check')
   assert.equal(check.status,0)
   assert.ok(check.stdout.includes(JSON.stringify(a.folder)))
