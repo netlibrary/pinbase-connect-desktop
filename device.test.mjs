@@ -3,11 +3,49 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { receiver, readyCodex,validate } from './device.mjs'
+import { connectCodex, windowsCodex } from './codex-client.mjs'
 
 const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
 const a=place('a'),b=place('b')
 const config={anchor:a.id,tool:'codex',places:[a,b],taskApprovals:[a.id,b.id]}
 const slot = p => ({...p,folder:'remote',grant:randomUUID()})
+test('Windows uses an explicit CLI first and falls back to the registered app only', async () => {
+  const cli = 'D:\\Program Files\\CLI\\codex.exe'
+  const root = 'C:\\Apps\\OpenAI.Codex_1'
+  const app = root + '\\app\\resources\\codex.exe'
+  let queries = 0
+  const lookup = async () => { queries++; return root }
+  const checked = []
+  const exists = async path => { checked.push(path); return [cli, app].includes(path) }
+  assert.equal(await windowsCodex(';.;relative;"D:\\Program Files\\CLI"',lookup,exists),cli)
+  assert.equal(queries,0)
+  assert.equal(await windowsCodex(';;.\\bin;\\\\server\\share',lookup,exists),app)
+  assert.deepEqual(checked,[cli,app])
+  await assert.rejects(windowsCodex('',async () => '',exists),/codex_missing/)
+  await assert.rejects(windowsCodex('',lookup,async () => false),/codex_missing/)
+  await assert.rejects(windowsCodex('',async () => {throw Error('private')},exists),/codex_start/)
+})
+
+test('missing executable and early exit preserve a safe startup diagnostic', async () => {
+  await assert.rejects(connectCodex(process.cwd(), join(process.cwd(),randomUUID())),/codex_missing/)
+  await assert.rejects(connectCodex(process.cwd(), process.execPath,['-e','process.exit(1)']),/codex_start/)
+})
+
+test('two failed launches report only the expected codes and keep folder errors distinct', async () => {
+  const reports = []
+  const failures = [Error('codex_missing'), Error('codex'), Error('timeout'), Object.assign(Error('private'),{code:'ENOENT'})]
+  let failure
+  const device = receiver(config,async()=>{throw failure},async (_,options)=>{
+    const data = JSON.parse(options.body)
+    assert.ok(data.device)
+    reports.push(data.diagnostics)
+    return Response.json({enabled:[slot(a),slot(b)]})
+  })
+  for (failure of failures) await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual(reports.slice(1),['codex_missing','codex_start','codex_timeout','folder']
+    .map(code=>({[a.id]:code,[b.id]:code})))
+})
 test('granted workspaces only, no remote paths, no duplicated clients, revocation and individual close',async ()=>{
   const started=[], polled=[],closed=[]
   const one=slot(a),two=slot(b)

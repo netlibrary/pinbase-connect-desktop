@@ -65,9 +65,12 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
   // Only these codes leave the device, never local exception text or CLI output.
   const reason = error => {
     if (['EACCES','EPERM','ENOENT','ENOTDIR'].includes(error?.code)) return 'folder'
-    if (['folder','memory','workspace','approval','login','offline','claude'].includes(error?.message)) {
+    if (['folder','memory','workspace','approval','login','offline','claude',
+      'codex_missing','codex_start','codex_timeout'].includes(error?.message)) {
       return error.message
     }
+    if (tool === 'codex' && error?.message === 'timeout') return 'codex_timeout'
+    if (tool === 'codex' && error?.message === 'codex') return 'codex_start'
     return 'unknown'
   }
   const interrupted = new Map()
@@ -160,7 +163,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop 1.3.0')
+    console.log('Pinbase Connect Desktop 1.3.1')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {

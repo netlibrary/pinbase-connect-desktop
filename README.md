@@ -6,7 +6,7 @@ Receive a task on a computer or VM and run it in a confirmed project folder with
 
 ## Before you begin
 
-- Install Node.js 22 or newer and sign in to the selected CLI as the user who will run the agent. Its executable must be on that user's PATH.
+- Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Connect Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Connect Desktop after installing Codex. The Windows app does not require any changes to PATH.
 - Connect the CLI to Pinbase Memory using **Memory → Agent access**. Start a session in the project folder on the target machine and confirm the workspace in Memory.
 - Use only machines and folders you trust. Tasks may edit files under the CLI's existing permissions. The CLI can access resources outside the working folder if its permissions allow this.
 

@@ -1,5 +1,8 @@
 import { hostname } from 'node:os'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import { win32 } from 'node:path'
+import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 
 // Die lokale Auswahl gilt nur für den laufenden Turn und die zugestellte Referenz.
@@ -59,9 +62,64 @@ export function taskPrompt(input,threadId) {
   ].join(' ')
 }
 
+// The registered app can move on update. Never search the task's working directory.
+async function registeredCodex() {
+  const system = win32.join(process.env.SystemRoot, 'System32')
+  const powershell = win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = [
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+    'Import-Module "$PSHOME\\Modules\\Appx\\Appx.psd1" -ErrorAction Stop',
+    "Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' | Select-Object -First 1 -ExpandProperty InstallLocation"
+  ].join('; ')
+  const { stdout } = await promisify(execFile)(powershell,
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    { windowsHide: true, cwd: system, timeout: 8000, maxBuffer: 8192 })
+  return stdout.trim()
+}
+
+async function isFile(path) {
+  try { return (await stat(path)).isFile() }
+  catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false
+    throw error
+  }
+}
+
+export async function windowsCodex(path, lookup = registeredCodex, exists = isFile) {
+  const local = dir => /^[a-z]:[\\/]/i.test(dir)
+  let blocked = false
+  for (const entry of path.split(';')) {
+    const dir = entry.trim().replace(/^"(.*)"$/, '$1')
+    if (!local(dir)) continue
+    const exe = win32.join(dir, 'codex.exe')
+    try { if (await exists(exe)) return exe }
+    catch { blocked = true }
+  }
+  try {
+    const root = await lookup()
+    if (local(root)) {
+      const exe = win32.join(root, 'app', 'resources', 'codex.exe')
+      if (await exists(exe)) return exe
+    }
+  } catch { blocked = true }
+  throw Error(blocked ? 'codex_start' : 'codex_missing')
+}
+
+let discovery
+function resolveCodex() {
+  if (!discovery || Date.now() >= discovery.until) {
+    discovery = { until: Date.now() + 60_000, result: windowsCodex(process.env.PATH || '') }
+  }
+  return discovery.result
+}
+
 // Ausschließlich eigene Chats dieses Prozesses. Kein Zugriff auf fremde Desktop-Unterhaltungen.
 export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject) {
-  const child = spawn(executable, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
+  let child
+  try {
+    child = spawn(executable, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  } catch { throw Error('codex_start') }
   const pending = new Map()
   const turns = new Map()
   const permissions = new Map()
@@ -100,7 +158,11 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     for (const handle of pending.values()) handle({ error: true })
     pending.clear()
   }
-  child.once('error', disconnected)
+  let startFailure
+  child.once('error', error => {
+    startFailure = error.code === 'ENOENT' ? 'codex_missing' : 'codex_start'
+    disconnected()
+  })
   child.once('exit', disconnected)
   child.stdin.on('error', disconnected)
   createInterface({ input: child.stdout }).on('line', line => {
@@ -134,7 +196,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     send({ method: 'initialized' })
   } catch (e) {
     child.kill()
-    throw e
+    throw Error(startFailure ?? (e.message === 'timeout' ? 'codex_timeout' : 'codex_start'))
   }
   return {
     async signedIn() {

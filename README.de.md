@@ -6,7 +6,9 @@ Pinbase Connect Desktop empfängt Aufträge auf deinem Rechner oder deiner VM. C
 
 ## Vorbereitung
 
-Du brauchst Node.js ab Version 22 und eine angemeldete Codex- oder Claude-Code-CLI. Der Benutzer, der den Agenten startet, muss sie über den Suchpfad erreichen können. Richte Pinbase Memory unter **Gedächtnis → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort im Gedächtnis.
+Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Connect Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Connect Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
+
+Richte Pinbase Memory unter **Gedächtnis → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort im Gedächtnis.
 
 Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ändern. Welche Ressourcen auch außerhalb des Arbeitsordners erreichbar sind, hängt von den Rechten der CLI ab.
 

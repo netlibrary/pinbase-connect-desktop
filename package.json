@@ -1,6 +1,6 @@
 {
   "name": "@pinbase/connect-desktop",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Pinbase Connect Desktop for approved project folders",
   "type": "module",

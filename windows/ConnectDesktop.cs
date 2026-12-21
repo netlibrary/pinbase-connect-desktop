@@ -11,7 +11,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pinbase Connect Desktop")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
@@ -90,7 +90,7 @@ namespace Pinbase {
         ConnectDesktop() {ui.CreateControl(); tray.Icon=ProductIcon;}
         ConnectDesktop(bool start) : this() {
             string node=Node();
-            string folder=Path.Combine(Root,"1.3.0");
+            string folder=Path.Combine(Root,"1.3.1");
             Directory.CreateDirectory(folder);
             foreach (string m in Modules) {
                 using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
