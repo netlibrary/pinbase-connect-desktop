@@ -1,3 +1,4 @@
+import { adminAccess, adminTarget } from './admin.mjs'
 import { browserRequest, discover, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -136,18 +137,23 @@ async function main() {
   let previous
   try {previous=validate(JSON.parse(readFileSync(file,'utf8')))} catch(e) {if(e.code!=='ENOENT') throw e}
   const notify=event=>process.stdout.write('PBC '+JSON.stringify(event)+'\n')
+  const target=adminTarget(root)
+  const admin=target ? adminAccess(target,notify) : null
   const input=createInterface({input:process.stdin})
   let desktop,wake,request,stopping=false,clicked=false
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}
   })
-  const stop=()=>{stopping=true; if(desktop) desktop.stopping=true; request?.close(); wake?.()}
+  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; request?.close(); wake?.()}
   input.on('close',stop)
   input.on('line',line=>{
     try {
       const msg=JSON.parse(line)
       if(msg.action==='stop'){stop();return}
+      if(stopping) return
+      if(msg.action==='adminOpen'){void admin?.open();return}
+      if(msg.action==='adminClose'){admin?.close();return}
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
       else desktop?.handle(msg)
       wake?.()
@@ -190,10 +196,11 @@ async function main() {
     if(!config || stopping) return
     saveSetup(file,config)
     desktop=localDecisions(config,data=>saveSetup(file,data),notify)
+    desktop.admin=admin
     desktop.wait=wait
     desktop.display()
     await runDevice(config,'--remember',desktop)
-  } finally {request?.close();input.close();process.stdin.pause()}
+  } finally {admin?.authorize(false);request?.close();input.close();process.stdin.pause()}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{process.exitCode=1})

@@ -4,6 +4,14 @@ Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm 
 
 The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
+## Optional Pinbase Admin access (1.4.0)
+
+Connect Desktop can show **Open Pinbase Admin** in the notification area. The paired computer must receive a current confirmation for the verified Connect administrator. An older backend, a regular account or a computer without local configuration shows no Admin item.
+
+On the authorized PC, put one OpenSSH destination (an existing alias or `user@host`) in `%LOCALAPPDATA%\Pinbase\Connect Desktop\admin-target.txt` and restart the app. Use a target already trusted by Windows OpenSSH with noninteractive sign-in. Keep all SSH credentials and host verification in OpenSSH. Never put passwords, options or keys in this file. Remove the file and restart to disable the local entry.
+
+Opening Admin starts a loopback-only forward for port 5100. The tray opens the default browser after checking the dashboard title. Sign in to the dashboard as usual. If the port is busy, close the other application or tunnel first. Connect only manages its own SSH process. Choose **Disconnect Admin** to close the tunnel. It also closes on exit, loss of pairing, failed device contact or expiry of the 90-second permission check. Closing the browser alone leaves the tunnel open.
+
 ## Windows icon
 
 The compiler embeds `windows/pinbase.ico` directly. Windows uses this resource for the executable, tray and dialogs. The 32-bit ICO places the blue P on a white rounded square. Use the light-background artwork from `pinbase-brand/aktuell` with `tab-symbol.svg` at 16, 20, 24, 32, 40 and 48 px and `marke-verlauf.svg` at 64, 96, 128 and 256 px. The mark is centered at 75% of the tile height. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.

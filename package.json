@@ -1,14 +1,14 @@
 {
   "name": "@pinbase/connect-desktop",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "description": "Pinbase Connect Desktop for approved project folders",
   "type": "module",
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-connect-desktop",
   "scripts": {
-    "test": "node --test connect.test.mjs device.test.mjs desktop.test.mjs pinbase-codex.test.mjs",
+    "test": "node --test admin.test.mjs connect.test.mjs device.test.mjs desktop.test.mjs pinbase-codex.test.mjs",
     "build:windows": "powershell.exe -NoProfile -File windows/build.ps1"
   },
-  "files": ["device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
+  "files": ["device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
 }

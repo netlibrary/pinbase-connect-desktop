@@ -11,13 +11,13 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Pinbase Connect Desktop")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Connect Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -27,6 +27,10 @@ namespace Pinbase {
         readonly ToolStripMenuItem status = new ToolStripMenuItem(Product);
         readonly ToolStripMenuItem grants = new ToolStripMenuItem(T("Lokale Freigaben", "Local approvals"));
         readonly ToolStripMenuItem connect = new ToolStripMenuItem(T("Connect öffnen","Open Connect"));
+        readonly ToolStripMenuItem admin = new ToolStripMenuItem();
+        readonly ToolStripMenuItem disconnectAdmin = new ToolStripMenuItem(T("Admin-Verbindung trennen","Disconnect Admin"));
+        readonly ToolStripSeparator adminStart = new ToolStripSeparator();
+        readonly ToolStripSeparator adminEnd = new ToolStripSeparator();
         readonly Dictionary<string, Form> prompts = new Dictionary<string, Form>();
         readonly Process worker = new Process();
         bool stopping;
@@ -43,6 +47,16 @@ namespace Pinbase {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
                 using(var test=new ConnectDesktop()) {
                     if(!test.ui.IsHandleCreated) return 2;
+                    test.AddAdminMenu();
+                    if(test.admin.Available || test.disconnectAdmin.Available) return 8;
+                    test.OnMessage("{\"type\":\"admin\",\"state\":\"idle\"}");
+                    if(!test.admin.Available || !test.admin.Enabled || test.disconnectAdmin.Available) return 9;
+                    test.AdminState("checking");
+                    if(test.admin.Enabled || !test.disconnectAdmin.Available) return 10;
+                    test.AdminState("open");
+                    if(!test.admin.Enabled || !test.disconnectAdmin.Available) return 11;
+                    test.OnMessage("{\"type\":\"offline\"}");
+                    if(test.admin.Available || test.adminStart.Available || test.adminEnd.Available) return 12;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.grants.DropDownItems.Count!=1 || test.grants.DropDownItems[0].Text!=@"C:\Test") return 3;
                     using(var welcome=test.Welcome()) {
@@ -90,7 +104,7 @@ namespace Pinbase {
         ConnectDesktop() {ui.CreateControl(); tray.Icon=ProductIcon;}
         ConnectDesktop(bool start) : this() {
             string node=Node();
-            string folder=Path.Combine(Root,"1.3.1");
+            string folder=Path.Combine(Root,"1.4.0");
             Directory.CreateDirectory(folder);
             foreach (string m in Modules) {
                 using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
@@ -101,6 +115,7 @@ namespace Pinbase {
             menu.Items.Add(connect);
             connect.Click += (s,e)=> Process.Start("https://pinbase.app/app/connect");
             menu.Items.Add(grants);
+            AddAdminMenu();
             menu.Items.Add(T("Beenden","Quit"),null,(s,e)=>Stop());
             tray.Text=Product;
             tray.ContextMenuStrip=menu;
@@ -128,6 +143,46 @@ namespace Pinbase {
             worker.BeginErrorReadLine();
         }
 
+        void AddAdminMenu() {
+            menu.Items.AddRange(new ToolStripItem[]{adminStart,admin,disconnectAdmin,adminEnd});
+            admin.Click+=(s,e)=>Send(new {action="adminOpen"});
+            disconnectAdmin.Click+=(s,e)=>Send(new {action="adminClose"});
+            AdminState("hidden");
+        }
+        void AdminState(string state) {
+            bool checking=state=="checking";
+            adminStart.Visible=adminEnd.Visible=admin.Visible=checking || state=="idle" || state=="open";
+            admin.Enabled=!checking;
+            admin.Text=checking ? T("Admin-Verbindung wird geprüft …","Checking Admin connection…")
+                                : T("Pinbase Admin öffnen","Open Pinbase Admin");
+            disconnectAdmin.Visible=checking || state=="open";
+        }
+        void AdminEvent(string state,string reason) {
+            AdminState(state);
+            if(state=="checking") Info(admin.Text);
+            if(state=="open") {
+                try { Process.Start("http://127.0.0.1:5100/"); }
+                catch {
+                    Send(new {action="adminClose"});
+                    MessageBox.Show(T("Der Browser konnte nicht geöffnet werden. Prüfe deinen Standardbrowser.",
+                        "Could not open the browser. Check your default browser."), Product);
+                }
+            }
+            if(reason==null) return;
+            string message;
+            switch(reason) {
+                case "busy": message=T("Port 5100 ist belegt. Prüfe, welche Anwendung ihn nutzt, und versuche es erneut.",
+                    "Port 5100 is busy. Check which application is using it and try again.");break;
+                case "missing": message=T("Windows OpenSSH fehlt. Installiere den OpenSSH-Client und versuche es erneut.",
+                    "Windows OpenSSH is missing. Install the OpenSSH client and try again.");break;
+                case "unreachable": message=T("Das Admin-Dashboard antwortet nicht. Prüfe, ob der Admin-Dienst läuft.",
+                    "The Admin dashboard is not responding. Check that the Admin service is running.");break;
+                default: message=T("Keine SSH-Verbindung. Prüfe das Serverziel und die SSH-Anmeldung auf diesem Rechner.",
+                    "SSH is disconnected. Check the server address and SSH sign-in on this computer.");break;
+            }
+            MessageBox.Show(message, "Pinbase Admin",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        }
+
         bool reload;
         void Post(Action callback) {
             if(!ui.IsDisposed && ui.IsHandleCreated) ui.BeginInvoke(callback);
@@ -143,6 +198,7 @@ namespace Pinbase {
         void Stop() {
             if(stopping) return;
             stopping=true;
+            AdminState("hidden");
             status.Text=T("Warte auf laufende Aufträge …","Finishing active tasks…");
             Send(new {action="stop"});
         }
@@ -171,7 +227,10 @@ namespace Pinbase {
                     status.Text="Online";
                     if(pairing!=null) pairing.Close();
                     break;
-                case "offline": status.Text="Offline";break;
+                case "offline": status.Text="Offline";AdminState("hidden");break;
+                case "admin":
+                    AdminEvent((string)m["state"],m.ContainsKey("reason") ? (string)m["reason"] : null);
+                    break;
                 case "ask": Ask(m);break;
                 case "cancel":
                     Form f;

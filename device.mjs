@@ -98,12 +98,17 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({device:anchor,machine,tool,desktop:desktop?'windows':'console',approved,declined,
+          ...(desktop?.admin ? {adminMenu:true} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
-      if (response.status===401) return false
+      if (response.status===401) {
+        desktop?.admin?.authorize(false)
+        return false
+      }
       if (!response.ok) throw Error('offline')
-      const {enabled,desktop:protocol} = await response.json()
+      const {enabled,desktop:protocol,adminMenu} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
+      desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
       grants = places.flatMap(p => {
         const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
@@ -163,7 +168,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop 1.3.1')
+    console.log('Pinbase Connect Desktop 1.4.0')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
@@ -216,6 +221,7 @@ export async function runDevice(config, option, desktop) {
         ok=await device.poll(token)
         errors=0
       } catch {
+        desktop?.admin?.authorize(false)
         desktop?.notify({type:'offline'})
         if (!errors++) console.error('Pinbase Connect · offline. Retrying…')
         const backoff=Math.min(60000,errors*5000)
@@ -237,7 +243,7 @@ export async function runDevice(config, option, desktop) {
       else await delay(interval)
     }
     while (device.busy) await delay(1000)
-  } finally { device.close() }
+  } finally { desktop?.admin?.authorize(false); device.close() }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{console.error('Check Node 22+, the local device configuration and folder permissions.');process.exitCode=1})
