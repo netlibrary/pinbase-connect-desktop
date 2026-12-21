@@ -5,6 +5,7 @@ $null=New-Item -ItemType Directory -Force 'dist'
 $exe=Join-Path $PWD 'dist\Pinbase-Connect-Desktop.exe'
 $files=@('connect.mjs','device.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
+$resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
 & $compiler /nologo /r:System.Xaml.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$exe" $resources windows\ConnectDesktop.cs windows\TrayMenu.cs

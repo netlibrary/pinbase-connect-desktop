@@ -2,13 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("Pinbase Connect Desktop")]
 [assembly: AssemblyVersion("1.4.0.0")]
@@ -46,6 +49,12 @@ namespace Pinbase {
                     using(var welcome=test.Welcome()) {
                         if(welcome.Visible || welcome.Controls.Count!=4 || test.action==null) return 6;
                         foreach(Control c in welcome.Controls) if(c is TextBox) return 7;
+                        var logo=welcome.Controls.OfType<PictureBox>().Single();
+                        foreach(int size in new[]{40,50,60,70,80,100,120,160,40}) {
+                            logo.Size=new Size(size,size);
+                            if(logo.Image==null || logo.Image.Size!=logo.ClientSize) return 9;
+                            if(logo.SizeMode!=PictureBoxSizeMode.CenterImage) return 10;
+                        }
                     }
                     using(var dialog=Dialog("Test","Example","Folder","OK",f=>{})) {
                         if(dialog.Controls.Count!=5 || dialog.Visible) return 4;
@@ -241,13 +250,43 @@ namespace Pinbase {
             f.Shown+=(s,e)=>cancel.Focus();
             return f;
         }
+        // ExtractAssociatedIcon returns a single shell-sized icon. The dialog needs all ICO frames.
+        static Bitmap WelcomeImage(int size) {
+            using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("pinbase.ico")) {
+                var frames=new IconBitmapDecoder(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad)
+                    .Frames.OrderBy(frame=>frame.PixelWidth).ToArray();
+                BitmapSource source=frames.FirstOrDefault(frame=>frame.PixelWidth>=size) ?? frames.Last();
+                if(source.PixelWidth!=size) {
+                    double scale=(double)size/source.PixelWidth;
+                    source=new TransformedBitmap(source,new System.Windows.Media.ScaleTransform(scale,scale));
+                }
+                var pixels=new FormatConvertedBitmap(source,System.Windows.Media.PixelFormats.Pbgra32,null,0);
+                var image=new Bitmap(size,size,PixelFormat.Format32bppPArgb);
+                var data=image.LockBits(new Rectangle(0,0,size,size),ImageLockMode.WriteOnly,image.PixelFormat);
+                try { pixels.CopyPixels(System.Windows.Int32Rect.Empty,data.Scan0,data.Stride*size,data.Stride); }
+                finally { image.UnlockBits(data); }
+                return image;
+            }
+        }
+        static void UpdateLogo(PictureBox logo) {
+            int size=Math.Min(logo.ClientSize.Width,logo.ClientSize.Height);
+            var old=logo.Image;
+            if(size<=0 || (old!=null && old.Width==size)) return;
+            logo.Image=WelcomeImage(size);
+            if(old!=null) old.Dispose();
+        }
         Form Welcome() {
             var f=new Form {Text=Product,Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,
                 FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=true,
                 ClientSize=new Size(490,242),BackColor=Color.White,Font=new Font("Segoe UI",10),
-                AutoScaleMode=AutoScaleMode.Dpi,ForeColor=Color.FromArgb(12,30,66)};
-            var logo=new PictureBox {Left=26,Top=27,Width=40,Height=40,SizeMode=PictureBoxSizeMode.Zoom,
-                Image=new Icon(ProductIcon,48,48).ToBitmap()};
+                ForeColor=Color.FromArgb(12,30,66)};
+            f.SuspendLayout();
+            f.AutoScaleMode=AutoScaleMode.Dpi;
+            f.AutoScaleDimensions=new SizeF(96,96);
+            var logo=new PictureBox {Left=26,Top=27,Width=40,Height=40,SizeMode=PictureBoxSizeMode.CenterImage};
+            logo.SizeChanged+=(s,e)=>UpdateLogo(logo);
+            logo.Disposed+=(s,e)=>{if(logo.Image!=null) logo.Image.Dispose();};
+            UpdateLogo(logo);
             f.Controls.Add(logo);
             heading=new Label {Left=80,Top=30,Width=395,Height=44,Font=new Font("Segoe UI",15,FontStyle.Bold)};
             f.Controls.Add(heading);
@@ -261,6 +300,7 @@ namespace Pinbase {
             f.Controls.Add(action);f.AcceptButton=action;
             f.FormClosed+=(s,e)=>{pairing=null;if(!menu.Online) Stop();};
             UpdateWelcome("welcome");
+            f.ResumeLayout(true);
             return f;
         }
         void ShowWelcome(string state) {
