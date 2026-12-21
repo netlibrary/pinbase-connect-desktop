@@ -14,7 +14,7 @@ using System.Windows.Forms;
 using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("Pinbase Connect Desktop")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.2.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
@@ -50,15 +50,17 @@ namespace Pinbase {
                         if(welcome.Visible || welcome.Controls.Count!=4 || test.action==null) return 6;
                         foreach(Control c in welcome.Controls) if(c is TextBox) return 7;
                         var logo=welcome.Controls.OfType<PictureBox>().Single();
-                        foreach(int size in new[]{40,50,60,70,80,100,120,160,40}) {
+                        foreach(int size in new[]{16,20,24,32,40,48,50,60,64,70,80,96,100,120,128,160,256,40}) {
                             logo.Size=new Size(size,size);
                             if(logo.Image==null || logo.Image.Size!=logo.ClientSize) return 9;
                             if(logo.SizeMode!=PictureBoxSizeMode.CenterImage) return 10;
+                            if(!CheckMark((Bitmap)logo.Image)) return 11;
                         }
                     }
                     using(var dialog=Dialog("Test","Example","Folder","OK",f=>{})) {
                         if(dialog.Controls.Count!=5 || dialog.Visible) return 4;
                         if(ProductIcon==null || test.tray.Icon!=ProductIcon || dialog.Icon!=ProductIcon) return 5;
+                        using(var icon=ProductIcon.ToBitmap()) if(!CheckMark(icon)) return 12;
                     }
                 }
                 return 0;
@@ -250,6 +252,21 @@ namespace Pinbase {
             f.Shown+=(s,e)=>cancel.Focus();
             return f;
         }
+        // The free-standing P fills most of the height and leaves the background transparent.
+        static bool CheckMark(Bitmap image) {
+            int top=image.Height, bottom=-1, transparent=0;
+            for(int y=0;y<image.Height;y++) {
+                for(int x=0;x<image.Width;x++) {
+                    int alpha=image.GetPixel(x,y).A;
+                    if(alpha==0) transparent++;
+                    if(alpha<128) continue;
+                    top=Math.Min(top,y);
+                    bottom=y;
+                }
+            }
+            return transparent>image.Width*image.Height*0.4 && bottom-top+1>=image.Height*0.8;
+        }
+
         // ExtractAssociatedIcon returns a single shell-sized icon. The dialog needs all ICO frames.
         static Bitmap WelcomeImage(int size) {
             using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("pinbase.ico")) {

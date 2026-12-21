@@ -71,8 +71,8 @@
       <StackPanel>
         <StackPanel Margin="14,20,14,12">
           <StackPanel Orientation="Horizontal">
-            <Image Name="Logo" Width="119" Height="26" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Pinbase"/>
-            <TextBlock Text="Connect" Margin="8,-2,0,0" Foreground="#2456DC" FontSize="21" FontWeight="SemiBold"/>
+            <Image Name="Logo" Width="133" Height="29" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Pinbase"/>
+            <TextBlock Text="Connect" Margin="8,-1,0,0" Foreground="#2456DC" FontSize="23" FontWeight="SemiBold"/>
           </StackPanel>
           <DockPanel Margin="0,13,0,0" TextBlock.FontSize="13" TextBlock.FontWeight="SemiBold">
             <Viewbox Width="16" Height="16" Margin="0,0,7,0">

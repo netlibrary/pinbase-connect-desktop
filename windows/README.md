@@ -14,9 +14,9 @@ Opening Admin starts a loopback-only forward for port 5100. The tray opens the d
 
 ## Windows icon
 
-Run `node brand/scripts/buildBrand.mjs --desktop` from the directory containing the brand, frontend and desktop repositories to regenerate the icon. The compiler embeds `windows/pinbase.ico` directly. Windows uses this resource for the executable, tray and dialogs. The 32-bit ICO places the blue P on a white rounded square. Use the light-background artwork from `pinbase-brand/aktuell` with `tab-symbol.svg` at 16, 20, 24, 32, 40 and 48 px and `marke-verlauf.svg` at 64, 96, 128 and 256 px. The mark is centered at 75% of the tile height. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.
+Run `node brand/scripts/buildBrand.mjs --desktop` from the directory containing the brand, frontend and desktop repositories to regenerate the icon and the transparent tray-menu wordmark. The compiler embeds `windows/pinbase.ico` directly. Windows uses this resource for the executable, tray and dialogs. The 32-bit ICO uses a transparent background. The P fills about 89% of each frame’s height. Small frames (16, 20, 24, 32, 40 and 48 px) use the toolbar geometry and gradient for light and dark backgrounds. Large frames (64, 96, 128 and 256 px) use the full mark. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.
 
-The pairing dialog reads the embedded ICO frames directly. It displays the 40 px frame at 100% scaling and downsamples the next larger frame for intermediate sizes. The hidden build check exercises logo sizes from 40 to 160 px.
+The pairing dialog reads the embedded ICO frames directly. It displays the 40 px frame at 100% scaling and downsamples the next larger frame for intermediate sizes. The hidden build check verifies transparent backgrounds and mark height for the shell icon, all ten embedded sizes and intermediate sizes up to 160 px.
 
 Check the built EXE in Explorer at small and large icon sizes. Firefox on Windows can show its generic executable symbol in the downloads list even when the file has a custom icon.
 
