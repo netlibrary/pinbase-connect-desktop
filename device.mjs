@@ -170,7 +170,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop ' + desktopVersion)
+    console.log('Pinbase Agent Connector ' + desktopVersion)
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
@@ -180,7 +180,7 @@ async function main() {
   if (process.argv.length > 4 || (process.argv[3] && !['--remember','--forget','--check'].includes(process.argv[3]))) throw Error('usage')
   const config = validate(JSON.parse((await readFile(process.argv[2],'utf8')).replace(/^\uFEFF/,'')))
   if (process.argv[3] === '--check') {
-    console.log('Pinbase Connect Desktop ·', hostname(), '·', config.tool)
+    console.log('Pinbase Agent Connector ·', hostname(), '·', config.tool)
     for (const p of config.places) {
       console.log(config.taskApprovals?.includes(p.id) ? '[Pinbase task approval]' : '[workspace]', JSON.stringify(p.folder))
     }
@@ -209,10 +209,10 @@ export async function runDevice(config, option, desktop) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid')
   let paired = !!saved
   const expiry = Date.now()+600000
-  console.log('Pinbase Connect ·', hostname(), '·', config.tool)
+  console.log('Pinbase Agent Connector ·', hostname(), '·', config.tool)
   function showCode() {
     const code = createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-')
-    console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',code)
+    console.log('Confirm only in your own Pinbase Agents tab within 10 minutes:',code)
   }
   if (!paired) showCode()
   let errors=0
@@ -225,13 +225,13 @@ export async function runDevice(config, option, desktop) {
       } catch {
         desktop?.admin?.authorize(false)
         desktop?.notify({type:'offline'})
-        if (!errors++) console.error('Pinbase Connect · offline. Retrying…')
+        if (!errors++) console.error('Pinbase Agent Connector · offline. Retrying…')
         const backoff=Math.min(60000,errors*5000)
         if (desktop) await desktop.wait(backoff)
         else await delay(backoff)
         continue
       }
-      if (paired && !ok) { console.error('Pinbase Connect · disconnected.'); break }
+      if (paired && !ok) { console.error('Pinbase Agent Connector · disconnected.'); break }
       if (!paired && ok) {
         if (option==='--remember') {
           await mkdir(home,{recursive:true,mode:0o700})

@@ -58,7 +58,7 @@ export function taskPrompt(input,threadId) {
         + 'Call memory_task action claim with id ' + task + ' before doing any work. Stop unless confirmed for this exact ticket. '
         + 'Respect rules requiring explicit approval in chat. Ask for approval if needed.',
     'Report blocking questions via memory_task action ask for this id. End the turn while waiting. Use finish when done. '
-    + (input.delivery ? 'For Pinbase Memory calls use only memory_session_start and memory_task. This limit applies to Pinbase calls only. Local tools remain subject to existing sandbox permissions and project rules. Check the current state before changing it. For session start use the exact project and role IDs above, client_session and the hook session_id if provided. For memory_task omit session_id after startup. Do not send suggestions or additional messages.' : 'If useful, then offer one concrete follow-up via memory_task action suggest without id. Wait for approval.')
+    + (input.delivery ? 'For Pinbase Agents calls use only memory_session_start and memory_task. This limit applies to Pinbase calls only. Local tools remain subject to existing sandbox permissions and project rules. Check the current state before changing it. For session start use the exact project and role IDs above, client_session and the hook session_id if provided. For memory_task omit session_id after startup. Do not send suggestions or additional messages.' : 'If useful, then offer one concrete follow-up via memory_task action suggest without id. Wait for approval.')
   ].join(' ')
 }
 

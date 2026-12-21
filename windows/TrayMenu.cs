@@ -41,7 +41,7 @@ namespace Pinbase {
             Get<TextBlock>("Checking").Text = T("Admin-Verbindung wird geprüft …","Checking Admin connection…");
             Get<TextBlock>("Connected").Text = T("Admin-Verbindung steht","Admin connected");
             Get<TextBlock>("ErrorTitle").Text = T("Pinbase Admin nicht erreichbar","Pinbase Admin unavailable");
-            Bind("Connect",T("Connect öffnen","Open Connect"),delegate { window.Hide(); connect(); });
+            Bind("Connect",T("Rechner verwalten","Manage computers"),delegate { window.Hide(); connect(); });
             Bind("Folders",T("Lokale Freigaben","Local approvals"),delegate {
                 grants.PlacementTarget = Get<Button>("Folders");
                 grants.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;

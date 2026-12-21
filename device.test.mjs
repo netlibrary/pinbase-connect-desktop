@@ -169,7 +169,7 @@ test('version matches package and offline check never starts pairing',async t=>{
   t.after(()=>rm(folder,{recursive:true,force:true}))
   const run=(...args)=>spawnSync(process.execPath,['device.mjs',...args],{encoding:'utf8',timeout:4500,windowsHide:true})
   const {version}=JSON.parse(await readFile('package.json','utf8'))
-  assert.equal(run('--version').stdout.trim(),'Pinbase Connect Desktop '+version)
+  assert.equal(run('--version').stdout.trim(),'Pinbase Agent Connector '+version)
   const file=join(folder,'machine.json')
   await writeFile(file,JSON.stringify({...config,taskApprovals:[]}))
   const check=run(file,'--check')

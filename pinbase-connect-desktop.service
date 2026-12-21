@@ -1,5 +1,5 @@
 [Unit]
-Description=Pinbase Connect Desktop
+Description=Pinbase Agent Connector
 After=network-online.target
 
 [Service]

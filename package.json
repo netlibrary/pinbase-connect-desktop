@@ -2,7 +2,7 @@
   "name": "@pinbase/connect-desktop",
   "version": "1.5.2",
   "private": true,
-  "description": "Pinbase Connect Desktop for approved project folders",
+  "description": "Pinbase Agent Connector for approved project folders",
   "type": "module",
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-connect-desktop",

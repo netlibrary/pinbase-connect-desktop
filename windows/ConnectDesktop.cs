@@ -13,12 +13,12 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Media.Imaging;
 
-[assembly: AssemblyTitle("Pinbase Connect Desktop")]
+[assembly: AssemblyTitle("Pinbase Agent Connector")]
 [assembly: AssemblyVersion("1.5.2.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
-        const string Product = "Pinbase Connect Desktop";
+        const string Product = "Pinbase Agent Connector";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
         static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
@@ -69,7 +69,7 @@ namespace Pinbase {
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
             using (var mutex = new Mutex(true, @"Local\Pinbase.ConnectDesktop",out first)) {
-                if (!first) { MessageBox.Show(T("Connect läuft bereits im Infobereich.","Connect is running in the system tray."), Product); return 0; }
+                if (!first) { MessageBox.Show(T("Pinbase Agent Connector läuft bereits im Infobereich.","Pinbase Agent Connector is running in the system tray."), Product); return 0; }
                 try {
                     do {
                         using (var app = new ConnectDesktop(true)) {
@@ -79,8 +79,8 @@ namespace Pinbase {
                     } while(true);
                     return 0;
                 } catch {
-                    MessageBox.Show(T("Pinbase Connect Desktop konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
-                                      "Pinbase Connect Desktop could not start. Check that Node.js 22 or later is installed."),Product);
+                    MessageBox.Show(T("Pinbase Agent Connector konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
+                                      "Pinbase Agent Connector could not start. Check that Node.js 22 or later is installed."),Product);
                     return 1;
                 }
             }
@@ -100,7 +100,7 @@ namespace Pinbase {
             ui.CreateControl();
             tray.Icon=ProductIcon;
             menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
-                ()=>Process.Start("https://pinbase.app/app/connect"),Stop);
+                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop);
         }
         ConnectDesktop(bool start) : this() {
             string node=Node();
@@ -339,8 +339,8 @@ namespace Pinbase {
                 : retry
                 ? T("Pinbase ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.",
                     "Could not reach Pinbase. Check your internet connection and try again.")
-                : T("Verbinde diesen PC mit deinem Pinbase-Konto. Im Browser bestätigst du die Verbindung. Du entscheidest danach, in welchen Ordnern Codex arbeiten darf.",
-                    "Connect this PC to your Pinbase account. Confirm in your browser, then choose which folders Codex can work in.");
+                : T("Verbinde diesen PC mit Pinbase Agents. Im Browser bestätigst du die Verbindung. Du entscheidest danach, in welchen Ordnern Codex arbeiten darf.",
+                    "Connect this PC to Pinbase Agents. Confirm in your browser, then choose which folders Codex can work in.");
             action.Text=waiting?T("Browser erneut öffnen","Reopen browser"):
                 retry?T("Erneut versuchen","Try again"):T("Mit Pinbase verbinden","Connect to Pinbase");
             action.Enabled=true;

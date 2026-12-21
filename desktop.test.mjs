@@ -220,6 +220,10 @@ test('Browser round trip is local, one-use and returns no device credential',asy
   t.after(session.close)
   const link=new URL(session.url)
   assert.equal(link.origin,'https://pinbase.app')
+  const launcher=readFileSync(new URL('./windows/ConnectDesktop.cs',import.meta.url),'utf8')
+  const prefix=launcher.match(/link\.StartsWith\("([^"]+)"/)?.[1]
+  assert.equal(prefix,'https://pinbase.app/app/connect#desktop/')
+  assert.ok(session.url.startsWith(prefix))
   const [,port,challenge,machine]=link.hash.split('/')
   assert.equal(machine,'work-pc')
   const anchor=randomUUID(),state='d'.repeat(64)

@@ -69,7 +69,7 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
     }
     catch {
       local.failed = input.version
-      console.error('Pinbase Connect · start failed. Check your agent and task.')
+      console.error('Pinbase Agent Connector · start failed. Check your agent and task.')
     }
   }
   return true
@@ -87,7 +87,7 @@ async function main() {
   const file = join(home, connectionId + '.device')
   if (option === '--forget') {
     await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e })
-    console.log('Local pairing removed. Disconnect this folder in Pinbase Connect too.')
+    console.log('Local pairing removed. Disconnect this folder in Pinbase Agents too.')
     return
   }
   const stored = await readFile(file, 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e })
@@ -96,8 +96,8 @@ async function main() {
   const client = tool === 'codex' ? await connectCodex(folder) : claudeClient(folder)
   const deadline = Date.now() + 600000
   let paired = !!stored
-  console.log('Pinbase Connect ·', local.machine, '·', folder, '·', tool)
-  if (!paired) console.log('Confirm only in your own Pinbase Connect tab within 10 minutes:',
+  console.log('Pinbase Agent Connector ·', local.machine, '·', folder, '·', tool)
+  if (!paired) console.log('Confirm only in your own Pinbase Agents tab within 10 minutes:',
     pairing(connectionId, token).match(/.{4}/g).join('-'))
   try {
     let failures = 0
@@ -108,7 +108,7 @@ async function main() {
         accepted = await receive(client, local, token)
         failures = 0
       } catch {
-        if (!failures++) console.error('Pinbase Connect · offline. Retrying…')
+        if (!failures++) console.error('Pinbase Agent Connector · offline. Retrying…')
         await delay(Math.min(60000, 5000 * failures))
         continue
       }

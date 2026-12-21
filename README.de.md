@@ -1,36 +1,36 @@
-# Pinbase Connect Desktop
+# Pinbase Agent Connector
 
-[English](README.md) · [Connect](https://pinbase.app/app/connect) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
+[English](README.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
-Pinbase Connect Desktop empfängt Aufträge auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
+Pinbase Agent Connector empfängt Aufträge von Pinbase Agents auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
 
-Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnummer an Pinbase. Connect kann damit passende Updates empfehlen. Es gibt keine automatische Installation. Beende nach dem letzten Auftrag die laufende App oder den Dienst und starte die neue Version mit demselben Benutzer und derselben Konfiguration.
+Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnummer an Pinbase. Pinbase Agents kann damit passende Updates empfehlen. Es gibt keine automatische Installation. Beende nach dem letzten Auftrag die laufende App oder den Dienst und starte die neue Version mit demselben Benutzer und derselben Konfiguration.
 
 ## Vorbereitung
 
-Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Connect Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Connect Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
+Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Agent Connector ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Agent Connector neu. Du musst den Windows-Suchpfad für die App nicht ändern.
 
-Richte Pinbase Memory unter **Gedächtnis → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort im Gedächtnis.
+Richte Pinbase Agents unter **Agents → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort in Pinbase Agents.
 
 Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ändern. Welche Ressourcen auch außerhalb des Arbeitsordners erreichbar sind, hängt von den Rechten der CLI ab.
 
 ## Windows mit Codex
 
-1. Lade [Pinbase Connect Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v1.3.0/Pinbase-Connect-Desktop.exe) herunter und starte die Anwendung. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner. Beende bei einem Update zuerst den bisherigen Helfer nach dem letzten Auftrag.
+1. Lade [Pinbase Agent Connector für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und starte die Anwendung. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner. Beende bei einem Update zuerst den bisherigen Helfer nach dem letzten Auftrag.
 2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
 3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
 
 **Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du den Zugriff auf einen Ordner widerrufen. Die App muss laufen, damit Aufträge ankommen.
 
-**Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Connect, prüfe den bestätigten Arbeitsort im Gedächtnis. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
+**Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Pinbase Agents, prüfe dort den bestätigten Arbeitsort. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
 
 ## Agentenchat, Terminal und Server
 
 Für unbeaufsichtigte Codex-Aufträge muss die lokale Freigabe bei der Einrichtung bestätigt sein.
 
-1. Öffne **Connect → Deine Rechner → Rechner verbinden**. Wähle den Rechner, die Ordner und dein Werkzeug. Bei **Agentenchat** prüfst du den Einrichtungstext und fügst ihn auf dem Zielrechner in deinen Chat ein. Bestätige dort die Installation. Für die manuelle Einrichtung folge den Schritten 2 und 3.
-2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-connect-desktop/releases/tag/v1.3.0) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
+1. Öffne **Agents → Agentensysteme → Rechner verwalten → Rechner verbinden**. Wähle den Rechner, die Ordner und dein Werkzeug. Bei **Agentenchat** prüfst du den Einrichtungstext und fügst ihn auf dem Zielrechner in deinen Chat ein. Bestätige dort die Installation. Für die manuelle Einrichtung folge den Schritten 2 und 3.
+2. Unter **Manuell** lädst du das [ZIP-Archiv](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest) und `machine.json` herunter. Vergleiche die Prüfsumme mit `SHA256SUMS`. Das geht mit `Get-FileHash` unter Windows, `shasum -a 256` unter macOS oder `sha256sum` unter Linux. Entpacke das Archiv außerhalb deiner Projekte. Lege `machine.json` neben `device.mjs`. Die Datei enthält mögliche Arbeitsordner und lokale Freigaben. Behandle sie vertraulich.
 3. Öffne im entpackten Ordner ein Terminal. Prüfe die Ordner und Freigaben, bevor du den Agenten startest. Zusätzliche Pakete brauchst du nicht.
 
 ```sh
@@ -39,26 +39,26 @@ node device.mjs machine.json --check
 node device.mjs machine.json --remember
 ```
 
-4. Gib den Kopplungscode innerhalb von zehn Minuten **nur in deinem eigenen Pinbase Connect** ein. Teile ihn nicht im Chat. Prüfe, ob die ausgewählten Ordner online sind. Erstelle unter **Gedächtnis → Projektübersicht** einen Auftrag und wähle den Rechner aus.
+4. Gib den Kopplungscode innerhalb von zehn Minuten **nur in deinem eigenen Konto unter „Pinbase Agents“** ein. Teile ihn nicht im Chat. Prüfe, ob die ausgewählten Ordner online sind. Erstelle unter **Agents → Projektübersicht** einen Auftrag und wähle den Rechner aus.
 
 `--check` prüft das Dateiformat und listet Ordner ohne Netzwerkverbindung auf. Prüfe Anmeldung und Ordnerzugriff gesondert. Unter Windows prüft der Agent vor dem Empfang die Codex-Sandbox. Auch wenn der Rechner online ist, können lokale Dienste für die Sandbox unerreichbar sein.
 
 ## Verbindung testen
 
-Öffne in Connect deinen Rechner, wähle einen aktivierten Ordner und klicke auf **Testauftrag senden**. Der echte Auftrag kann Kontingent bei deinem KI-Anbieter verbrauchen. Der Agent soll Projekt und Arbeitsordner ohne Dateiänderungen bestätigen. Eine erfolgreiche Antwort bestätigt diesen Weg. Andere Dienste können eigene Freigaben benötigen.
+Öffne in Pinbase Agents deinen Rechner, wähle einen aktivierten Ordner und klicke auf **Testauftrag senden**. Der echte Auftrag kann Kontingent bei deinem KI-Anbieter verbrauchen. Der Agent soll Projekt und Arbeitsordner ohne Dateiänderungen bestätigen. Eine erfolgreiche Antwort bestätigt diesen Weg. Andere Dienste können eigene Freigaben benötigen.
 
-Prüfe für Codex Anmeldung und Pinbase Memory unter demselben Betriebssystemkonto. Prüfe bei Ordnerproblemen Pfad und Sandbox-Zugriff und lass die Isolation aktiv. Ändert sich die Ordnerliste im Terminalbetrieb, brauchst du eine neue Konfiguration. Der Agent übermittelt kurze Fehlercodes ohne den Wortlaut lokaler Fehler. Ältere Server zeigen eventuell nur eine allgemeine Warnung.
+Prüfe für Codex Anmeldung und Pinbase Agents unter demselben Betriebssystemkonto. Prüfe bei Ordnerproblemen Pfad und Sandbox-Zugriff und lass die Isolation aktiv. Ändert sich die Ordnerliste im Terminalbetrieb, brauchst du eine neue Konfiguration. Der Agent übermittelt kurze Fehlercodes ohne den Wortlaut lokaler Fehler. Ältere Server zeigen eventuell nur eine allgemeine Warnung.
 
 ## Freigaben und Daten
 
-- Der Agent fragt über ausgehende HTTPS-Verbindungen bei `https://api.pinbase.app/mcp/computer` an. Er übermittelt Arbeitsort und Verfügbarkeit und vergleicht zurückgegebene Kennungen mit der lokalen Liste. Die CLI erhält zunächst eine Referenz. Den Auftragstext erhält sie nach der Übernahme über Pinbase Memory. Der jeweilige KI-Anbieter verarbeitet die Eingaben.
+- Der Agent fragt über ausgehende HTTPS-Verbindungen bei `https://api.pinbase.app/mcp/computer` an. Er übermittelt Arbeitsort und Verfügbarkeit und vergleicht zurückgegebene Kennungen mit der lokalen Liste. Die CLI erhält zunächst eine Referenz. Den Auftragstext erhält sie nach der Übernahme über Pinbase Agents. Der jeweilige KI-Anbieter verarbeitet die Eingaben.
 - Nur aktivierte Ordner empfangen Aufträge. Die lokale Codex-Liste `taskApprovals` enthält Arbeitsort-IDs. Damit darf der Agent im laufenden Chat den passenden Pinbase-Sitzungsstart und Aufrufe zum zugestellten Auftrag bestätigen. Dazu braucht der Prozess den vorhandenen Zugang über `PINBASE_MEMORY_KEY_CODEX`. Keine Schlüssel in Konfiguration, Chat oder Dienstdatei eintragen. Weitere Freigaben und die Sandbox bleiben bestehen. Claude Code nutzt die bestehenden Rechte.
-- Zum Stoppen neuer Aufträge deaktiviere den Ordner in Connect. Laufende Arbeit kann weitergehen. Im Terminalbetrieb entferne zum lokalen Widerruf die IDs aus `taskApprovals` und starte den Agenten neu. Fehlen neue Ordner in der lokalen Liste, prüfe die aktualisierte Konfiguration und kopple den Rechner erneut.
+- Zum Stoppen neuer Aufträge deaktiviere den Ordner in Pinbase Agents. Laufende Arbeit kann weitergehen. Im Terminalbetrieb entferne zum lokalen Widerruf die IDs aus `taskApprovals` und starte den Agenten neu. Fehlen neue Ordner in der lokalen Liste, prüfe die aktualisierte Konfiguration und kopple den Rechner erneut.
 - Mit `--remember` liegt die Geräteanmeldung im Benutzerprofil unter `~/.pinbase/connect`. Ohne diese Option bleibt eine neue Kopplung nur während der Laufzeit erhalten. Kopiere keine Zugangsdaten zwischen Rechnern. Im normalen Betrieb ist kein eingehender Port nötig. `pinbase-codex.mjs` ist eine separate, temporäre Verbindung über localhost für den Direktstart im Browser.
 
 ## Linux-VM
 
-Verwende einen eigenen Benutzer ohne Administratorrechte und eine eigene Projektkopie. Wähle in Connect den Arbeitsort der VM. Übertrage die Konfiguration geschützt und kopple die VM im Terminal. Die Desktop-App kann geschlossen bleiben.
+Verwende einen eigenen Benutzer ohne Administratorrechte und eine eigene Projektkopie. Wähle in Pinbase Agents den Arbeitsort der VM. Übertrage die Konfiguration geschützt und kopple die VM im Terminal. Die Desktop-App kann geschlossen bleiben.
 
 Für den optionalen [systemd-Benutzerdienst](https://man7.org/linux/man-pages/man1/systemctl.1.html) beende nach der Kopplung den Prozess mit Strg+C. Passe Node-Pfad, Suchpfad zur CLI, Arbeitsordner und Dienstumgebung an. Das Beispiel erwartet die Dateien unter `~/pinbase-connect-desktop`. Prüfe den Zugriff unter dem Dienstbenutzer.
 
@@ -78,6 +78,6 @@ Bei einem Wechsel von einer früheren Version des systemd-Dienstes deaktiviere z
 
 Lass laufende Aufträge fertig werden und stoppe den Agenten. Für den Beispieldienst verwende `systemctl --user disable --now pinbase-connect-desktop.service`. Beim Update das neue Paket prüfen und entpacken, die Konfiguration behalten und den Agenten unter demselben Benutzer starten. Es gibt kein automatisches Update.
 
-Zum Entfernen die Verbindung in Connect trennen, den Agenten stoppen und im ursprünglichen Benutzerkonto `node device.mjs machine.json --forget` ausführen. Anschließend den Installationsordner, die Konfiguration und den gegebenenfalls eingerichteten Dienst entfernen.
+Zum Entfernen die Verbindung in Pinbase Agents trennen, den Agenten stoppen und im ursprünglichen Benutzerkonto `node device.mjs machine.json --forget` ausführen. Anschließend den Installationsordner, die Konfiguration und den gegebenenfalls eingerichteten Dienst entfernen.
 
 Die Tests im Repository laufen mit `npm test` und synthetischen Daten. Veröffentliche in Fehlerberichten keine Zugangsdaten, Kopplungscodes, Projektpfade oder Auftragsinhalte.
