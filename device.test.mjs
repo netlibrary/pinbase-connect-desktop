@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { receiver, readyCodex,validate } from './device.mjs'
@@ -162,7 +163,7 @@ test('nur lokal aufgeführte Codex-Arbeitsorte können freigegeben werden',()=>{
 
 test('version matches package and offline check never starts pairing',async t=>{
   const {spawnSync}=await import('node:child_process')
-  const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises')
+  const {mkdtemp,writeFile,rm}=await import('node:fs/promises')
   const {tmpdir}=await import('node:os')
   const folder=await mkdtemp(join(tmpdir(),'pinbase-connect-desktop-test-'))
   t.after(()=>rm(folder,{recursive:true,force:true}))
@@ -209,6 +210,8 @@ test('only diagnostic codes travel, and recovery clears the previous problem', a
   await device.poll('test')
   await device.poll('test')
   assert.deepEqual(reports.map(r=>r.diagnostics),[{}, {[a.id]:'workspace'}, {[a.id]:'unknown'}, {}])
+  const {version} = JSON.parse(await readFile('package.json','utf8'))
+  assert.ok(reports.every(r => r.desktopVersion === version))
   assert.ok(!JSON.stringify(reports).includes('sensitive text'))
   device.close()
 })

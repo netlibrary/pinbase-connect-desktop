@@ -4,6 +4,8 @@
 
 Receive a task on a computer or VM and run it in a confirmed project folder with Codex or Claude Code. The browser can close after pairing. Keep the computer and **one copy of the agent** running. Sent tasks wait in Pinbase when it is offline.
 
+Starting with 1.5.0, the agent reports its version to Pinbase during connection checks so Connect can recommend updates. Updates are manual. After the last task finishes, stop the running app or service and start the new version with the same user and configuration.
+
 ## Before you begin
 
 - Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Connect Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Connect Desktop after installing Codex. The Windows app does not require any changes to PATH.

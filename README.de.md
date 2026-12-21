@@ -4,6 +4,8 @@
 
 Pinbase Connect Desktop empfängt Aufträge auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
 
+Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnummer an Pinbase. Connect kann damit passende Updates empfehlen. Es gibt keine automatische Installation. Beende nach dem letzten Auftrag die laufende App oder den Dienst und starte die neue Version mit demselben Benutzer und derselben Konfiguration.
+
 ## Vorbereitung
 
 Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Connect Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Connect Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.

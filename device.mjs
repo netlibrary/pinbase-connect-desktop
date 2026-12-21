@@ -7,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
 
+const desktopVersion = '1.5.0'
+
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {
   if (!uuid(config.anchor) || !['codex', 'claude'].includes(config.tool) || !Array.isArray(config.places)
@@ -97,7 +99,7 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-        body:JSON.stringify({device:anchor,machine,tool,desktop:desktop?'windows':'console',approved,declined,
+        body:JSON.stringify({device:anchor,machine,tool,desktop:desktop?'windows':'console',desktopVersion,approved,declined,
           ...(desktop?.admin ? {adminMenu:true} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
@@ -168,7 +170,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop 1.4.1')
+    console.log('Pinbase Connect Desktop ' + desktopVersion)
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
