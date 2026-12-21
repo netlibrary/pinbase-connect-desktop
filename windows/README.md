@@ -2,7 +2,7 @@
 
 Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm and the .NET Framework 4.8 developer tools. No signing certificate is used by this build. The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
 
-The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
+The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
 ## Optional Pinbase Admin access (1.4.0)
 

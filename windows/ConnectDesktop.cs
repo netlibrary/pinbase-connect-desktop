@@ -23,14 +23,7 @@ namespace Pinbase {
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         readonly Control ui = new Control();
         readonly NotifyIcon tray = new NotifyIcon();
-        readonly ContextMenuStrip menu = new ContextMenuStrip();
-        readonly ToolStripMenuItem status = new ToolStripMenuItem(Product);
-        readonly ToolStripMenuItem grants = new ToolStripMenuItem(T("Lokale Freigaben", "Local approvals"));
-        readonly ToolStripMenuItem connect = new ToolStripMenuItem(T("Connect öffnen","Open Connect"));
-        readonly ToolStripMenuItem admin = new ToolStripMenuItem();
-        readonly ToolStripMenuItem disconnectAdmin = new ToolStripMenuItem(T("Admin-Verbindung trennen","Disconnect Admin"));
-        readonly ToolStripSeparator adminStart = new ToolStripSeparator();
-        readonly ToolStripSeparator adminEnd = new ToolStripSeparator();
+        readonly TrayMenu menu;
         readonly Dictionary<string, Form> prompts = new Dictionary<string, Form>();
         readonly Process worker = new Process();
         bool stopping;
@@ -47,18 +40,9 @@ namespace Pinbase {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
                 using(var test=new ConnectDesktop()) {
                     if(!test.ui.IsHandleCreated) return 2;
-                    test.AddAdminMenu();
-                    if(test.admin.Available || test.disconnectAdmin.Available) return 8;
-                    test.OnMessage("{\"type\":\"admin\",\"state\":\"idle\"}");
-                    if(!test.admin.Available || !test.admin.Enabled || test.disconnectAdmin.Available) return 9;
-                    test.AdminState("checking");
-                    if(test.admin.Enabled || !test.disconnectAdmin.Available) return 10;
-                    test.AdminState("open");
-                    if(!test.admin.Enabled || !test.disconnectAdmin.Available) return 11;
-                    test.OnMessage("{\"type\":\"offline\"}");
-                    if(test.admin.Available || test.adminStart.Available || test.adminEnd.Available) return 12;
+                    if(!test.menu.Check()) return 8;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
-                    if(test.grants.DropDownItems.Count!=1 || test.grants.DropDownItems[0].Text!=@"C:\Test") return 3;
+                    if(test.menu.GrantCount!=1) return 3;
                     using(var welcome=test.Welcome()) {
                         if(welcome.Visible || welcome.Controls.Count!=4 || test.action==null) return 6;
                         foreach(Control c in welcome.Controls) if(c is TextBox) return 7;
@@ -101,7 +85,12 @@ namespace Pinbase {
             return path;
         }
 
-        ConnectDesktop() {ui.CreateControl(); tray.Icon=ProductIcon;}
+        ConnectDesktop() {
+            ui.CreateControl();
+            tray.Icon=ProductIcon;
+            menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
+                ()=>Process.Start("https://pinbase.app/app/connect"),Stop);
+        }
         ConnectDesktop(bool start) : this() {
             string node=Node();
             string folder=Path.Combine(Root,"1.4.0");
@@ -110,16 +99,11 @@ namespace Pinbase {
                 using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
                 using (var output=File.Create(Path.Combine(folder,m))) source.CopyTo(output);
             }
-            menu.Items.Add(status);
-            status.Enabled=false;
-            menu.Items.Add(connect);
-            connect.Click += (s,e)=> Process.Start("https://pinbase.app/app/connect");
-            menu.Items.Add(grants);
-            AddAdminMenu();
-            menu.Items.Add(T("Beenden","Quit"),null,(s,e)=>Stop());
             tray.Text=Product;
-            tray.ContextMenuStrip=menu;
-            tray.DoubleClick+=(s,e)=> {if (pairing!=null) pairing.Activate(); else menu.Show(Cursor.Position);};
+            tray.MouseClick+=(s,e)=> {
+                if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
+                else menu.Toggle();
+            };
             tray.Visible=true;
             worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs") {
                 WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
@@ -143,32 +127,19 @@ namespace Pinbase {
             worker.BeginErrorReadLine();
         }
 
-        void AddAdminMenu() {
-            menu.Items.AddRange(new ToolStripItem[]{adminStart,admin,disconnectAdmin,adminEnd});
-            admin.Click+=(s,e)=>Send(new {action="adminOpen"});
-            disconnectAdmin.Click+=(s,e)=>Send(new {action="adminClose"});
-            AdminState("hidden");
-        }
-        void AdminState(string state) {
-            bool checking=state=="checking";
-            adminStart.Visible=adminEnd.Visible=admin.Visible=checking || state=="idle" || state=="open";
-            admin.Enabled=!checking;
-            admin.Text=checking ? T("Admin-Verbindung wird geprüft …","Checking Admin connection…")
-                                : T("Pinbase Admin öffnen","Open Pinbase Admin");
-            disconnectAdmin.Visible=checking || state=="open";
-        }
         void AdminEvent(string state,string reason) {
-            AdminState(state);
-            if(state=="checking") Info(admin.Text);
-            if(state=="open") {
-                try { Process.Start("http://127.0.0.1:5100/"); }
-                catch {
-                    Send(new {action="adminClose"});
-                    MessageBox.Show(T("Der Browser konnte nicht geöffnet werden. Prüfe deinen Standardbrowser.",
-                        "Could not open the browser. Check your default browser."), Product);
+            if(reason==null) {
+                menu.SetAdmin(state,null);
+                if(state=="open") {
+                    try { Process.Start("http://127.0.0.1:5100/"); }
+                    catch {
+                        Send(new {action="adminClose"});
+                        MessageBox.Show(T("Der Browser konnte nicht geöffnet werden. Prüfe deinen Standardbrowser.",
+                            "Could not open the browser. Check your default browser."), Product);
+                    }
                 }
+                return;
             }
-            if(reason==null) return;
             string message;
             switch(reason) {
                 case "busy": message=T("Port 5100 ist belegt. Prüfe, welche Anwendung ihn nutzt, und versuche es erneut.",
@@ -180,7 +151,8 @@ namespace Pinbase {
                 default: message=T("Keine SSH-Verbindung. Prüfe das Serverziel und die SSH-Anmeldung auf diesem Rechner.",
                     "SSH is disconnected. Check the server address and SSH sign-in on this computer.");break;
             }
-            MessageBox.Show(message, "Pinbase Admin",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            menu.SetAdmin(state,message);
+            if(!menu.Visible) Info(message);
         }
 
         bool reload;
@@ -198,8 +170,8 @@ namespace Pinbase {
         void Stop() {
             if(stopping) return;
             stopping=true;
-            AdminState("hidden");
-            status.Text=T("Warte auf laufende Aufträge …","Finishing active tasks…");
+            menu.SetAdmin("hidden",null);
+            menu.SetStatus(false,T("Aufträge abschließen …","Finishing tasks…"));
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
@@ -222,12 +194,12 @@ namespace Pinbase {
                     try {Process.Start(link);} catch {ShowWelcome("retry");}
                     break;
                 case "online":
-                    if(status.Text!="Online") Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
+                    if(!menu.Online) Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
                                                       "Computer connected. Manage folder approvals here in the system tray."));
-                    status.Text="Online";
+                    menu.SetStatus(true,"Online");
                     if(pairing!=null) pairing.Close();
                     break;
-                case "offline": status.Text="Offline";AdminState("hidden");break;
+                case "offline": menu.SetStatus(false,"Offline");menu.SetAdmin("hidden",null);break;
                 case "admin":
                     AdminEvent((string)m["state"],m.ContainsKey("reason") ? (string)m["reason"] : null);
                     break;
@@ -237,16 +209,11 @@ namespace Pinbase {
                     if(prompts.TryGetValue((string)m["request"],out f)) { f.Tag=true;f.Close(); }
                     break;
                 case "grants":
-                    grants.DropDownItems.Clear();
-                    foreach(Dictionary<string,object> entry in (System.Collections.IEnumerable)m["items"]) {
-                        string id=(string)entry["id"], folder=(string)entry["folder"];
-                        grants.DropDownItems.Add(folder.Replace("&","&&"),null,(s,e)=> {
-                            if(MessageBox.Show(T("Freigabe für neue Aufträge widerrufen?","Revoke approval for new tasks?")+"\n\n"+folder,
-                               Product,MessageBoxButtons.YesNo, MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
-                                Send(new {action="revoke",id=id});
-                        });
-                    }
-                    if(grants.DropDownItems.Count==0) grants.DropDownItems.Add(T("Keine Freigaben","No approvals")).Enabled=false;
+                    menu.SetGrants((System.Collections.IEnumerable)m["items"],(id,folder)=> {
+                        if(MessageBox.Show(T("Freigabe für neue Aufträge widerrufen?","Revoke approval for new tasks?")+"\n\n"+folder,
+                            Product,MessageBoxButtons.YesNo, MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                            Send(new {action="revoke",id=id});
+                    });
                     break;
                 case "folderError": Info(T("Der gewählte Ordner stimmt nicht überein. Fordere die Freigabe erneut an.",
                     "Folder mismatch. Request approval again."));break;
@@ -292,7 +259,7 @@ namespace Pinbase {
             action.FlatAppearance.BorderSize=0;
             action.Click+=(s,e)=>{action.Enabled=false;Send(new {action="connect"});};
             f.Controls.Add(action);f.AcceptButton=action;
-            f.FormClosed+=(s,e)=>{pairing=null;if(status.Text!="Online") Stop();};
+            f.FormClosed+=(s,e)=>{pairing=null;if(!menu.Online) Stop();};
             UpdateWelcome("welcome");
             return f;
         }
