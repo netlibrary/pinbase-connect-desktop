@@ -168,7 +168,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Connect Desktop 1.4.0')
+    console.log('Pinbase Connect Desktop 1.4.1')
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
