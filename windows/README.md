@@ -1,8 +1,14 @@
 # Windows build
 
-Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm and the .NET Framework 4.8 developer tools. No signing certificate is used by this build. The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
+Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. No signing certificate is used by this build. The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
 
-The portable executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
+The installed executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
+
+## Installation and updates
+
+The public EXE contains the per-user MSI. It installs under `%LOCALAPPDATA%\Pinbase Agent Connector` and adds a Start menu shortcut. Keep the MSI UpgradeCode and component ID stable across releases. Pairing, local permissions and the admin configuration remain outside the program directory. A manual install asks the user to close an existing instance.
+
+At startup, every four hours and on opening the menu after 15 minutes, the app checks `https://pinbase.app/agent-connector.json`. Only a newer stable version enables the button. On click the app checks the manifest again, verifies the GitHub download against the published SHA-256 and embedded version, waits for current tasks, then starts the installer. Windows Installer handles rollback. A failed download leaves the existing process running.
 
 ## Optional Pinbase Admin access (1.4.0)
 
@@ -25,5 +31,5 @@ Check the built EXE in Explorer at small and large icon sizes. Firefox on Window
 - Use the approved commit for the version in `package.json`. Check the package version against `node device.mjs --version`.
 - Use the matching set in `dist`. Verify the SHA-256 for the ZIP matches `frontend/src/p_connect/pinbaseConnectDesktop.ts`. If signing the executable, refresh its checksum afterward.
 - After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-connect-desktop-<version>.zip`, `pinbase-connect-desktop-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Agent Connector. The repository is netlibrary/pinbase-connect-desktop and the package is @pinbase/connect-desktop.
-- Verify downloads before deploying the frontend. The backend must support desktop status reports and approval requests before the desktop flow is enabled.
+- Verify downloads before deploying the frontend. Publish the exact EXE SHA-256 and three-part version in `frontend/public/agent-connector.json` together with the web download links. Verify the live manifest against the GitHub release. The backend must support desktop status reports and approval requests before the desktop flow is enabled.
 - Set the published version, ZIP checksum and user-facing highlights in the frontend together. Deploy the backend fields for desktop version reporting before querying them in Connect, the dashboard and the inbox. An unreported version does not imply a failed connection.

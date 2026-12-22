@@ -3,13 +3,37 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
-import { receiver, readyCodex,validate } from './device.mjs'
+import { finishTasks, receiver, readyCodex,validate } from './device.mjs'
 import { connectCodex, windowsCodex } from './codex-client.mjs'
 
 const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
 const a=place('a'),b=place('b')
 const config={anchor:a.id,tool:'codex',places:[a,b],taskApprovals:[a.id,b.id]}
 const slot = p => ({...p,folder:'remote',grant:randomUUID()})
+test('updating waits for the active turn and skips new claims after the heartbeat',async ()=>{
+  const enabled=[slot(a)]
+  let claims=0, busy=true, ticks=0, closed=false
+  const desktop={declined:()=>[],sync:()=>{},stopping:false}
+  const device=receiver(config,async ()=>({
+    get busy(){return busy},
+    close(){closed=true}
+  }),async (_,options)=>{
+    if(JSON.parse(options.body).device) return Response.json({enabled})
+    claims++
+    return Response.json({task:null})
+  },desktop)
+  await device.poll('test')
+  desktop.stopping=true
+  await device.poll('test')
+  assert.equal(claims,1)
+  await finishTasks(device,async ()=>{
+    assert.equal(closed,false)
+    if(++ticks===2) busy=false
+  })
+  assert.equal(ticks,2)
+  device.close()
+  assert.equal(closed,true)
+})
 test('Windows uses an explicit CLI first and falls back to the registered app only', async () => {
   const cli = 'D:\\Program Files\\CLI\\codex.exe'
   const root = 'C:\\Apps\\OpenAI.Codex_1'

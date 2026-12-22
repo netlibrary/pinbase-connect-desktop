@@ -16,7 +16,7 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 
 ## Windows mit Codex
 
-1. Lade [Pinbase Agent Connector für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und starte die Anwendung. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner. Beende bei einem Update zuerst den bisherigen Helfer nach dem letzten Auftrag.
+1. Lade [Pinbase Agent Connector für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner.
 2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
 3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
@@ -73,6 +73,16 @@ systemctl --user status pinbase-connect-desktop.service
 Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](https://man7.org/linux/man-pages/man1/loginctl.1.html) aktiviert ist. Starte pro Kopplung nur einen Agenten.
 
 ## Update und Entfernung
+
+### Windows-App
+
+Öffne das Pinbase-Symbol im Infobereich. Neben dem Rechnernamen steht die installierte Version. Sobald eine neue Version verfügbar ist, erscheint **Jetzt aktualisieren** über **Beenden**. Die App prüft den Download, wartet auf laufende Aufträge und startet neu. Die Ordnerfreigaben und die Verbindung bleiben im selben Windows-Konto erhalten. Bei einem fehlgeschlagenen Download kannst du es im Menü erneut versuchen.
+
+Bei Versionen vor 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
+
+Zum Entfernen trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Agent Connector** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
+
+### Terminal und Dienst
 
 Bei einem Wechsel von einer früheren Version des systemd-Dienstes deaktiviere zuerst den bisherigen Dienst mit `systemctl --user disable --now pinbase-agent.service`, sobald alle Aufträge abgeschlossen sind. Übernimm deine Konfiguration und prüfe den Installationspfad, bevor du den neuen Dienst startest.
 

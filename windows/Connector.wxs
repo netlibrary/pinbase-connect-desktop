@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Pinbase Agent Connector" Language="1033"
+           Version="$(var.Version)" Manufacturer="Pinbase"
+           UpgradeCode="09B5418C-A3CD-4E01-97A6-38FFE350E477">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64"/>
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Pinbase Agent Connector is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="Connector.ico" SourceFile="windows\pinbase.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Connector.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://pinbase.app/downloads"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="InstallFolder" Name="Pinbase Agent Connector">
+          <Component Id="Connector" Guid="EFFC42BA-A474-4E36-BA9B-887611A75C43" Win64="yes">
+            <File Id="ConnectorExe" Name="Pinbase Agent Connector.exe" Source="dist\app\Pinbase Agent Connector.exe"/>
+            <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="Pinbase Agent Connector"
+                      Target="[#ConnectorExe]" WorkingDirectory="InstallFolder" Icon="Connector.ico"/>
+            <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Version"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+            <RemoveFolder Id="RemoveConnector" On="uninstall"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <Feature Id="Application" Title="Pinbase Agent Connector" Level="1">
+      <ComponentRef Id="Connector"/>
+    </Feature>
+  </Product>
+</Wix>

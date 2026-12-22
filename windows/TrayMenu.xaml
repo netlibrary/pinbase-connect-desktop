@@ -50,6 +50,18 @@
               </Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#DCE7FF"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#2B62E6"/></Trigger>
+              <Trigger Property="Name" Value="Update">
+                <Setter TargetName="Glyph" Property="Stroke" Value="White"/>
+                <Setter TargetName="Surface" Property="Background" Value="#2B62E6"/>
+                <Setter Property="Foreground" Value="White"/>
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="Name" Value="Update"/>
+                  <Condition Property="IsMouseOver" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Surface" Property="Background" Value="#214DC3"/>
+              </MultiTrigger>
               <Trigger Property="Name" Value="OpenAdmin">
                 <Setter TargetName="Glyph" Property="Stroke" Value="#2456DC"/>
                 <Setter TargetName="EndGlyph" Property="Stroke" Value="#2456DC"/>
@@ -82,7 +94,10 @@
               <Ellipse Name="Dot" Width="7" Height="7" Margin="0,0,6,0"/>
               <TextBlock Name="Status"/>
             </StackPanel>
-            <TextBlock Name="Machine" TextTrimming="CharacterEllipsis" Foreground="#42516D"/>
+            <DockPanel>
+              <TextBlock Name="Machine" MaxWidth="128" TextTrimming="CharacterEllipsis" Foreground="#42516D"/>
+              <TextBlock Name="Version" FontSize="12" FontWeight="Normal" Margin="8,1,0,0" Foreground="#54637B"/>
+            </DockPanel>
           </DockPanel>
         </StackPanel>
         <Separator/>
@@ -127,6 +142,10 @@
           </Border>
         </StackPanel>
         <Separator/>
+        <StackPanel Name="UpdateGroup" Visibility="Collapsed" Margin="0,3,0,5">
+          <TextBlock Name="UpdateHint" Margin="13,0,13,9" FontSize="13" Foreground="#42516D" TextWrapping="Wrap"/>
+          <Button Name="Update" Height="42" Tag="M12,3V15 M6.5,10L12,15.5 17.5,10 M3,15V19Q3,21 5,21H19Q21,21 21,19V15"/>
+        </StackPanel>
         <Button Name="Quit" Tag="M12,2V11 M6.5,5.8A9,9 0 1 0 17.5,5.8" FontWeight="Normal" Foreground="#475975" Height="42"/>
       </StackPanel>
     </ScrollViewer>

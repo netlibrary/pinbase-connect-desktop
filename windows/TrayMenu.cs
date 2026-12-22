@@ -22,7 +22,7 @@ namespace Pinbase {
         public bool Visible { get { return window.IsVisible; } }
         public int GrantCount { get { return grants.Items.Count; } }
 
-        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action connect, Action quit) {
+        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action connect, Action quit, Action update) {
             T = translate;
             request = send;
             var assembly = Assembly.GetExecutingAssembly();
@@ -38,6 +38,9 @@ namespace Pinbase {
                 Get<Image>("Logo").Source = image;
             }
             Get<TextBlock>("Machine").Text = Environment.MachineName;
+            Get<TextBlock>("Machine").ToolTip = Environment.MachineName;
+            Get<TextBlock>("Version").Text = "v"+ConnectorUpdate.Installed.ToString(3);
+            Bind("Update","",update);
             Get<TextBlock>("Checking").Text = T("Admin-Verbindung wird geprüft …","Checking Admin connection…");
             Get<TextBlock>("Connected").Text = T("Admin-Verbindung steht","Admin connected");
             Get<TextBlock>("ErrorTitle").Text = T("Pinbase Admin nicht erreichbar","Pinbase Admin unavailable");
@@ -100,6 +103,23 @@ namespace Pinbase {
         void ShowPart(string name, bool enabled) {
             Get<FrameworkElement>(name).Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         }
+        public void SetUpdate(string version, string state) {
+            ShowPart("UpdateGroup",version!=null);
+            Get<Button>("Quit").IsEnabled=state!="waiting";
+            if(version==null) return;
+            bool failed=state=="failed", loading=state=="loading", waiting=state=="waiting";
+            var hint=Get<TextBlock>("UpdateHint");
+            hint.Foreground=ColorOf(failed ? "#973812" : "#42516D");
+            hint.Text=failed ? T("Update fehlgeschlagen. Die bisherige Version läuft weiter.",
+                                 "Update failed. The current version is still running.") :
+                waiting ? T("Neustart, sobald laufende Aufträge fertig sind.","Restarting when active tasks finish.") :
+                string.Format(T("Version {0} ist verfügbar.","Version {0} is available."),version);
+            var button=Get<Button>("Update");
+            button.IsEnabled=!loading && !waiting;
+            button.Content=loading ? T("Update wird geprüft …","Checking update…") :
+                waiting ? T("Aufträge abschließen …","Finishing tasks…") :
+                failed ? T("Erneut versuchen","Try again") : T("Jetzt aktualisieren","Update now");
+        }
         public void SetAdmin(string state, string error) {
             bool open = state=="open", waiting = state=="checking";
             ShowPart("AdminGroup",open || waiting || state=="idle");
@@ -146,6 +166,16 @@ namespace Pinbase {
             window.Close();
         }
         public bool Check() {
+            if(Shown("UpdateGroup") || !Get<TextBlock>("Version").Text.StartsWith("v")) return false;
+            SetUpdate("2.0.0","available");
+            if(!Shown("UpdateGroup") || !Get<Button>("Update").IsEnabled) return false;
+            SetUpdate("2.0.0","loading");
+            if(Get<Button>("Update").IsEnabled) return false;
+            SetUpdate("2.0.0","failed");
+            if(!Get<Button>("Update").IsEnabled) return false;
+            SetUpdate("2.0.0","waiting");
+            if(Get<Button>("Update").IsEnabled || Get<Button>("Quit").IsEnabled) return false;
+            SetUpdate(null,null);
             SetAdmin("idle",null);
             if (!Shown("AdminGroup") || !Shown("OpenAdmin") || Shown("Warning")) return false;
             SetAdmin("checking",null);

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
 
-const desktopVersion = '1.5.2'
+const desktopVersion = '1.6.0'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {
@@ -110,6 +110,7 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
       if (!response.ok) throw Error('offline')
       const {enabled,desktop:protocol,adminMenu} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
+      if (desktop?.stopping) return true
       desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
       grants = places.flatMap(p => {
@@ -152,6 +153,8 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
             problems.set(p.id,'memory')
             return
           }
+          // Finish a request already sent to Pinbase, but don't claim more work during an update.
+          if (desktop?.stopping) return
           if (local.grant!==p.grant || !permits(p) || !await receive(client,local,token,fetcher,()=>permits(p))) problems.set(p.id,'access')
         } catch (error) { problems.set(p.id,reason(error)) }
       }))
@@ -192,6 +195,10 @@ async function main() {
     return
   }
   await runDevice(config, process.argv[3])
+}
+
+export async function finishTasks(device, wait = delay) {
+  while (device.busy) await wait(1000)
 }
 
 export async function runDevice(config, option, desktop) {
@@ -244,7 +251,7 @@ export async function runDevice(config, option, desktop) {
       if (desktop) await desktop.wait(interval)
       else await delay(interval)
     }
-    while (device.busy) await delay(1000)
+    await finishTasks(device)
   } finally { desktop?.admin?.authorize(false); device.close() }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

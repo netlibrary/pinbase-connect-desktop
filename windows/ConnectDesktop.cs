@@ -14,7 +14,6 @@ using System.Windows.Forms;
 using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("Pinbase Agent Connector")]
-[assembly: AssemblyVersion("1.5.2.0")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
@@ -29,7 +28,12 @@ namespace Pinbase {
         readonly TrayMenu menu;
         readonly Dictionary<string, Form> prompts = new Dictionary<string, Form>();
         readonly Process worker = new Process();
-        bool stopping;
+        bool stopping, checking, downloading;
+        readonly System.Windows.Forms.Timer updates=new System.Windows.Forms.Timer {Interval=4*60*60*1000};
+        static readonly string UpdateFolder=Path.Combine(Root,"Updates");
+        DateTime nextCheck;
+        ConnectorUpdate offer;
+        ConnectorUpdate.Package pendingUpdate;
         Label heading, explanation;
         Button action;
         Form pairing;
@@ -74,6 +78,16 @@ namespace Pinbase {
                     do {
                         using (var app = new ConnectDesktop(true)) {
                             Application.Run(app);
+                            if(app.pendingUpdate!=null) {
+                                using(var update=app.pendingUpdate) {
+                                    try { update.Start(); }
+                                    catch {
+                                        MessageBox.Show(T("Das Update konnte nicht starten. Die bisherige Version wird neu gestartet.",
+                                            "Could not start the update. Restarting the current version."),Product);
+                                        app.reload=true;
+                                    }
+                                }
+                            }
                             if (!app.reload) break;
                         }
                     } while(true);
@@ -100,11 +114,11 @@ namespace Pinbase {
             ui.CreateControl();
             tray.Icon=ProductIcon;
             menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
-                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop);
+                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop,ApplyUpdate);
         }
         ConnectDesktop(bool start) : this() {
             string node=Node();
-            string folder=Path.Combine(Root,"1.4.0");
+            string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
             Directory.CreateDirectory(folder);
             foreach (string m in Modules) {
                 using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
@@ -113,7 +127,7 @@ namespace Pinbase {
             tray.Text=Product;
             tray.MouseClick+=(s,e)=> {
                 if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
-                else menu.Toggle();
+                else { menu.Toggle(); if(menu.Visible) CheckUpdate(); }
             };
             tray.Visible=true;
             worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs") {
@@ -127,6 +141,13 @@ namespace Pinbase {
             worker.ErrorDataReceived+=(s,e)=>{};
             worker.EnableRaisingEvents=true;
             worker.Exited+=(s,e)=> Post(()=> {
+                if(pendingUpdate!=null && worker.ExitCode!=0) {
+                    pendingUpdate.Dispose();
+                    pendingUpdate=null;
+                    reload=true;
+                    MessageBox.Show(T("Aufträge konnten nicht sauber beendet werden. Die bisherige Version startet erneut.",
+                        "Tasks could not finish cleanly. Restarting the current version."),Product);
+                }
                 if(!stopping) {
                     var retry=MessageBox.Show(T("Die Verbindung wurde getrennt. Erneut verbinden?", "Disconnected. Connect again?"),Product,MessageBoxButtons.YesNo);
                     reload=retry==DialogResult.Yes;
@@ -136,6 +157,47 @@ namespace Pinbase {
             worker.Start();
             worker.BeginOutputReadLine();
             worker.BeginErrorReadLine();
+            updates.Tick+=(s,e)=>CheckUpdate();
+            updates.Start();
+            Post(CheckUpdate);
+        }
+
+        async void CheckUpdate() {
+            if(stopping || checking || downloading || DateTime.UtcNow<nextCheck) return;
+            checking=true;
+            nextCheck=DateTime.UtcNow.AddMinutes(15);
+            try {
+                ConnectorUpdate.Cleanup(UpdateFolder);
+                var latest=await ConnectorUpdate.Latest();
+                if(!stopping && !downloading) {
+                    offer=latest;
+                    menu.SetUpdate(latest==null ? null : latest.Version.ToString(3),"available");
+                }
+            } catch {
+                // A failed version check must not interrupt a connection.
+                nextCheck=DateTime.UtcNow.AddMinutes(1);
+            } finally { checking=false; }
+        }
+
+        async void ApplyUpdate() {
+            if(stopping || downloading || offer==null) return;
+            var target=offer;
+            downloading=true;
+            menu.SetUpdate(target.Version.ToString(3),"loading");
+            try {
+                var ready=await target.Fetch(UpdateFolder);
+                if(stopping) { ready.Dispose(); return; }
+                pendingUpdate=ready;
+                menu.SetUpdate(target.Version.ToString(3),"waiting");
+                Stop();
+            } catch {
+                if(!stopping) {
+                    nextCheck=DateTime.MinValue;
+                    menu.SetUpdate(target.Version.ToString(3),"failed");
+                    if(!menu.Visible) Info(T("Update fehlgeschlagen. Im Menü kannst du es erneut versuchen.",
+                                             "Update failed. Try again from the menu."));
+                }
+            } finally { downloading=false; }
         }
 
         void AdminEvent(string state,string reason) {
@@ -182,10 +244,11 @@ namespace Pinbase {
             if(stopping) return;
             stopping=true;
             menu.SetAdmin("hidden",null);
-            menu.SetStatus(false,T("Aufträge abschließen …","Finishing tasks…"));
+            menu.SetStatus(false,T("Beenden …","Stopping…"));
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
+            updates.Dispose();
             tray.Visible=false;
             foreach(Form f in new List<Form>(prompts.Values)) f.Dispose();
             if(pairing!=null) pairing.Dispose();

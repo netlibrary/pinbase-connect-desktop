@@ -3,16 +3,36 @@ Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $null=New-Item -ItemType Directory -Force 'dist'
 $exe=Join-Path $PWD 'dist\Pinbase-Connect-Desktop.exe'
+$version=(Get-Content package.json -Raw |ConvertFrom-Json).version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a stable version'}
+if(-not (Select-String -Quiet -SimpleMatch "const desktopVersion = '$version'" -Path device.mjs)){throw 'Device version does not match package.json'}
+$wix=$env:WIX_BIN
+if(!$wix -or !(Test-Path -LiteralPath (Join-Path $wix 'candle.exe'))){throw 'Set WIX_BIN to the WiX 3.14.1 binaries directory'}
+$null=New-Item -ItemType Directory -Force 'dist\app'
+$app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
+"[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
 $files=@('connect.mjs','device.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 $resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
-& $compiler /nologo /r:System.Xaml.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$exe" $resources windows\ConnectDesktop.cs windows\TrayMenu.cs
+& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\TrayMenu.cs windows\ConnectorUpdate.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}
-$result=Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+$result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
-$version=(Get-Content package.json -Raw |ConvertFrom-Json).version
+& (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dVersion=$version" -out dist\Connector.wixobj windows\Connector.wxs
+if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
+# ICE91 flags per-user paths in machine-wide packages. This package is per-user only.
+& (Join-Path $wix 'light.exe') -nologo -sice:ICE91 -out dist\Connector.msi dist\Connector.wixobj
+if($LASTEXITCODE){throw 'Windows Installer linking failed'}
+& $compiler /nologo /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /resource:dist\Connector.msi,Connector.msi "/out:$exe" dist\Version.cs windows\Setup.cs
+if($LASTEXITCODE){throw 'Setup compilation failed'}
+$result=Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+if ($result.ExitCode -ne 0) {throw 'Setup check failed'}
+& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Net.Http.dll /r:System.Web.Extensions.dll /out:dist\UpdateTests.exe windows\ConnectorUpdate.cs windows\UpdateTests.cs
+if($LASTEXITCODE){throw 'Update test compilation failed'}
+& .\dist\UpdateTests.exe $exe
+if($LASTEXITCODE){throw 'Update checks failed'}
 $zip=Join-Path $PWD "dist\pinbase-connect-desktop-$version.zip"
 $include=$files+@('package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-connect-desktop.service')
 Add-Type -AssemblyName System.IO.Compression
