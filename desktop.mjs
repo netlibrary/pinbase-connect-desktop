@@ -1,3 +1,4 @@
+import { installer } from './mcp-setup.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
 import { browserRequest, discover, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
@@ -179,6 +180,7 @@ async function main() {
       const msg=JSON.parse(line)
       if(msg.action==='stop'){stop();return}
       if(stopping) return
+      if(msg.action==='mcpInstall'||msg.action==='mcpSeparate'){void desktop?.installer?.handle(msg);return}
       if(msg.action==='adminOpen'){void admin?.open();return}
       if(msg.action==='adminClose'){admin?.close();return}
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
@@ -224,6 +226,7 @@ async function main() {
     if(!config || stopping) return
     saveSetup(file,config)
     desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
+    desktop.installer=installer(config,notify)
     desktop.admin=admin
     desktop.wait=wait
     desktop.display()

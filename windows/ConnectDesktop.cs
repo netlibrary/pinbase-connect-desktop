@@ -13,19 +13,35 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Media.Imaging;
 
-[assembly: AssemblyTitle("Pinbase Agent Connector")]
+[assembly: AssemblyTitle("Pinbase Desktop")]
 
 namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
-        const string Product = "Pinbase Agent Connector";
+        const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         readonly Control ui = new Control();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly TrayMenu menu;
+        McpDialog setup;
+        void EndSetup(){
+            if(setup!=null)setup.Dispose();
+            setup=null;menu.SetMcp(null,null,null);
+        }
+        void SetupMessage(Dictionary<string,object> msg){
+            string id=(string)msg["id"];
+            bool first=setup==null || setup.Id!=id;
+            if(first){
+                EndSetup();
+                setup=new McpDialog(id,T,ProductIcon,actionName=>Send(new {action=actionName,id=id}),EndSetup);
+            }
+            setup.Render(msg);
+            menu.SetMcp(setup.Label,setup.Description,setup.Open);
+            if(first)setup.Open();
+        }
         readonly Dictionary<string, ApprovalDialog> prompts = new Dictionary<string, ApprovalDialog>();
         readonly Action<Form> focusApproval;
         string approvalNotice;
@@ -50,6 +66,9 @@ namespace Pinbase {
                 using(var test=new ConnectDesktop(FocusApproval)) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
+                    using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
+                        sample.Render(test.json.Deserialize<Dictionary<string,object>>("{\"title\":\"Pinbase\",\"folder\":\"C:\\\\Test\",\"expires\":1999999999000,\"project\":\"demo\",\"targets\":[{\"tool\":\"codex\",\"state\":\"ready\",\"permissions\":[{\"server\":\"Context7\",\"host\":\"mcp.context7.com\",\"read\":true,\"probe\":\"query-docs\",\"name\":\"tools\"}]}]}"));
+                    }
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.menu.GrantCount!=1) return 3;
                     using(var welcome=test.Welcome()) {
@@ -75,7 +94,7 @@ namespace Pinbase {
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
             using (var mutex = new Mutex(true, @"Local\Pinbase.ConnectDesktop",out first)) {
-                if (!first) { MessageBox.Show(T("Pinbase Agent Connector läuft bereits im Infobereich.","Pinbase Agent Connector is running in the system tray."), Product); return 0; }
+                if (!first) { MessageBox.Show(T("Pinbase Desktop läuft bereits im Infobereich.","Pinbase Desktop is running in the system tray."), Product); return 0; }
                 try {
                     do {
                         using (var app = new ConnectDesktop(true)) {
@@ -95,8 +114,8 @@ namespace Pinbase {
                     } while(true);
                     return 0;
                 } catch {
-                    MessageBox.Show(T("Pinbase Agent Connector konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
-                                      "Pinbase Agent Connector could not start. Check that Node.js 22 or later is installed."),Product);
+                    MessageBox.Show(T("Pinbase Desktop konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
+                                      "Pinbase Desktop could not start. Check that Node.js 22 or later is installed."),Product);
                     return 1;
                 }
             }
@@ -256,6 +275,7 @@ namespace Pinbase {
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
+            EndSetup();
             updates.Dispose();
             tray.Visible=false;
             foreach(var f in prompts.Values.ToArray()) f.Dispose();
@@ -295,6 +315,8 @@ namespace Pinbase {
                 case "admin":
                     AdminEvent((string)m["state"],m.ContainsKey("reason") ? (string)m["reason"] : null);
                     break;
+                case "mcp": SetupMessage(m);break;
+                case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
                 case "ask": Ask(m);break;
                 case "cancel":
                     ApprovalDialog f;

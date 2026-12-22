@@ -1,15 +1,15 @@
 {
   "name": "@pinbase/connect-desktop",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "private": true,
   "license": "MIT",
-  "description": "Pinbase Agent Connector for approved project folders",
+  "description": "Pinbase Desktop for approved project folders",
   "type": "module",
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-connect-desktop",
   "scripts": {
-    "test": "node --test admin.test.mjs connect.test.mjs device.test.mjs desktop.test.mjs pinbase-codex.test.mjs",
+    "test": "node --test admin.test.mjs mcp.test.mjs connect.test.mjs device.test.mjs desktop.test.mjs pinbase-codex.test.mjs",
     "build:windows": "powershell.exe -NoProfile -File windows/build.ps1"
   },
-  "files": ["LICENSE", "device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
+  "files": ["LICENSE", "device.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "mcp-setup.mjs", "mcp-bridge.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
 }

@@ -1,4 +1,4 @@
-# Pinbase Agent Connector
+# Pinbase Desktop
 
 [Deutsch](README.de.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT license](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
@@ -6,15 +6,26 @@ Receive a task from Pinbase Agents on a computer or VM and run it in a confirmed
 
 Starting with 1.5.0, the agent reports its version to Pinbase during connection checks so Pinbase Agents can recommend updates. Updates are manual. After the last task finishes, stop the running app or service and start the new version with the same user and configuration.
 
+## Set up project tools on Windows
+
+Pinbase Desktop replaces Pinbase Agent Connector. Existing pairings and folder approvals are retained. The installer filename stays the same for older clients.
+
+1. Connect the MCP service in **Pinbase Connect** and grant Pinbase Agents access.
+2. In **Agents → Project → Tools**, select the tools for each system, check the project path and start setup on the paired computer. You have 30 minutes to confirm locally. No task approval is required.
+3. Review the project, tools and access in Desktop. You can reopen the request from the tray. An existing MCP server with the same name is preserved. Choose a separate entry if offered.
+4. Open a new project chat. Desktop checks the tool list. For the official read-only Context7 tools it also sends a sample Vue documentation query. Other services are not called for a test action.
+
+Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses local project settings. Desktop adds a stdio command with a machine-specific path and profile ID. Keep that entry local. Credentials are stored outside the project using Windows DPAPI. Revoke access in Agents before removing the corresponding Codex block or running `claude mcp remove --scope local pinbase-tools` in the project (use `pinbase-tools-2` for the alternative entry).
+
 ## Before you begin
 
-- Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Agent Connector 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Agent Connector after installing Codex. The Windows app does not require any changes to PATH.
+- Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Pinbase Desktop after installing Codex. The Windows app does not require any changes to PATH.
 - Connect the CLI to Pinbase Agents using **Agents → Agent access**. Start a session in the project folder on the target machine and confirm the workspace in Pinbase Agents.
 - Use only machines and folders you trust. Tasks may edit files under the CLI's existing permissions. The CLI can access resources outside the working folder if its permissions allow this.
 
 ## Windows with Codex
 
-1. Download [Pinbase Agent Connector for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) and confirm the installation for your Windows account. The app opens automatically. Use the Start menu to open it again. It requires 64-bit Windows 10 or 11 and Node.js 22 or later in its default installation folder.
+1. Download [Pinbase Desktop for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) and confirm the installation for your Windows account. The app opens automatically. Use the Start menu to open it again. It requires 64-bit Windows 10 or 11 and Node.js 22 or later in its default installation folder.
 2. Click **Connect to Pinbase**. Sign in if needed and check the PC name before you select **Confirm connection** in your browser. Only confirm connections you started on this PC. The app loads your projects. It automatically detects a valid saved connection in the same Windows account.
 3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then confirm the path on your PC within two minutes. Expand a project to see more folders.
 4. When the folder shows **Ready**, you can send an optional real test task. The readiness check uses no AI credits.
@@ -81,7 +92,7 @@ Open the Pinbase icon in the system tray. Your installed version appears next to
 
 For versions up to and including 1.6.0, choose **Quit** once and run the new installer from [Downloads](https://pinbase.app/en/downloads). You can then remove the downloaded file.
 
-To remove the app, disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Agent Connector** under **Apps** in Windows Settings. This removes the application and Start menu shortcut. Local connection data is stored separately.
+To remove the app, disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Desktop** under **Apps** in Windows Settings. This removes the application and Start menu shortcut. Local connection data is stored separately.
 
 ### Terminal and service
 
@@ -95,6 +106,6 @@ Run `npm test` in the repository to exercise the protocol and permission checks 
 
 ## License
 
-Paul Hornig maintains Pinbase Agent Connector. The Windows app and command-line client in this repository are free and open source under the [MIT license](LICENSE). Keep the copyright and permission notice with copies you distribute.
+Paul Hornig maintains Pinbase Desktop. The Windows app and command-line client in this repository are free and open source under the [MIT license](LICENSE). Keep the copyright and permission notice with copies you distribute.
 
 The license covers this repository only. The hosted Pinbase services and third-party tools such as Codex and Claude Code have their own terms.

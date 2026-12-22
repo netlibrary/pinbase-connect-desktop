@@ -6,6 +6,10 @@ The installed executable embeds the receiver and extracts the modules under the 
 
 The Windows build exercises the notification click and tray buttons on the compiled app with hidden test dialogs. Each request owns its own entry until confirmation, cancellation or expiry. Test clicks only record which dialog would receive focus.
 
+## Project tools
+
+The paired worker receives time-limited requests through the regular device poll. After local confirmation it creates a per-system profile in `%LOCALAPPDATA%\Pinbase\Connect Desktop\mcp`, encrypted for the Windows user. The server receives a digest. The stable stdio bridge checks the working directory and uses the profile to contact the fixed Pinbase MCP endpoint. Configuration tools and tray events carry no bearer token. A successful check confirms MCP access through that bridge. Already running chats may need to reopen the project.
+
 ## Installation and updates
 
 The installer places the [MIT license](../LICENSE) next to the executable as `LICENSE.txt`. The ZIP and npm archives include the same text as `LICENSE`. Keep the copyright and permission notice with redistributed copies.
@@ -16,11 +20,11 @@ At startup, every four hours and on opening the menu after 15 minutes, the app c
 
 ## Optional Pinbase Admin access (1.4.0)
 
-Agent Connector can show **Open Pinbase Admin** in the notification area. The paired computer must receive a current confirmation for the verified Connect administrator. An older backend, a regular account or a computer without local configuration shows no Admin item.
+Pinbase Desktop can show **Open Pinbase Admin** in the notification area. The paired computer must receive a current confirmation for the verified Connect administrator. An older backend, a regular account or a computer without local configuration shows no Admin item.
 
 On the authorized PC, put one OpenSSH destination (an existing alias or `user@host`) in `%LOCALAPPDATA%\Pinbase\Connect Desktop\admin-target.txt` and restart the app. Use a target already trusted by Windows OpenSSH with noninteractive sign-in. Keep all SSH credentials and host verification in OpenSSH. Never put passwords, options or keys in this file. Remove the file and restart to disable the local entry.
 
-Opening Admin starts a loopback-only forward for port 5100. The tray opens the default browser after checking the dashboard title. Sign in to the dashboard as usual. If the port is busy, close the other application or tunnel first. Agent Connector only manages its own SSH process. Choose **Disconnect Admin** to close the tunnel. It also closes on exit, loss of pairing, failed device contact or expiry of the 90-second permission check. Closing the browser alone leaves the tunnel open.
+Opening Admin starts a loopback-only forward for port 5100. The tray opens the default browser after checking the dashboard title. Sign in to the dashboard as usual. If the port is busy, close the other application or tunnel first. Pinbase Desktop only manages its own SSH process. Choose **Disconnect Admin** to close the tunnel. It also closes on exit, loss of pairing, failed device contact or expiry of the 90-second permission check. Closing the browser alone leaves the tunnel open.
 
 ## Windows icon
 
@@ -34,7 +38,7 @@ Check the built EXE in Explorer at small and large icon sizes. Firefox on Window
 
 - Use the approved commit for the version in `package.json`. Check the package version against `node device.mjs --version`.
 - Use the matching set in `dist`. Verify the SHA-256 for the ZIP matches `frontend/src/p_connect/pinbaseConnectDesktop.ts`. If signing the executable, refresh its checksum afterward.
-- After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-connect-desktop-<version>.zip`, `pinbase-connect-desktop-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Agent Connector. The repository is netlibrary/pinbase-connect-desktop and the package is @pinbase/connect-desktop.
+- After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-connect-desktop-<version>.zip`, `pinbase-connect-desktop-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Desktop. The repository is netlibrary/pinbase-connect-desktop and the package is @pinbase/connect-desktop.
 - Verify downloads before deploying the frontend. Publish the exact EXE SHA-256 and three-part version in `frontend/public/agent-connector.json` together with the web download links. Verify the live manifest against the GitHub release. The backend must support desktop status reports and approval requests before the desktop flow is enabled.
 - Set the published version, ZIP checksum and user-facing highlights in the frontend together. Deploy the backend fields for desktop version reporting before querying them in Connect, the dashboard and the inbox. An unreported version does not imply a failed connection.
 - Run `dist\UpdateTests.exe --published 1.6.2` with the current live version before the release and with the new version after publishing the manifest. This exercises the native .NET download, TLS, redirect, digest and package checks without starting an installation.

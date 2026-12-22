@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
 
-const desktopVersion = '1.6.3'
+const desktopVersion = '1.7.0'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {
@@ -93,7 +93,7 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
   return {
     get interval() { return (grants.length+1)*1100 },
     get reportDue() { return desktop?.decisionVersion !== reportedVersion },
-    get busy() { return [...active.values()].some(s=>s.client.busy && !s.client.offline) },
+    get busy() { return !!desktop?.installer?.busy || [...active.values()].some(s=>s.client.busy && !s.client.offline) },
     close() { for (const {client} of active.values()) client.close() },
     async poll(token) {
       reportedVersion = desktop?.decisionVersion
@@ -103,6 +103,7 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({device:anchor,machine,tool,desktop:desktop?'windows':'console',desktopVersion,approved,declined,
+          ...(desktop?.installer ? {mcpSetup:true} : {}),
           ...(desktop?.admin ? {adminMenu:true} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
@@ -111,11 +112,12 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
         return false
       }
       if (!response.ok) throw Error('offline')
-      const {enabled,desktop:protocol,adminMenu} = await response.json()
+      const {enabled,desktop:protocol,adminMenu,mcpSetup} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
       if (desktop?.stopping) return true
       desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
+      await desktop?.installer?.sync(mcpSetup,token)
       grants = places.flatMap(p => {
         const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
         return match ? [{...p,grant:match.grant}] : []
@@ -184,7 +186,7 @@ export function sameFolder(a,b) {
 
 async function main() {
   if (process.argv[2] === '--version') {
-    console.log('Pinbase Agent Connector ' + desktopVersion)
+    console.log('Pinbase Desktop ' + desktopVersion)
     return
   }
   if (!process.argv[2] || process.argv[2] === '--help') {
@@ -194,7 +196,7 @@ async function main() {
   if (process.argv.length > 4 || (process.argv[3] && !['--remember','--forget','--check'].includes(process.argv[3]))) throw Error('usage')
   const config = validate(JSON.parse((await readFile(process.argv[2],'utf8')).replace(/^\uFEFF/,'')))
   if (process.argv[3] === '--check') {
-    console.log('Pinbase Agent Connector ·', hostname(), '·', config.tool)
+    console.log('Pinbase Desktop ·', hostname(), '·', config.tool)
     for (const p of config.places) {
       console.log(config.taskApprovals?.includes(p.id) ? '[Pinbase task approval]' : '[workspace]', JSON.stringify(p.folder))
     }
@@ -227,7 +229,7 @@ export async function runDevice(config, option, desktop) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid')
   let paired = !!saved
   const expiry = Date.now()+600000
-  console.log('Pinbase Agent Connector ·', hostname(), '·', config.tool)
+  console.log('Pinbase Desktop ·', hostname(), '·', config.tool)
   function showCode() {
     const code = createHash('sha256').update('device:'+config.anchor+':'+token).digest('hex').slice(0,20).match(/.{4}/g).join('-')
     console.log('Confirm only in your own Pinbase Agents tab within 10 minutes:',code)
@@ -243,13 +245,13 @@ export async function runDevice(config, option, desktop) {
       } catch {
         desktop?.admin?.authorize(false)
         desktop?.notify({type:'offline'})
-        if (!errors++) console.error('Pinbase Agent Connector · offline. Retrying…')
+        if (!errors++) console.error('Pinbase Desktop · offline. Retrying…')
         const backoff=Math.min(60000,errors*5000)
         if (desktop) await desktop.wait(backoff)
         else await delay(backoff)
         continue
       }
-      if (paired && !ok) { console.error('Pinbase Agent Connector · disconnected.'); break }
+      if (paired && !ok) { console.error('Pinbase Desktop · disconnected.'); break }
       if (!paired && ok) {
         if (option==='--remember') {
           await mkdir(home,{recursive:true,mode:0o700})

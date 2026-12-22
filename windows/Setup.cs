@@ -6,16 +6,16 @@ using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Pinbase Agent Connector Setup")]
+[assembly: AssemblyTitle("Pinbase Desktop Setup")]
 
 namespace Pinbase {
     static class Setup {
-        const string Product = "Pinbase Agent Connector";
+        const string Product = "Pinbase Desktop";
         static string T(string de, string en) {
             return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="de" ? de : en;
         }
         static readonly string App = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                Product,Product+".exe");
+                                                "Pinbase Agent Connector","Pinbase Agent Connector.exe");
         static bool Running() {
             Mutex existing;
             if(!Mutex.TryOpenExisting(@"Local\Pinbase.ConnectDesktop",out existing)) return false;
@@ -63,13 +63,13 @@ namespace Pinbase {
                             }
                         } catch(ArgumentException) { /* The previous process already exited. */ }
                     } else {
-                        if(MessageBox.Show(T("Pinbase Agent Connector für dein Windows-Konto installieren und starten?\n\nDu findest die App danach im Startmenü. Bestehende Verbindungen und Freigaben bleiben erhalten.",
-                            "Install and start Pinbase Agent Connector for your Windows account?\n\nYou can open the app from the Start menu. Existing connections and approvals are kept."),
+                        if(MessageBox.Show(T("Pinbase Desktop für dein Windows-Konto installieren und starten?\n\nDu findest die App danach im Startmenü. Bestehende Verbindungen und Freigaben bleiben erhalten.",
+                            "Install and start Pinbase Desktop for your Windows account?\n\nYou can open the app from the Start menu. Existing connections and approvals are kept."),
                             Product,MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
                     }
                     while(Running()) {
-                        if(MessageBox.Show(T("Beende Pinbase Connect Desktop oder Agent Connector über das Symbol im Infobereich. Warte, bis laufende Aufträge fertig sind. Klicke dann auf „Wiederholen“.",
-                            "Quit Pinbase Connect Desktop or Agent Connector from the system tray. Wait for active tasks to finish, then choose Retry."),
+                        if(MessageBox.Show(T("Beende Pinbase Desktop über das Symbol im Infobereich. Warte, bis laufende Aufträge fertig sind. Klicke dann auf „Wiederholen“.",
+                            "Quit Pinbase Desktop from the system tray. Wait for active tasks to finish, then choose Retry."),
                             Product,MessageBoxButtons.RetryCancel,MessageBoxIcon.Information)!=DialogResult.Retry) return 0;
                     }
                     var expected=Assembly.GetExecutingAssembly().GetName().Version;

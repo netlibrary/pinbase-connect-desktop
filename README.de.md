@@ -1,14 +1,25 @@
-# Pinbase Agent Connector
+# Pinbase Desktop
 
 [English](README.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT-Lizenz](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
-Pinbase Agent Connector empfängt Aufträge von Pinbase Agents auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
+Pinbase Desktop empfängt Aufträge von Pinbase Agents auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
 
 Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnummer an Pinbase. Pinbase Agents kann damit passende Updates empfehlen. Es gibt keine automatische Installation. Beende nach dem letzten Auftrag die laufende App oder den Dienst und starte die neue Version mit demselben Benutzer und derselben Konfiguration.
 
+## Projektwerkzeuge unter Windows einrichten
+
+Pinbase Desktop ersetzt den Pinbase Agent Connector. Kopplung und Ordnerfreigaben bleiben beim Update erhalten. Ältere Versionen finden das Update unter dem bisherigen Dateinamen.
+
+1. Verbinde den MCP-Dienst in **Pinbase Connect** und gib ihn für Pinbase Agents frei.
+2. Wähle in **Agents → Projekt → Werkzeuge** die Werkzeuge pro Agentensystem. Prüfe den Ordner und starte die Einrichtung auf dem gekoppelten Rechner. Die Anfrage gilt 30 Minuten. Eine Freigabe für Aufträge ist dafür nicht nötig.
+3. Prüfe in Desktop das Projekt, die Werkzeuge und die Rechte. Über das Symbol im Infobereich kannst du die Anfrage erneut öffnen. Bei einem Namenskonflikt bleibt der vorhandene Eintrag erhalten. Du kannst einen separaten Eintrag bestätigen.
+4. Öffne einen neuen Chat im Projekt. Desktop prüft die Werkzeugliste. Für die offiziellen Context7-Lesewerkzeuge testet es zusätzlich eine Suche zur Vue-Dokumentation. Bei anderen Diensten führt der Test keine Werkzeuge aus.
+
+Codex braucht ein vertrauenswürdiges Projekt und verwendet `.codex/config.toml`. Claude Code nutzt die lokalen Projekteinstellungen. Der neue Eintrag enthält einen lokalen Programmpfad und eine Profilkennung. Lass ihn auf dem Rechner. Die Zugänge werden außerhalb des Projekts mit Windows-Datenschutz (DPAPI) gespeichert. Widerrufe den Zugang in Agents und entferne bei Bedarf den zugehörigen Codex-Abschnitt oder führe im Projekt `claude mcp remove --scope local pinbase-tools` aus. Bei einem separaten Eintrag heißt der Server `pinbase-tools-2`.
+
 ## Vorbereitung
 
-Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Agent Connector ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Agent Connector neu. Du musst den Windows-Suchpfad für die App nicht ändern.
+Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Pinbase Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
 
 Richte Pinbase Agents unter **Agents → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort in Pinbase Agents.
 
@@ -16,7 +27,7 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 
 ## Windows mit Codex
 
-1. Lade [Pinbase Agent Connector für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner.
+1. Lade [Pinbase Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner.
 2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
 3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
@@ -85,7 +96,7 @@ Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](ht
 
 Bei Versionen bis einschließlich 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
 
-Zum Entfernen trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Agent Connector** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
+Zum Entfernen trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
 
 ### Terminal und Dienst
 
@@ -99,6 +110,6 @@ Die Tests im Repository laufen mit `npm test` und synthetischen Daten. Veröffen
 
 ## Lizenz
 
-Paul Hornig entwickelt und pflegt den Pinbase Agent Connector. Die Windows-App und der Kommandozeilen-Client in diesem Repository sind kostenlos und stehen unter der [MIT-Lizenz](LICENSE). Wenn du Kopien weitergibst, lege den Urheberrechts- und Lizenzhinweis bei.
+Paul Hornig entwickelt und pflegt Pinbase Desktop. Die Windows-App und der Kommandozeilen-Client in diesem Repository sind kostenlos und stehen unter der [MIT-Lizenz](LICENSE). Wenn du Kopien weitergibst, lege den Urheberrechts- und Lizenzhinweis bei.
 
 Die Lizenz gilt nur für dieses Repository. Für die gehosteten Pinbase-Dienste und Werkzeuge anderer Anbieter wie Codex und Claude Code gelten eigene Bedingungen.

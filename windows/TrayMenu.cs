@@ -45,6 +45,7 @@ namespace Pinbase {
             Get<TextBlock>("Connected").Text = T("Admin-Verbindung steht","Admin connected");
             Get<TextBlock>("ErrorTitle").Text = T("Pinbase Admin nicht erreichbar","Pinbase Admin unavailable");
             Bind("Connect",T("Rechner verwalten","Manage computers"),delegate { window.Hide(); connect(); });
+            Bind("Mcp","",delegate {window.Hide(); if(openSetup!=null)openSetup();});
             Bind("Folders",T("Lokale Freigaben","Local approvals"),delegate {
                 grants.PlacementTarget = Get<Button>("Folders");
                 grants.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
@@ -115,6 +116,16 @@ namespace Pinbase {
         }
         void ShowPart(string name, bool enabled) {
             Get<FrameworkElement>(name).Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Action openSetup;
+        public void SetMcp(string label,string context,Action open) {
+            openSetup=open;
+            ShowPart("Mcp",open!=null);
+            if(open==null)return;
+            var rows=new StackPanel();
+            rows.Children.Add(new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis});
+            rows.Children.Add(new TextBlock{Text=context,FontSize=12,FontWeight=FontWeights.Normal,Foreground=ColorOf("#42516D"),TextTrimming=TextTrimming.CharacterEllipsis});
+            Get<Button>("Mcp").Content=rows;
         }
         public void SetUpdate(string version, string state) {
             ShowPart("UpdateGroup",version!=null);
