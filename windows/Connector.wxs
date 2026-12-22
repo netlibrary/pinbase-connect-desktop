@@ -16,6 +16,7 @@
         <Directory Id="InstallFolder" Name="Pinbase Agent Connector">
           <Component Id="Connector" Guid="EFFC42BA-A474-4E36-BA9B-887611A75C43" Win64="yes">
             <File Id="ConnectorExe" Name="Pinbase Agent Connector.exe" Source="dist\app\Pinbase Agent Connector.exe"/>
+            <File Id="ConnectorLicense" Name="LICENSE.txt" Source="LICENSE"/>
             <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="Pinbase Agent Connector"
                       Target="[#ConnectorExe]" WorkingDirectory="InstallFolder" Icon="Connector.ico"/>
             <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Version"

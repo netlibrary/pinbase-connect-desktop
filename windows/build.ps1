@@ -38,7 +38,7 @@ if($LASTEXITCODE){throw 'Update test compilation failed'}
 & .\dist\UpdateTests.exe $exe
 if($LASTEXITCODE){throw 'Update checks failed'}
 $zip=Join-Path $PWD "dist\pinbase-connect-desktop-$version.zip"
-$include=$files+@('package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-connect-desktop.service')
+$include=$files+@('LICENSE','package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-connect-desktop.service')
 Add-Type -AssemblyName System.IO.Compression
 $stream=[IO.File]::Create($zip)
 $archive=New-Object IO.Compression.ZipArchive($stream,[IO.Compression.ZipArchiveMode]::Create)

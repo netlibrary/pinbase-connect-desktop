@@ -1,6 +1,6 @@
 # Pinbase Agent Connector
 
-[Deutsch](README.de.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
+[Deutsch](README.de.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT license](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Receive a task from Pinbase Agents on a computer or VM and run it in a confirmed project folder with Codex or Claude Code. The browser can close after pairing. Keep the computer and **one copy of the agent** running. Sent tasks wait in Pinbase when it is offline.
 
@@ -92,3 +92,9 @@ Stop the process after any active task finishes. For the example service use `sy
 ## Development
 
 Run `npm test` in the repository to exercise the protocol and permission checks with synthetic data. Report problems without sharing tokens, pairing codes, project paths or task contents. Download releases from [netlibrary/pinbase-connect-desktop](https://github.com/netlibrary/pinbase-connect-desktop/releases).
+
+## License
+
+Paul Hornig maintains Pinbase Agent Connector. The Windows app and command-line client in this repository are free and open source under the [MIT license](LICENSE). Keep the copyright and permission notice with copies you distribute.
+
+The license covers this repository only. The hosted Pinbase services and third-party tools such as Codex and Claude Code have their own terms.

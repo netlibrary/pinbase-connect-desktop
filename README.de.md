@@ -1,6 +1,6 @@
 # Pinbase Agent Connector
 
-[English](README.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
+[English](README.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT-Lizenz](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Pinbase Agent Connector empfängt Aufträge von Pinbase Agents auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.
 
@@ -96,3 +96,9 @@ Lass laufende Aufträge fertig werden und stoppe den Agenten. Für den Beispield
 Zum Entfernen die Verbindung in Pinbase Agents trennen, den Agenten stoppen und im ursprünglichen Benutzerkonto `node device.mjs machine.json --forget` ausführen. Anschließend den Installationsordner, die Konfiguration und den gegebenenfalls eingerichteten Dienst entfernen.
 
 Die Tests im Repository laufen mit `npm test` und synthetischen Daten. Veröffentliche in Fehlerberichten keine Zugangsdaten, Kopplungscodes, Projektpfade oder Auftragsinhalte.
+
+## Lizenz
+
+Paul Hornig entwickelt und pflegt den Pinbase Agent Connector. Die Windows-App und der Kommandozeilen-Client in diesem Repository sind kostenlos und stehen unter der [MIT-Lizenz](LICENSE). Wenn du Kopien weitergibst, lege den Urheberrechts- und Lizenzhinweis bei.
+
+Die Lizenz gilt nur für dieses Repository. Für die gehosteten Pinbase-Dienste und Werkzeuge anderer Anbieter wie Codex und Claude Code gelten eigene Bedingungen.
