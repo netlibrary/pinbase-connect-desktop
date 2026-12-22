@@ -93,10 +93,20 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   writeFileSync(stub,[
     "import { homedir } from 'node:os'",
     "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
+    "const schedule=globalThis.setTimeout",
+    "globalThis.setTimeout=(fn,ms,...args)=>{",
+    "  if(ms>=7000) console.log('PBC '+JSON.stringify({type:'cooldown'}))",
+    "  return schedule(fn,ms,...args)",
+    "}",
     "globalThis.fetch=async(_,options)=>{",
     "  const report=JSON.parse(options.body)",
     "  if(!report.device || report.desktop!=='windows') process.exit(6)",
     "  if(report.discover) return Response.json({places:["+JSON.stringify(slot)+"]})",
+    "  if(report.approved.length){",
+    "    if(report.approved[0]!=="+JSON.stringify(slot.grant)+") process.exit(7)",
+    "    console.log('PBC '+JSON.stringify({type:'approvedReport'}))",
+    "    return Response.json({desktop:'windows',enabled:[]})",
+    "  }",
     "  return Response.json({desktop:'windows',enabled:["+JSON.stringify(slot)+"]})",
     "}"
   ].join('\n'))
@@ -108,22 +118,25 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   const done=once(child,'exit')
   const events=createInterface({input:child.stdout})
   const send=message=>child.stdin.write(JSON.stringify(message)+'\n')
-  let approved=false, revoked=false, code=false
+  let approved=false, reported=false, revoked=false, code=false
   for await (const line of events) {
     if(!line.startsWith('PBC '))continue
     const event=JSON.parse(line.slice(4))
     if(['code','welcome','retry'].includes(event.type))code=true
     if(event.type==='ask')send({action:'allow',id:slot.id,request:slot.request})
-    if(event.type==='grants' && event.items.length) {
-      approved=true
+    if(event.type==='cooldown' && approved && !reported) assert.fail('cooldown before approval report')
+    if(event.type==='grants' && event.items.length) approved=true
+    if(event.type==='approvedReport'){
+      assert.ok(approved)
+      reported=true
       send({action:'revoke',id:slot.id})
-    }else if(event.type==='grants' && approved){
+    }else if(event.type==='grants' && approved && !event.items.length){
       revoked=true
       send({action:'stop'})
     }
   }
   assert.equal((await done)[0],0)
-  assert.ok(!code && approved && revoked)
+  assert.ok(!code && approved && reported && revoked)
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 
@@ -180,7 +193,11 @@ test('Missing approval prevents any launch or task poll, revocation takes effect
   assert.equal(launches+polls,0)
   desktop.handle(decision(slot))
   await device.poll('test')
+  assert.equal(device.reportDue,true)
+  assert.equal(launches+polls,0)
   await device.poll('test')
+  assert.equal(device.reportDue,false)
+  assert.equal(responses.at(-1).diagnostics[slot.id],undefined)
   assert.deepEqual(responses.at(-1).approved,[slot.grant])
   assert.equal(launches,1)
   assert.equal(polls,1)
@@ -189,6 +206,41 @@ test('Missing approval prevents any launch or task poll, revocation takes effect
   assert.deepEqual(responses.at(-1).approved,[])
   assert.equal(polls,1)
   assert.equal(closed,1)
+})
+
+test('a local approval during a slow check wakes the next report without repeating other work',async()=>{
+  const {config,desktop,slot,other,request,decision}=fixture()
+  const second=request(other)
+  config.taskApprovals=[other.id]
+  const starts=[],sent=[],approved=[]
+  const device=receiver(config,async p=>{
+    starts.push(p.id)
+    if(p.id===other.id) desktop.handle(decision(slot))
+    return {close(){},busy:false}
+  },async (_,options)=>{
+    const data=JSON.parse(options.body)
+    if(data.device){
+      approved.push(data.approved)
+      return Response.json({enabled:[slot,second],desktop:'windows'})
+    }
+    sent.push(data.connectionId)
+    return Response.json({task:null})
+  },desktop)
+  await device.poll('test')
+  assert.equal(device.reportDue,false)
+  await device.poll('test')
+  assert.equal(device.reportDue,true)
+  assert.deepEqual(sent,[other.id])
+  await device.poll('test')
+  assert.deepEqual(config.taskApprovals,[other.id,slot.id])
+  assert.equal(device.reportDue,true)
+  assert.deepEqual(sent,[other.id])
+  await device.poll('test')
+  assert.deepEqual(approved,[[],[second.grant],[second.grant],[slot.grant,second.grant]])
+  assert.equal(device.reportDue,false)
+  assert.deepEqual(starts,[other.id,slot.id])
+  assert.equal(sent.filter(id=>id===slot.id).length,1)
+  device.close()
 })
 
 test('Local persistence is atomic and failed writes do not enable tasks',t=>{

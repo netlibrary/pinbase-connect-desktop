@@ -77,6 +77,7 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
   }
   const interrupted = new Map()
   let grants = []
+  let reportedVersion = desktop?.decisionVersion
   const permits = p => tool !== 'codex' || config.taskApprovals?.includes(p.id)
   const report = () => grants.filter(permits).map(p=>p.grant)
   const checkFolder = async p => {
@@ -91,9 +92,11 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
   }
   return {
     get interval() { return (grants.length+1)*1100 },
+    get reportDue() { return desktop?.decisionVersion !== reportedVersion },
     get busy() { return [...active.values()].some(s=>s.client.busy && !s.client.offline) },
     close() { for (const {client} of active.values()) client.close() },
     async poll(token) {
+      reportedVersion = desktop?.decisionVersion
       const approved = report()
       const declined = desktop?.declined() ?? []
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
@@ -125,6 +128,14 @@ export function receiver(config, launch, fetcher = fetch, desktop) {
           client.close()
           active.delete(id)
         }
+      }
+      // Report a freshly confirmed grant before waiting for other Codex processes.
+      // No work starts until the server has received the exact grant.
+      if (desktop?.decisionVersion !== reportedVersion) {
+        for (const p of current) {
+          if (!approved.includes(p.grant)) problems.delete(p.id)
+        }
+        return true
       }
       problems.clear()
       for (const slot of enabled) if (uuid(slot.id) && !grants.some(p=>p.id===slot.id)) problems.set(slot.id,'manifest')
@@ -247,6 +258,7 @@ export async function runDevice(config, option, desktop) {
         paired=true
         console.log('Connected. Stop with Ctrl+C.')
       }
+      if (desktop && device.reportDue) continue
       const interval = paired ? Math.max(7000,device.interval) : 4000
       if (desktop) await desktop.wait(interval)
       else await delay(interval)

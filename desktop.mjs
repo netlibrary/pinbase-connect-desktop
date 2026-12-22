@@ -35,6 +35,8 @@ export function saveSetup(file, data) {
 export function localDecisions(config, save, notify, now=Date.now, verify=verifyLocal) {
   const denied = new Set()
   const pending = new Map()
+  // Only local decisions can advance this counter and wake a busy receiver.
+  let decisionVersion = 0
   const prompt = slot => {
     const known = config.places.find(p=>p.id === slot.id)
     if (known && (known.projectId !== slot.projectId || !sameFolder(known.folder,slot.folder))) return null
@@ -50,11 +52,13 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
     save({...config, places, taskApprovals})
     config.places.splice(0,config.places.length,...places)
     config.taskApprovals=taskApprovals
+    decisionVersion++
     display()
   }
   return {
     display,
     declined:()=>[...denied],
+    get decisionVersion() { return decisionVersion },
     notify,
     handle(message) {
       if (message?.action === 'revoke' && config.taskApprovals.includes(message.id)) {
@@ -63,6 +67,7 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
       }
       const ask = pending.get(message?.request)
       if (!ask || ask.expires<=now() || ask.id!==message.id || ask.decision) return
+      if (message.action==='deny' || message.action==='allow') decisionVersion++
       if (message.action==='deny') {
         pending.delete(ask.request)
         denied.add(ask.request)
@@ -105,6 +110,7 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
             persist(places,[...config.taskApprovals,slot.id])
           } catch {
             denied.add(slot.request)
+            decisionVersion++
             notify({type:'saveError'})
           }
           continue
