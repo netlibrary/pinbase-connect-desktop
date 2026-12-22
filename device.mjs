@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
 
-const desktopVersion = '1.6.0'
+const desktopVersion = '1.6.1'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {

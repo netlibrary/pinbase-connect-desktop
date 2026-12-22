@@ -1,6 +1,6 @@
 {
   "name": "@pinbase/connect-desktop",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Pinbase Agent Connector for approved project folders",
   "type": "module",

@@ -19,6 +19,19 @@ namespace Pinbase {
             throw new Exception("Staging should have failed");
         }
         static void Main(string[] args) {
+            if(args.Length==2 && args[0]=="--published") {
+                var published=ConnectorUpdate.Latest().GetAwaiter().GetResult();
+                Expect(published!=null && published.Version.ToString(3)==args[1],"published version");
+                var target=Path.Combine(Path.GetTempPath(),"Pinbase-Download-"+Guid.NewGuid().ToString("N"));
+                try {
+                    using(var package=published.Fetch(target).GetAwaiter().GetResult())
+                        Console.WriteLine("Verified published installer "+published.Version+" ("+package.Lock.Length+" bytes).");
+                } finally {
+                    ConnectorUpdate.Cleanup(target);
+                    if(Directory.Exists(target)) Directory.Delete(target);
+                }
+                return;
+            }
             var installed=new Version("1.5.2.0");
             var bytes=File.ReadAllBytes(args[0]);
             var version=AssemblyName.GetAssemblyName(args[0]).Version.ToString(3);

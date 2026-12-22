@@ -74,7 +74,7 @@ For operation after logout, check with your administrator whether [user lingerin
 
 Open the Pinbase icon in the system tray. Your installed version appears next to the computer name. When a new release is available, choose **Update now** above **Quit**. The app checks the download, waits for running tasks to finish and restarts. Your connection and folder approvals stay in the same Windows account. If the download fails, retry from the menu.
 
-For versions before 1.6.0, choose **Quit** once and run the new installer from [Downloads](https://pinbase.app/en/downloads). You can then remove the downloaded file.
+For versions up to and including 1.6.0, choose **Quit** once and run the new installer from [Downloads](https://pinbase.app/en/downloads). You can then remove the downloaded file.
 
 To remove the app, disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Agent Connector** under **Apps** in Windows Settings. This removes the application and Start menu shortcut. Local connection data is stored separately.
 

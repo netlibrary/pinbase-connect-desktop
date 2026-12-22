@@ -18,7 +18,7 @@ namespace Pinbase {
         const string Manifest="https://pinbase.app/agent-connector.json";
         const string Releases="https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v";
         const int Limit=16*1024*1024;
-        static ConnectorUpdate() { ServicePointManager.SecurityProtocol=SecurityProtocolType.SystemDefault; }
+        static ConnectorUpdate() { ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
         public readonly Version Version;
         readonly string hash;
         internal string Download { get { return Releases+Version.ToString(3)+"/Pinbase-Connect-Desktop.exe"; } }

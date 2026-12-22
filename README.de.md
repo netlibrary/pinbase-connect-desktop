@@ -78,7 +78,7 @@ Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](ht
 
 Öffne das Pinbase-Symbol im Infobereich. Neben dem Rechnernamen steht die installierte Version. Sobald eine neue Version verfügbar ist, erscheint **Jetzt aktualisieren** über **Beenden**. Die App prüft den Download, wartet auf laufende Aufträge und startet neu. Die Ordnerfreigaben und die Verbindung bleiben im selben Windows-Konto erhalten. Bei einem fehlgeschlagenen Download kannst du es im Menü erneut versuchen.
 
-Bei Versionen vor 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
+Bei Versionen bis einschließlich 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
 
 Zum Entfernen trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Agent Connector** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
 
