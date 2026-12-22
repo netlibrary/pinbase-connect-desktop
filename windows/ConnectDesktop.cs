@@ -116,6 +116,8 @@ namespace Pinbase {
             ui.CreateControl();
             focusApproval=focus;
             tray.Icon=ProductIcon;
+            tray.BalloonTipTitle=Product;
+            tray.BalloonTipIcon=ToolTipIcon.Info;
             tray.BalloonTipClicked+=(s,e)=> {
                 if(approvalNotice!=null) OpenApproval(approvalNotice);
             };
@@ -263,11 +265,13 @@ namespace Pinbase {
         }
         void Info(string text, string request=null) {
             approvalNotice=request;
-            if(tray.Visible) tray.ShowBalloonTip(7000,Product,text,ToolTipIcon.Info);
+            tray.BalloonTipText=text;
+            if(tray.Visible) tray.ShowBalloonTip(7000);
         }
         void OnMessage(string line) {
             if(stopping) return;
             var m=json.Deserialize<Dictionary<string,object>>(line);
+            string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
                 case "welcome": case "retry": case "expired": ShowWelcome((string)m["type"]);break;
                 case "browser":
@@ -277,12 +281,17 @@ namespace Pinbase {
                     try {Process.Start(link);} catch {ShowWelcome("retry");}
                     break;
                 case "online":
-                    if(!menu.Online && prompts.Count==0) Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
-                                                      "Computer connected. Manage folder approvals here in the system tray."));
+                    if(notice=="paired") Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
+                                              "Computer connected. Manage folder approvals here in the system tray."));
                     menu.SetStatus(true,"Online");
                     if(pairing!=null) pairing.Close();
                     break;
-                case "offline": menu.SetStatus(false,"Offline");menu.SetAdmin("hidden",null);break;
+                case "offline":
+                    menu.SetStatus(false,"Offline");
+                    menu.SetAdmin("hidden",null);
+                    if(notice=="unavailable") Info(T("Seit mindestens 5 Minuten keine Verbindung zu Pinbase. Prüfe deine Internetverbindung. Der Connector versucht es weiter.",
+                                                    "No connection to Pinbase for at least 5 minutes. Check your internet connection. The connector will keep trying."));
+                    break;
                 case "admin":
                     AdminEvent((string)m["state"],m.ContainsKey("reason") ? (string)m["reason"] : null);
                     break;

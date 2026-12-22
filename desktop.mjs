@@ -136,6 +136,27 @@ export function syncedSetup(remote,previous) {
   return config
 }
 
+// Keep every status change in the tray. Only explicit pairing and sustained outages need a balloon.
+export function connectionEvents(config, newlyPaired, send, now=()=>performance.now()) {
+  let offlineSince=null, warned=false
+  return event=>{
+    if(event.type==='online') {
+      offlineSince=null
+      warned=false
+      if(newlyPaired) event={...event,notice:'paired'}
+      newlyPaired=false
+    } else if(event.type==='offline') {
+      const time=now()
+      offlineSince??=time
+      if(!warned && time-offlineSince>=5*60_000 && config.taskApprovals.length) {
+        event={...event,notice:'unavailable'}
+        warned=true
+      }
+    }
+    send(event)
+  }
+}
+
 async function main() {
   const root=join(process.env.LOCALAPPDATA,'Pinbase','Connect Desktop')
   mkdirSync(root,{recursive:true})
@@ -166,7 +187,7 @@ async function main() {
     } catch(e){notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
   })
   try {
-    let config, retry=false
+    let config, retry=false, newlyPaired=false
     while(!stopping && !config){
       try {
         const saved=await restorePairing(previous?.anchor)
@@ -187,6 +208,7 @@ async function main() {
             const fresh=syncedSetup(remote)
             if(stopping) return
             await rememberPairing(auth)
+            newlyPaired=true
             config=fresh
             break
           }
@@ -201,7 +223,7 @@ async function main() {
     }
     if(!config || stopping) return
     saveSetup(file,config)
-    desktop=localDecisions(config,data=>saveSetup(file,data),notify)
+    desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
     desktop.admin=admin
     desktop.wait=wait
     desktop.display()

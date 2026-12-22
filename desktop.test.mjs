@@ -10,10 +10,49 @@ import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { request as httpRequest } from 'node:http'
 import { browserRequest, restorePairing, rememberPairing } from './pairing.mjs'
-import { syncedSetup, importSetup, localDecisions, saveSetup } from './desktop.mjs'
+import { connectionEvents, syncedSetup, importSetup, localDecisions, saveSetup } from './desktop.mjs'
 import { receiver } from './device.mjs'
 
 const place = name => ({id:randomUUID(),projectId:randomUUID(), folder:join(process.cwd(),name)})
+test('Only a fresh pairing announces the first successful check, even after an initial retry',()=>{
+  const events=[]
+  const notify=connectionEvents({taskApprovals:[]},true,e=>events.push(e))
+  for(const type of ['grants','offline','online','online','offline','online']) notify({type})
+  assert.deepEqual(events,[
+    {type:'grants'}, {type:'offline'}, {type:'online',notice:'paired'},
+    {type:'online'}, {type:'offline'}, {type:'online'}
+  ])
+})
+
+test('A restored connection stays quiet and each sustained outage warns once with approved folders',()=>{
+  let time=0
+  const events=[]
+  const config={taskApprovals:['folder']}
+  const notify=connectionEvents(config,false,e=>events.push(e),()=>time)
+  const report=(type,after=0)=>{
+    time+=after
+    notify({type})
+    assert.equal(events.at(-1).type,type)
+    return events.at(-1).notice
+  }
+  assert.equal(report('online'),undefined)
+  assert.equal(report('offline'),undefined)
+  assert.equal(report('offline',299_999),undefined)
+  assert.equal(report('online'),undefined)
+  assert.equal(report('offline',1000),undefined)
+  assert.equal(report('offline',299_999),undefined)
+  assert.equal(report('offline',1),'unavailable')
+  assert.equal(report('offline',600_000),undefined)
+  assert.equal(report('online'),undefined)
+  assert.equal(report('offline'),undefined)
+  assert.equal(report('offline',300_000),'unavailable')
+  assert.equal(report('online'),undefined)
+  assert.equal(report('offline'),undefined)
+  config.taskApprovals=[]
+  assert.equal(report('offline',600_000),undefined)
+  assert.equal(report('online'),undefined)
+})
+
 function fixture() {
   const local = place('local')
   const other = place('other')
@@ -78,7 +117,10 @@ test('The desktop opens the default browser and saves the pairing only after acc
       assert.equal(r.status,303)
       assert.throws(()=>readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json')))
     }
-    if(event.type==='online')send('stop')
+    if(event.type==='online'){
+      assert.equal(event.notice,'paired')
+      send('stop')
+    }
   }
   assert.equal((await done)[0],0)
   assert.deepEqual(events,['welcome','browser','grants','online'])
@@ -122,6 +164,7 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   for await (const line of events) {
     if(!line.startsWith('PBC '))continue
     const event=JSON.parse(line.slice(4))
+    if(event.type==='online') assert.equal(event.notice,undefined)
     if(['code','welcome','retry'].includes(event.type))code=true
     if(event.type==='ask')send({action:'allow',id:slot.id,request:slot.request})
     if(event.type==='cooldown' && approved && !reported) assert.fail('cooldown before approval report')

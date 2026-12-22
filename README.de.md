@@ -21,6 +21,9 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
 
+**Windows-Meldungen ab Version 1.6.3**
+Nach einer neuen Kopplung bekommst du eine Bestätigung. Beim Neustart und nach kurzen Unterbrechungen siehst du den Status am Pinbase-Symbol im Infobereich. Hast du Ordner freigegeben und bleibt Pinbase mindestens fünf Minuten unerreichbar, warnt der Connector einmal pro Ausfall. Er versucht weiter, die Verbindung herzustellen. Offene Ordnerfreigaben haben Vorrang.
+
 **Fenster nicht sichtbar?** Klicke ab Version 1.6.2 auf die Windows-Meldung oder wähle beim Pinbase-Symbol im Infobereich **Ordnerfreigabe öffnen** für dein Projekt. Prüfe den Pfad im Fenster und bestätige ihn dort. Bei älteren Versionen findest du das Fenster über **Alt + Tab**. Nach Ablauf der zwei Minuten kannst du in Pinbase erneut **Freigeben** wählen.
 
 **Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du den Zugriff auf einen Ordner widerrufen. Die App muss laufen, damit Aufträge ankommen.

@@ -33,12 +33,32 @@ namespace Pinbase {
                     type="ask", id=key, request=key, title=key, folder=@"C:\Test\"+key, pick=false,
                     expires=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+ms
                 });
+                var status=(TextBlock)menu.FindName("Status");
+                send(new {type="online"});
+                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent restored connection");
+                send(new {type="offline"});
+                Expect(status.Text=="Offline" && tray.BalloonTipText=="","silent interruption");
+                send(new {type="online"});
+                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent reconnect");
+                send(new {type="offline",notice="unavailable"});
+                Expect(status.Text=="Offline" && tray.BalloonTipText.Contains("5"),"sustained outage");
+                tray.BalloonTipText="";
+                send(new {type="online"});
+                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent recovery after warning");
+                send(new {type="online",notice="paired"});
+                Expect(tray.BalloonTipText.Length>0,"new pairing");
+                tray.BalloonTipText="";
+                send(new {type="online"});
+                Expect(tray.BalloonTipText=="","no repeated pairing message");
                 ask("expired",-1);
                 click();
                 Expect(focused==null && buttons.Count==0 && prompts.Count==0,"no expired prompt");
                 ask("alpha",60000);
                 ask("alpha",60000);
-                send(new {type="online"});
+                string approvalText=tray.BalloonTipText;
+                send(new {type="offline",notice="unavailable"});
+                send(new {type="online",notice="paired"});
+                Expect(approvalText.Length>0 && tray.BalloonTipText==approvalText,"approval takes priority");
                 click();
                 Expect(focused==prompts["alpha"] && focused!=null && buttons.Count==1,"keep approval during connect");
                 Expect(!focused.Visible && !tray.Visible && !menu.IsVisible && focused.Tag==null,"no automatic approval");
@@ -64,7 +84,7 @@ namespace Pinbase {
                 }
                 click();
                 Expect(buttons.Count==0 && prompts.Count==0 && focused==null,"expiry without a heartbeat");
-                Console.WriteLine("Notification, menu, multiple requests, cancellation and expiry passed.");
+                Console.WriteLine("Connection notices, menu, multiple requests, cancellation and expiry passed.");
             }
         }
     }

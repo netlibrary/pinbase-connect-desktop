@@ -19,6 +19,9 @@ Starting with 1.5.0, the agent reports its version to Pinbase during connection 
 3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then confirm the path on your PC within two minutes. Expand a project to see more folders.
 4. When the folder shows **Ready**, you can send an optional real test task. The readiness check uses no AI credits.
 
+**Windows notifications in version 1.6.3 and later**
+You'll get a confirmation when you pair a new computer. On restart and after brief interruptions, check the Pinbase icon in the system tray for the connection status. If you have approved folders and Pinbase remains unreachable for at least five minutes, the connector warns you once per outage and keeps trying to reconnect. Pending folder requests take priority.
+
 **Can’t see the window?** In version 1.6.2 or later, click the Windows notification or select **Open folder approval** for your project from the Pinbase icon in the system tray. Check the path and confirm it in the window. On earlier versions, use **Alt + Tab** to find the window. If the two minutes have passed, select **Allow** again in Pinbase.
 
 **Disable** stops new deliveries. To revoke access to a folder, select it under **Local approvals** in the system tray. Keep the app running to receive tasks.
