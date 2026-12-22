@@ -4,6 +4,8 @@ Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm,
 
 The installed executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
+The Windows build exercises the notification click and tray buttons on the compiled app with hidden test dialogs. Each request owns its own entry until confirmation, cancellation or expiry. Test clicks only record which dialog would receive focus.
+
 ## Installation and updates
 
 The public EXE contains the per-user MSI. It installs under `%LOCALAPPDATA%\Pinbase Agent Connector` and adds a Start menu shortcut. Keep the MSI UpgradeCode and component ID stable across releases. Pairing, local permissions and the admin configuration remain outside the program directory. A manual install asks the user to close an existing instance.
@@ -33,4 +35,4 @@ Check the built EXE in Explorer at small and large icon sizes. Firefox on Window
 - After release approval, attach `Pinbase-Connect-Desktop.exe`, `pinbase-connect-desktop-<version>.zip`, `pinbase-connect-desktop-<version>.tgz` and `SHA256SUMS` to the corresponding GitHub release. The product name is Pinbase Agent Connector. The repository is netlibrary/pinbase-connect-desktop and the package is @pinbase/connect-desktop.
 - Verify downloads before deploying the frontend. Publish the exact EXE SHA-256 and three-part version in `frontend/public/agent-connector.json` together with the web download links. Verify the live manifest against the GitHub release. The backend must support desktop status reports and approval requests before the desktop flow is enabled.
 - Set the published version, ZIP checksum and user-facing highlights in the frontend together. Deploy the backend fields for desktop version reporting before querying them in Connect, the dashboard and the inbox. An unreported version does not imply a failed connection.
-- Run `dist\UpdateTests.exe --published 1.6.1` with the current live version before the release and with the new version after publishing the manifest. This exercises the native .NET download, TLS, redirect, digest and package checks without starting an installation.
+- Run `dist\UpdateTests.exe --published 1.6.2` with the current live version before the release and with the new version after publishing the manifest. This exercises the native .NET download, TLS, redirect, digest and package checks without starting an installation.

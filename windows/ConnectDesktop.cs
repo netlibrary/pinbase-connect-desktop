@@ -26,7 +26,9 @@ namespace Pinbase {
         readonly Control ui = new Control();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly TrayMenu menu;
-        readonly Dictionary<string, Form> prompts = new Dictionary<string, Form>();
+        readonly Dictionary<string, ApprovalDialog> prompts = new Dictionary<string, ApprovalDialog>();
+        readonly Action<Form> focusApproval;
+        string approvalNotice;
         readonly Process worker = new Process();
         bool stopping, checking, downloading;
         readonly System.Windows.Forms.Timer updates=new System.Windows.Forms.Timer {Interval=4*60*60*1000};
@@ -45,7 +47,7 @@ namespace Pinbase {
             var exe = Assembly.GetExecutingAssembly();
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
-                using(var test=new ConnectDesktop()) {
+                using(var test=new ConnectDesktop(FocusApproval)) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
@@ -110,13 +112,17 @@ namespace Pinbase {
             return path;
         }
 
-        ConnectDesktop() {
+        ConnectDesktop(Action<Form> focus) {
             ui.CreateControl();
+            focusApproval=focus;
             tray.Icon=ProductIcon;
+            tray.BalloonTipClicked+=(s,e)=> {
+                if(approvalNotice!=null) OpenApproval(approvalNotice);
+            };
             menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
                 ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop,ApplyUpdate);
         }
-        ConnectDesktop(bool start) : this() {
+        ConnectDesktop(bool start) : this(FocusApproval) {
             string node=Node();
             string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
             Directory.CreateDirectory(folder);
@@ -250,12 +256,15 @@ namespace Pinbase {
         protected override void ExitThreadCore() {
             updates.Dispose();
             tray.Visible=false;
-            foreach(Form f in new List<Form>(prompts.Values)) f.Dispose();
+            foreach(var f in prompts.Values.ToArray()) f.Dispose();
             if(pairing!=null) pairing.Dispose();
             tray.Dispose(); menu.Dispose(); worker.Dispose(); ui.Dispose();
             base.ExitThreadCore();
         }
-        void Info(string text) { tray.ShowBalloonTip(7000,Product,text,ToolTipIcon.Info); }
+        void Info(string text, string request=null) {
+            approvalNotice=request;
+            if(tray.Visible) tray.ShowBalloonTip(7000,Product,text,ToolTipIcon.Info);
+        }
         void OnMessage(string line) {
             if(stopping) return;
             var m=json.Deserialize<Dictionary<string,object>>(line);
@@ -268,7 +277,7 @@ namespace Pinbase {
                     try {Process.Start(link);} catch {ShowWelcome("retry");}
                     break;
                 case "online":
-                    if(!menu.Online) Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
+                    if(!menu.Online && prompts.Count==0) Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
                                                       "Computer connected. Manage folder approvals here in the system tray."));
                     menu.SetStatus(true,"Online");
                     if(pairing!=null) pairing.Close();
@@ -279,8 +288,8 @@ namespace Pinbase {
                     break;
                 case "ask": Ask(m);break;
                 case "cancel":
-                    Form f;
-                    if(prompts.TryGetValue((string)m["request"],out f)) { f.Tag=true;f.Close(); }
+                    ApprovalDialog f;
+                    if(prompts.TryGetValue((string)m["request"],out f)) f.CancelRequest();
                     break;
                 case "grants":
                     menu.SetGrants((System.Collections.IEnumerable)m["items"],(id,folder)=> {
@@ -296,8 +305,13 @@ namespace Pinbase {
             }
         }
 
-        static Form Dialog(string title,string details,string value,string positive,Action<Form> act) {
-            var f=new Form {Text=Product,Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
+        sealed class ApprovalDialog : Form {
+            public long Expires;
+            public bool Expired { get { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=Expires; } }
+            public void CancelRequest() { Tag=true; Close(); }
+        }
+        static ApprovalDialog Dialog(string title,string details,string value,string positive,Action<ApprovalDialog> act) {
+            var f=new ApprovalDialog {Text=Product+T(" – Ordnerfreigabe"," – Folder approval"),Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
                 MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(504,300),BackColor=Color.White,
                 Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi,AutoScaleDimensions=new SizeF(96,96)};
             f.Controls.Add(new Label {Left=24,Top=22,Width=456,Height=54,Text=title,UseMnemonic=false,
@@ -408,8 +422,35 @@ namespace Pinbase {
                 retry?T("Erneut versuchen","Try again"):T("Mit Pinbase verbinden","Connect to Pinbase");
             action.Enabled=true;
         }
+        static void FocusApproval(Form form) {
+            if(form.WindowState==FormWindowState.Minimized) form.WindowState=FormWindowState.Normal;
+            if(!form.Visible) form.Show();
+            if(!Screen.AllScreens.Any(s=>s.WorkingArea.IntersectsWith(form.Bounds))) {
+                var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+                form.Location=new Point(area.Left+(area.Width-form.Width)/2,area.Top+(area.Height-form.Height)/2);
+            }
+            // Windows can leave a background dialog behind the browser even after a tray click.
+            form.TopMost=true;
+            try {
+                form.BringToFront();
+                form.Activate();
+            } finally { form.TopMost=false; }
+        }
+        void OpenApproval(string request) {
+            if(stopping) return;
+            ApprovalDialog form;
+            if(prompts.TryGetValue(request,out form) && !form.IsDisposed && !form.Expired) {
+                focusApproval(form);
+                return;
+            }
+            Info(T("Diese Anfrage ist nicht mehr offen. Bei Bedarf in Pinbase erneut „Freigeben“ wählen.",
+                   "This request is no longer pending. Select “Allow” in Pinbase to request it again if needed."));
+        }
         void Ask(Dictionary<string,object> m) {
             string id=(string)m["id"],request=(string)m["request"],folder=(string)m["folder"];
+            long expires=Convert.ToInt64(m["expires"]);
+            long remaining=expires-DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if(remaining<=0 || prompts.ContainsKey(request)) return;
             bool pick=(bool)m["pick"];
             string title=T("Für Codex freigeben? ","Allow Codex tasks? ")+(string)m["title"];
             var f=Dialog(title,T("Codex darf Pinbase-Aufträge in diesem Ordner annehmen, Rückfragen stellen und Ergebnisse melden. Andere Berechtigungen bleiben unverändert.",
@@ -421,20 +462,31 @@ namespace Pinbase {
                         if(dialog.ShowDialog(form)!=DialogResult.OK || form.IsDisposed) return;
                         chosen=dialog.SelectedPath;
                     }
-                    if(MessageBox.Show(T("Diesen Ordner freigeben?","Allow this folder?")+"\n\n"+chosen,Product,
+                    if(MessageBox.Show(form,T("Diesen Ordner freigeben?","Allow this folder?")+"\n\n"+chosen,Product,
                         MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
                 }
+                if(stopping || form.IsDisposed || form.Expired || form.Tag!=null) return;
                 form.Tag=true;
                 Send(new {action="allow",id=id,request=request,folder=chosen});
                 form.Close();
             });
+            f.Expires=expires;
             prompts.Add(request,f);
-            Info(T("Bitte prüfe den Ordner im Freigabefenster.","Check the folder in the approval window."));
-            f.FormClosed+=(s,e)=>{
+            var remove=menu.AddApproval((string)m["title"],folder,()=>OpenApproval(request));
+            var timer=new System.Windows.Forms.Timer {Interval=(int)Math.Min(int.MaxValue,remaining)};
+            timer.Tick+=(s,e)=>f.CancelRequest();
+            f.Disposed+=(s,e)=>{
+                timer.Dispose();
+                remove();
                 prompts.Remove(request);
-                if(f.Tag==null) Send(new {action="deny",id=id,request=request});
             };
-            f.Show();
+            f.FormClosed+=(s,e)=>{
+                if(f.Tag==null && !f.Expired) Send(new {action="deny",id=id,request=request});
+            };
+            timer.Start();
+            if(tray.Visible) f.Show();
+            Info(T("Klicke hier, um die Ordnerfreigabe zu öffnen. Prüfe den Pfad und bestätige ihn im Fenster.",
+                   "Click to open the folder approval. Check the path and confirm it in the window."),request);
         }
     }
 }

@@ -20,6 +20,10 @@ $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsForms
 if ($LASTEXITCODE) {throw 'Compilation failed'}
 $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
+& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs
+if($LASTEXITCODE){throw 'Approval test compilation failed'}
+& .\dist\ApprovalTests.exe $app
+if($LASTEXITCODE){throw 'Approval checks failed'}
 & (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dVersion=$version" -out dist\Connector.wixobj windows\Connector.wxs
 if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
 # ICE91 flags per-user paths in machine-wide packages. This package is per-user only.
