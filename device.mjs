@@ -10,7 +10,7 @@ import { claudeClient, receive } from './connect.mjs'
 
 import { chatBook, taskChannel } from './task-channel.mjs'
 
-const desktopVersion = '1.8.0'
+const desktopVersion = '1.8.1'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {
@@ -48,11 +48,9 @@ export async function readyCodex(folder, connect = connectCodex, platform = proc
         await client.checkWorkspace().catch(() => { throw Error('workspace') })
       }
     }
-    for (let i=0;i<5;i++) {
-      if (await client.memoryReady()) return client
-      await delay(1000)
-    }
-    throw Error('memory')
+    // The device heartbeat retries unavailable servers without a burst of new connections.
+    if (!await client.memoryReady()) throw Error('memory')
+    return client
   } catch (e) {
     client.close()
     throw e

@@ -135,6 +135,27 @@ function resolveCodex() {
   return discovery.result
 }
 
+// One status request opens a separate MCP connection. Only reuse a successful
+// tool inventory within this app-server. Authentication and grants stay live.
+export function toolInventory(probe, now = () => performance.now()) {
+  let validUntil = 0, pending
+  return {
+    clear() { validUntil = 0; pending = undefined },
+    async ready() {
+      if (now() < validUntil) return true
+      if (pending) return pending
+      const current = pending = Promise.resolve().then(probe)
+      try {
+        const available = await current
+        if (available && pending === current) validUntil = now() + 180_000
+        return available
+      } finally {
+        if (pending === current) pending = undefined
+      }
+    }
+  }
+}
+
 // Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts.
 export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject) {
   if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
@@ -150,6 +171,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   let settled
   const finish = (id, status) => {
     const denied = permissions.get(id)?.denied
+    if (denied || status !== 'completed') inventory.clear()
     permissions.delete(id)
     const version = turns.get(id)
     if (version) ended.push({version, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
@@ -183,8 +205,14 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     })
     send({ id, method, params })
   })
+  const inventory = toolInventory(async () => {
+    const status = await call('mcpServerStatus/list', { limit: 100 })
+    return !!status.data?.some(s => (!approvedProject || s.name === 'pinbase-memory') &&
+      ['memory_session_start', 'memory_task'].every(k => Object.hasOwn(s.tools || {}, k)))
+  })
   const disconnected = () => {
     offline = true
+    inventory.clear()
     for (const id of turns.keys()) finish(id)
     for (const handle of pending.values()) handle({ error: true })
     pending.clear()
@@ -233,7 +261,9 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   return {
     async signedIn() {
       const status = await call('account/read', { refreshToken: false })
-      return !status.requiresOpenaiAuth || !!status.account
+      const signedIn = !status.requiresOpenaiAuth || !!status.account
+      if (!signedIn) inventory.clear()
+      return signedIn
     },
     async checkWorkspace() {
       const result = await call('command/exec', {
@@ -247,10 +277,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     get endedFailure() { return ended[0]?.failure },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
-    async memoryReady() {
-      const status = await call('mcpServerStatus/list', { limit: 100 })
-      return status.data?.some(s => (!approvedProject || s.name === 'pinbase-memory') && ['memory_session_start', 'memory_task'].every(k => Object.hasOwn(s.tools || {}, k)))
-    },
+    memoryReady: () => inventory.ready(),
     close: () => child.kill(),
     get busy() { return busy || turns.size > 0 },
     get offline() { return offline },

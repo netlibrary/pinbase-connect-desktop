@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { chatBook, taskChannel } from './task-channel.mjs'
-import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
+import { connectCodex, sameFolder, taskPrompt, toolInventory } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
 import { receiver } from './device.mjs'
 
@@ -105,6 +105,61 @@ test('Codex uses thread/resume on a new app-server and verifies the returned thr
   await deliver(wrong,{...reply,version:randomUUID()})
   assert.deepEqual(wrong.receiving,[])
   assert.deepEqual(load().forPlace(place).bindings,[])
+})
+
+test('tool discovery is shared per process only, expires, and retries unsuccessful checks', async () => {
+  let time=0, calls=0, available=true
+  const check=async()=>{calls++;return available}
+  const a=toolInventory(check,()=>time)
+  const b=toolInventory(check,()=>time)
+  assert.deepEqual(await Promise.all([a.ready(),a.ready(),b.ready()]),[true,true,true])
+  assert.equal(calls,2)
+  time=179999
+  assert.ok(await a.ready())
+  assert.equal(calls,2)
+  time++
+  available=false
+  assert.equal(await a.ready(),false)
+  assert.equal(calls,3)
+  available=true
+  assert.ok(await a.ready())
+  assert.equal(calls,4)
+  a.clear()
+  assert.ok(await a.ready())
+  assert.equal(calls,5)
+  a.clear()
+  const pending=a.ready()
+  a.clear()
+  await pending
+  assert.ok(await a.ready())
+  assert.equal(calls,7)
+  let attempts=0
+  const failing=toolInventory(async()=>{if(!attempts++)throw Error('offline');return true})
+  await assert.rejects(failing.ready(),/offline/)
+  assert.ok(await failing.ready())
+})
+
+test('Codex polls still check sign-in and discard a known inventory on logout',async t=>{
+  const mock=`
+    let queries=0, auth=0
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method}=JSON.parse(line)
+      const send=result=>console.log(JSON.stringify({id,result}))
+      if(method==='initialize')send({})
+      if(method==='account/read')send({requiresOpenaiAuth:true,account:++auth===3?null:{}})
+      if(method==='mcpServerStatus/list')send({data:++queries===1?[
+        {name:'pinbase-memory',tools:{memory_task:{},memory_session_start:{}}}
+      ]:[]})
+    })`
+  const client=await connectCodex(place.folder,process.execPath,['-e',mock],projectId)
+  t.after(()=>client.close())
+  assert.ok(await client.signedIn())
+  assert.ok(await client.memoryReady())
+  assert.ok(await client.signedIn())
+  assert.ok(await client.memoryReady())
+  assert.equal(await client.signedIn(),false)
+  assert.ok(await client.signedIn())
+  assert.equal(await client.memoryReady(),false)
 })
 
 test('one locally scoped startup and one task action, with no inferred work', () => {

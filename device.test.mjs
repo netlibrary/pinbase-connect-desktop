@@ -127,6 +127,16 @@ test('Codex readiness requires both Memory tools and never embeds a credential i
   assert.equal(closed,true)
 })
 
+test('missing MCP tools close the client after one probe instead of starting parallel discovery loops', async () => {
+  let checks=0, closed=0
+  await assert.rejects(readyCodex(a.folder,async()=>({
+    async memoryReady(){checks++;return false},
+    close(){closed++}
+  }),'linux'),/memory/)
+  assert.equal(checks,1)
+  assert.equal(closed,1)
+})
+
 test('Windows checks the requested folder and retries only a missing package identity with native isolation', async () => {
   const calls = []
   let closed = 0
