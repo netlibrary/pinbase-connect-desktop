@@ -65,6 +65,14 @@ node device.mjs machine.json --remember
 
 Prüfe für Codex Anmeldung und Pinbase Agents unter demselben Betriebssystemkonto. Prüfe bei Ordnerproblemen Pfad und Sandbox-Zugriff und lass die Isolation aktiv. Ändert sich die Ordnerliste im Terminalbetrieb, brauchst du eine neue Konfiguration. Der Agent übermittelt kurze Fehlercodes ohne den Wortlaut lokaler Fehler. Ältere Server zeigen eventuell nur eine allgemeine Warnung.
 
+## Antworten im selben Chat
+
+Pinbase Desktop 1.8.0 verbindet sich ausgehend mit `wss://api.pinbase.app/graphql/agents`. Über diese Verbindung erfährt der Rechner, für welche Freigabe er neue Arbeit abrufen soll. Auftrag und Antwort laufen weiterhin über die angemeldete HTTPS-Verbindung. Wenn das Netzwerk WebSockets sperrt, ruft der Rechner regelmäßig selbst ab.
+
+Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale Codex- oder Claude-Code-Chat zum Auftrag gehört. Im Terminal gilt das für gespeicherte Kopplungen (`--remember`). Die Datei `~/.pinbase/connect/<id>.chats` enthält Kennungen und Prüfwerte. Sie enthält weder Nachrichten noch Schlüssel. Beim nächsten Abgleich entfallen Zuordnungen für abgeschlossene Aufträge und aufgehobene Freigaben.
+
+Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
+
 ## Freigaben und Daten
 
 - Der Agent fragt über ausgehende HTTPS-Verbindungen bei `https://api.pinbase.app/mcp/computer` an. Er übermittelt Arbeitsort und Verfügbarkeit und vergleicht zurückgegebene Kennungen mit der lokalen Liste. Die CLI erhält zunächst eine Referenz. Den Auftragstext erhält sie nach der Übernahme über Pinbase Agents. Der jeweilige KI-Anbieter verarbeitet die Eingaben.

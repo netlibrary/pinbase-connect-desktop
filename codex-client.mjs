@@ -1,7 +1,7 @@
 import { hostname } from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
-import { win32 } from 'node:path'
+import { normalize, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 
@@ -40,26 +40,48 @@ export function permitsTaskCall(params, context) {
   }
 }
 
-export function taskPrompt(input,threadId) {
+export function taskPrompt(input,threadId,cwd) {
   const task = input.id
   const ticket = input.free === true ? 'this Pinbase task' : input.repo + '#' + input.number
-  return [
-    'Pinbase project id ' + input.projectId + (input.roleId ? ', role id ' + input.roleId : '') + '.',
-    'Follow all project rules and approval requirements. No deploy. Do not grant permissions.',
-    'Start or continue memory_session_start with this project and role. Use the session_id from the startup hook if provided. This is a task, leave role_chat unset. Verify hostname and current working folder. Set client_session ' + threadId + '.',
-    'Use only the confirmed local project folder. If anything is inconsistent, stop.',
-    input.delivery ? 'This is a noninteractive delivery. Use memory_task ask for missing approval. Never grant permissions yourself. Do not output keys or inspect secrets. Report the verified outcome via memory_task finish.' : '',
-    input.delivery && !input.reply ? 'For this claim pass version ' + input.version + ' verbatim. Include a short user-facing result in finish. Never include secrets.' : '',
-    input.reply
-      ? 'Use memory_task action read with id ' + task + ' to retrieve the user reply for ' + ticket + '. Continue only if authorized. Confirm actual continuation via memory_task action continued with this id and the reply version from read.'
-      : input.free === true
-        ? 'Call memory_task action claim with id ' + task + ' to retrieve the user task. Stop unless confirmed. Follow approval rules.'
-        : 'User request for ' + ticket + '. Verify project, ticket, Ready status and that nobody is working on it. '
-        + 'Call memory_task action claim with id ' + task + ' before doing any work. Stop unless confirmed for this exact ticket. '
-        + 'Respect rules requiring explicit approval in chat. Ask for approval if needed.',
-    'Report blocking questions via memory_task action ask for this id. End the turn while waiting. Use finish when done. '
-    + (input.delivery ? 'For Pinbase Agents calls use only memory_session_start and memory_task. This limit applies to Pinbase calls only. Local tools remain subject to existing sandbox permissions and project rules. Check the current state before changing it. For session start use the exact project and role IDs above, client_session and the hook session_id if provided. For memory_task omit session_id after startup. Do not send suggestions or additional messages.' : 'If useful, then offer one concrete follow-up via memory_task action suggest without id. Wait for approval.')
-  ].join(' ')
+  const start = {project:input.projectId, ...(input.roleId ? {role:input.roleId} : {}),
+    client_session:threadId, ...(cwd ? {machine:hostname(), folder:cwd} : {})}
+  const command = { action:input.reply ? 'read' : 'claim', id:task, ...(!input.reply ? {version:input.version} : {}) }
+  const calls = [
+    'Follow project and approval rules. No deploy. Do not grant permissions. Use only the confirmed local project folder. Stop on any mismatch.',
+    'Start or continue memory_session_start with ' + JSON.stringify(start) +
+      '. Add session_id only if the startup hook supplied it for this chat. Leave role_chat unset.'
+  ]
+  if (input.delivery) {
+    calls.push(
+      'Then immediately call memory_task action ' + command.action + ' with ' + JSON.stringify(command) +
+        '. Stop unless confirmed. Omit session_id after startup.',
+      input.reply
+        ? 'Check the reply version matches ' + input.version + '. When resuming the authorized task call memory_task with ' +
+          JSON.stringify({action:'continued',id:task,version:input.version}) + '.'
+        : input.free ? 'Use only the explicit user request. Do not infer a task from prior activity.'
+          : 'Verify ' + ticket + ' is still ready, unassigned and authorized before working on it.',
+      'If a goal, permission or decision is missing, call memory_task with action ask, this id and a specific question. End the turn while waiting.',
+      'When done, call memory_task with action finish, this id and a short verified user-facing result.',
+      'This delivery is noninteractive. For Pinbase use only memory_session_start and memory_task. Do not send suggestions or additional messages.',
+      'Local tools remain subject to existing sandbox permissions and project rules. Never inspect secrets or output keys.'
+    )
+  } else {
+    calls.push(
+      input.reply
+        ? 'Use memory_task action read with id ' + task + ' to retrieve the user reply for ' + ticket + '. Continue only if authorized. Confirm actual continuation via memory_task action continued with this id and the reply version from read.'
+        : 'Call memory_task action claim with id ' + task + ' to retrieve ' + ticket + '. Stop unless confirmed. Verify ticket status and assignment before starting work.',
+      'Report blocking questions via memory_task action ask for this id. End the turn while waiting. Use finish when done. If useful, then offer one concrete follow-up via memory_task action suggest without id. Wait for approval.'
+    )
+  }
+  return calls.join('\n')
+}
+
+export function sameFolder(a, b) {
+  const canonical = path => {
+    const trimmed = normalize(path).replace(/[\\/]+$/, '')
+    return process.platform === 'win32' ? trimmed.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'').toLowerCase() : trimmed
+  }
+  return canonical(a) === canonical(b)
 }
 
 // The registered app can move on update. Never search the task's working directory.
@@ -113,7 +135,7 @@ function resolveCodex() {
   return discovery.result
 }
 
-// Ausschließlich eigene Chats dieses Prozesses. Kein Zugriff auf fremde Desktop-Unterhaltungen.
+// Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts.
 export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject) {
   if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
   let child
@@ -125,13 +147,17 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   const permissions = new Map()
   const ended = []
   // Nur eine unverändert unbestätigte Zustellung kann der Server als fehlgeschlagen markieren.
-  const finish = id => {
+  let settled
+  const finish = (id, status) => {
+    const denied = permissions.get(id)?.denied
     permissions.delete(id)
     const version = turns.get(id)
-    if (version) ended.push(version)
-    return turns.delete(id)
+    if (version) ended.push({version, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
+    if (!turns.delete(id)) return false
+    settled?.()
+    return true
   }
-  const completed = new Set()
+  const completed = new Map()
   const sessions = new Map()
   let counter = 0
   let offline = false
@@ -146,8 +172,13 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     }, 20_000)
     pending.set(id, msg => {
       clearTimeout(timeout)
-      if (msg.error) reject(new Error(method === 'command/exec' &&
-        msg.error.message?.includes('registered Core process has no package identity') ? 'windows-identity' : 'codex'))
+      if (msg.error) {
+        const message = msg.error.message ?? ''
+        if (method === 'thread/resume' && /(?:thread|rollout) (?:not found|does not exist)|no rollout found|unknown thread/i.test(message))
+          reject(Error('missing'))
+        else reject(Error(method === 'command/exec' && message.includes('registered Core process has no package identity')
+          ? 'windows-identity' : 'codex'))
+      }
       else resolve(msg.result)
     })
     send({ id, method, params })
@@ -169,7 +200,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     let msg
     try { msg = JSON.parse(line) } catch { return }
     if (msg.method === 'turn/completed') {
-      if (!finish(msg.params.turn.id) && busy) completed.add(msg.params.turn.id)
+      if (!finish(msg.params.turn.id,msg.params.turn.status) && busy) completed.set(msg.params.turn.id,msg.params.turn.status)
       console.log('Codex · ' + msg.params.turn.status)
     }
     if (msg.id === undefined) return
@@ -184,6 +215,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         return
       }
       // Für sonstige Rückfragen ist eine eigene Entscheidung erforderlich.
+      if (scope) scope.denied = true
       console.error('Codex · ' + (msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
       send({ id: msg.id, error: { code: -32601, message: 'Interactive approval required. Ask the user in Pinbase.' } })
     } else {
@@ -209,10 +241,12 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false,
           excludeTmpdirEnvVar: true, excludeSlashTmp: true }
       })
-      if (result.exitCode !== 0 || result.stdout?.trim() !== cwd) throw new Error('workspace')
+      if (result.exitCode !== 0 || !result.stdout || !sameFolder(result.stdout.trim(),cwd)) throw new Error('workspace')
     },
-    get endedVersion() { return ended[0] },
-    acknowledgeEnd(version) { if (ended[0] === version) ended.shift() },
+    get endedVersion() { return ended[0]?.version },
+    get endedFailure() { return ended[0]?.failure },
+    acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
+    onSettled(callback) { settled = callback },
     async memoryReady() {
       const status = await call('mcpServerStatus/list', { limit: 100 })
       return status.data?.some(s => (!approvedProject || s.name === 'pinbase-memory') && ['memory_session_start', 'memory_task'].every(k => Object.hasOwn(s.tools || {}, k)))
@@ -221,29 +255,33 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     get busy() { return busy || turns.size > 0 },
     get offline() { return offline },
     get receiving() { return [...sessions.keys()].slice(-40) },
-    async dispatch(input) {
+    async dispatch(input, route) {
       if (offline) throw new Error('offline')
       if (busy || turns.size) throw new Error('busy')
       const previous = sessions.get(input.id)
       if (previous?.versions.has(input.version) || (!input.reply && previous && !input.delivery)) throw new Error('duplicate')
-      if (input.reply && !previous) throw new Error('unknown')
+      const threadId = route ? route.threadId : previous?.threadId
+      if (input.reply && !threadId) throw new Error('unknown')
       busy = true
       try {
-        const { thread } = input.reply && previous
-          ? await call('thread/resume', { threadId: previous.threadId, excludeTurns: true })
+        const { thread } = input.reply
+          ? await call('thread/resume', { threadId, excludeTurns: true, cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' })
           : await call('thread/start', { cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' })
-        if (thread.status.type !== 'idle' || (input.reply && previous && thread.id !== previous.threadId)) throw new Error('busy')
+        if ((thread.cwd && !sameFolder(thread.cwd,cwd)) || (input.reply && thread.id !== threadId)) throw new Error('unknown')
+        if (thread.status.type !== 'idle') throw new Error('busy')
+        route?.remember(thread.id)
         const session = { threadId: thread.id, versions: previous?.versions ?? new Set() }
         sessions.set(input.id, session)
         // Auch bei verlorener Antwort keinen zweiten Start auslösen.
         session.versions.add(input.version)
-        const text = taskPrompt(input,thread.id)
+        const text = taskPrompt(input,thread.id,cwd)
         const { turn } = await call('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
         if (approvedProject && input.delivery) {
           permissions.set(turn.id, {active:true, threadId:thread.id, turnId:turn.id, input, cwd, projectId:approvedProject})
         }
-        turns.set(turn.id, input.delivery && !input.reply ? input.version : null)
-        if (completed.delete(turn.id) || ['completed','failed','interrupted'].includes(turn.status)) finish(turn.id)
+        turns.set(turn.id, input.delivery ? input.version : null)
+        const early = completed.get(turn.id)
+        if (completed.delete(turn.id) || ['completed','failed','interrupted'].includes(turn.status)) finish(turn.id,early || turn.status)
         return thread.id
       } finally {
         busy = false

@@ -11,7 +11,7 @@ if(!$wix -or !(Test-Path -LiteralPath (Join-Path $wix 'candle.exe'))){throw 'Set
 $null=New-Item -ItemType Directory -Force 'dist\app'
 $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
-$files=@('connect.mjs','device.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs')
+$files=@('connect.mjs','device.mjs','task-channel.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 $resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'

@@ -63,6 +63,14 @@ In Pinbase Agents, open your computer, select an enabled folder and choose **Sen
 
 For Codex, check the CLI sign-in and Pinbase Agents tools under the same OS user. If a folder check fails, verify the path and sandbox access without disabling isolation. In terminal mode, a changed folder list requires a new configuration. The agent sends short diagnostic codes, never raw error messages. Older servers may show only a general warning.
 
+## Replies in the same chat
+
+Pinbase Desktop 1.8.0 opens an outbound connection to `wss://api.pinbase.app/graphql/agents`. It receives a signal to check a specific approved workspace. The task and reply still travel over authenticated HTTPS. If the network blocks WebSockets, Desktop checks for work periodically.
+
+For new tasks, the Windows app remembers the local Codex or Claude Code chat in your user profile. The terminal version does this for saved pairings (`--remember`). The file `~/.pinbase/connect/<id>.chats` contains IDs and verification data. It contains no messages or credentials. The next sync removes entries for completed tasks and revoked workspaces.
+
+After a restart, a reply can reach the same chat once Pinbase Desktop is running again and the original chat is still available to the same user in the approved folder. If the association is missing, for instance on a task from an older version, you decide whether to hand it over to a new chat in Pinbase Agents.
+
 ## Permissions and data
 
 - The agent polls `https://api.pinbase.app/mcp/computer` over outbound HTTPS. It sends workspace and availability information. It matches returned IDs against the local list. The connected CLI receives a reference and retrieves the task through Pinbase Agents after claiming it. The CLI's own provider processes its inputs.

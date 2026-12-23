@@ -14,31 +14,44 @@ export const pairing = (connectionId, token) =>
 export function delivery(data, projectId) {
   if (!uuid(projectId) || data?.projectId !== projectId || !uuid(data.id) || !uuid(data.version)
     || !(data.roleId === null || uuid(data.roleId)) || typeof data.reply !== 'boolean') throw new Error('invalid')
-  const { id, version, roleId, free, repo, number } = data
+  const { id, version, roleId, free, repo, number, binding } = data
+  if (binding !== undefined && !uuid(binding)) throw Error('invalid')
   if (free !== true && !(free === false && typeof repo === 'string' && /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo)
     && Number.isSafeInteger(number) && number > 0)) throw new Error('invalid')
-  return { id, projectId, version, roleId, free, reply: data.reply, delivery: true, ...(free ? {} : { repo, number }) }
+  return { id, projectId, version, roleId, free, reply: data.reply, delivery: true,
+    ...(binding ? {binding} : {}), ...(free ? {} : { repo, number }) }
 }
 
 // Der lokale Prozess legt Werkzeug und Ordner fest. Vom Dienst kommen ausschließlich Auftragsreferenzen.
 export function claudeClient(cwd, launch = spawn) {
-  let child
+  let child, settled
+  const ended = []
   const sessions = new Map()
   return {
     get receiving() { return [...sessions.keys()].slice(-40) },
     get busy() { return !!child },
+    get endedVersion() { return ended[0]?.version },
+    get endedFailure() { return ended[0]?.failure },
+    acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
+    onSettled(callback) { settled = callback },
     close() { child?.kill() },
-    async dispatch(input) {
+    async dispatch(input, route) {
       if (sessions.get(input.id)?.version === input.version) throw new Error('duplicate')
-      const session = input.reply ? sessions.get(input.id)?.session : randomUUID()
+      const session = input.reply ? (route ? route.threadId : sessions.get(input.id)?.session) : randomUUID()
       if (!session || child) throw new Error('unavailable')
+      route?.remember(session)
       const args = ['-p', '--permission-mode', 'default', input.reply ? '--resume' : '--session-id', session]
       child = launch('claude', args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']})
       await new Promise((resolve, reject) => {
         child.once('error', () => { child = null; reject(new Error('claude')) })
-        child.once('exit', status => { child = null; if (status) console.error('Claude Code · check the task in Pinbase') })
+        child.once('exit', status => {
+          child = null
+          if (input.delivery) ended.push({version:input.version, failure:status ? 'AGENT' : 'UNCONFIRMED'})
+          if (status) console.error('Claude Code · check the task in Pinbase')
+          settled?.()
+        })
         child.stdin.on('error', reject)
-        child.stdin.end(taskPrompt(input, session), error => {
+        child.stdin.end(taskPrompt(input, session, cwd), error => {
           if (error) return reject(error)
           sessions.set(input.id, {session,version:input.version})
           resolve()
@@ -48,29 +61,41 @@ export function claudeClient(cwd, launch = spawn) {
   }
 }
 
-export async function receive(client, local, token, fetcher = fetch, allowed = () => true) {
+export async function receive(client, local, token, fetcher = fetch, allowed = () => true, routes, wake) {
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
+  const failure = local.failed ? local.failure : client.endedFailure
   const response = await fetcher('https://api.pinbase.app/mcp/computer', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-    body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant, busy: client.busy, receiving: client.receiving, failed })
+    body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant, busy: client.busy,
+      receiving: client.receiving, bindings:routes?.bindings, failed, failure })
   })
   if (response.status === 401) return false
   if (!response.ok) throw new Error('offline')
-  const { task } = await response.json()
+  const { task, keep } = await response.json()
   if (failed) client.acknowledgeEnd?.(failed)
   delete local.failed
+  delete local.failure
+  if (!task && routes && keep !== undefined) routes.keep(keep)
   if (task) {
     const input = delivery(task, projectId)
     try {
       if (!allowed()) throw Error('revoked')
-      await client.dispatch(input)
+      if (routes && keep !== undefined) routes.keep(keep)
+      const route = input.binding && routes ? routes.prepare(input) : undefined
+      if (input.binding && !route) throw Error('unknown')
+      await client.dispatch(input,route)
     }
-    catch {
+    catch (error) {
       local.failed = input.version
+      local.failure = error.message === 'storage' ? 'STORAGE' : input.reply ? 'CHAT' : 'AGENT'
+      if (input.reply && input.binding && ['unknown','missing'].includes(error.message)) {
+        try { routes?.forget(input.binding) } catch { local.failure = 'STORAGE' }
+      }
       console.error('Pinbase Agent Connector · start failed. Check your agent and task.')
     }
+    wake?.()
   }
   return true
 }

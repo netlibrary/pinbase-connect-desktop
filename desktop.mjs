@@ -229,6 +229,7 @@ async function main() {
     desktop.installer=installer(config,notify)
     desktop.admin=admin
     desktop.wait=wait
+    desktop.wake=()=>wake?.()
     desktop.display()
     await runDevice(config,'--remember',desktop)
   } finally {admin?.authorize(false);request?.close();input.close();process.stdin.pause()}
