@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { claudeClient, delivery, pairing, receive } from './connect.mjs'
+import { windowsClaude, claudeClient, delivery, pairing, receive } from './connect.mjs'
 import { taskPrompt } from './codex-client.mjs'
 
 const projectId = randomUUID()
@@ -77,4 +77,14 @@ test('Claude Code bleibt im lokalen Ordner und setzt nur eigene Chats einmal for
   assert.match(calls[1].child.stdin.read().toString(), /action read/)
   calls[1].child.emit('exit',0)
   await assert.rejects(client.dispatch(followUp), /duplicate/)
+})
+
+test('Claude for Windows uses stable CLI locations, never the project or a versioned app search', () => {
+  const tried=[]
+  assert.equal(windowsClaude('C:\\Users\\Me', '.;C:\\bin', file=>{
+    tried.push(file)
+    return file.startsWith('C:\\bin')
+  }), 'C:\\bin\\claude.exe')
+  assert.deepEqual(tried,['C:\\Users\\Me\\.local\\bin\\claude.exe','C:\\bin\\claude.exe'])
+  assert.throws(()=>windowsClaude('C:\\Users\\Me','.',()=>false),/claude/)
 })

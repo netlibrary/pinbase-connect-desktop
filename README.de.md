@@ -1,5 +1,7 @@
 # Pinbase Desktop
 
+Für Claude-Aufträge über das Terminal und die Einrichtung von MCP-Werkzeugen benötigt Pinbase Desktop die eigenständige Claude-Code-CLI. Die Claude-App allein reicht dafür nicht. In PowerShell mit WinGet `winget install Anthropic.ClaudeCode` ausführen, im neuen Terminal `claude --version` prüfen, `claude` starten und anmelden. Pinbase Desktop neu starten. Der Windows-Installer kann durch Smart App Control blockiert werden. Den Schutz eingeschaltet lassen.
+
 [English](README.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT-Lizenz](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Pinbase Desktop empfängt Aufträge von Pinbase Agents auf deinem Rechner oder deiner VM. Codex oder Claude Code bearbeitet sie im bestätigten Projektordner. Nach der Kopplung kannst du den Browser schließen. Auf dem Zielrechner muss eine Instanz des Agenten laufen. Ist er offline, warten gesendete Aufträge in Pinbase.

@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
+import { statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
@@ -23,6 +24,15 @@ export function delivery(data, projectId) {
 }
 
 // Der lokale Prozess legt Werkzeug und Ordner fest. Vom Dienst kommen ausschließlich Auftragsreferenzen.
+export function windowsClaude(home, path, isFile = file => statSync(file, { throwIfNoEntry:false })?.isFile()) {
+  for (const dir of [win32.join(home,'.local','bin'), ...path.split(';')]) {
+    if (!/^[a-z]:[\\/]/i.test(dir)) continue
+    const file = win32.join(dir,'claude.exe')
+    try { if (isFile(file)) return file } catch { /* Try the next absolute directory. */ }
+  }
+  throw Error('claude')
+}
+
 export function claudeClient(cwd, launch = spawn) {
   let child, settled
   const ended = []
@@ -41,7 +51,9 @@ export function claudeClient(cwd, launch = spawn) {
       if (!session || child) throw new Error('unavailable')
       route?.remember(session)
       const args = ['-p', '--permission-mode', 'default', input.reply ? '--resume' : '--session-id', session]
-      child = launch('claude', args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']})
+      const executable = process.platform === 'win32' && launch === spawn
+        ? windowsClaude(homedir(), process.env.PATH || '') : 'claude'
+      child = launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']})
       await new Promise((resolve, reject) => {
         child.once('error', () => { child = null; reject(new Error('claude')) })
         child.once('exit', status => {
@@ -157,6 +169,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(() => {
+    if (process.argv.includes('claude')) console.error('Install the standalone Claude Code CLI, sign in and check claude --version. The desktop app alone is not sufficient.')
     console.error('Check Node 22+, the agent CLI, and your setup. Usage: node connect.mjs PROJECT_ID CONNECTION_ID codex|claude [--remember|--forget]')
     process.exitCode = 1
   })

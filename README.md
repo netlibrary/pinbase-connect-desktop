@@ -1,5 +1,7 @@
 # Pinbase Desktop
 
+Claude tasks from the terminal and MCP setup require the standalone Claude Code CLI. The Claude desktop app alone is insufficient. Run `winget install Anthropic.ClaudeCode` in PowerShell with WinGet. In a new terminal check `claude --version`, run `claude`, sign in and restart Pinbase Desktop. Smart App Control may block the Windows installer. Leave protection enabled.
+
 [Deutsch](README.de.md) · [Pinbase Agents](https://pinbase.app/app/memory/systems/computers) · [MIT license](LICENSE) · [Downloads](https://github.com/netlibrary/pinbase-connect-desktop/releases)
 
 Receive a task from Pinbase Agents on a computer or VM and run it in a confirmed project folder with Codex or Claude Code. The browser can close after pairing. Keep the computer and **one copy of the agent** running. Sent tasks wait in Pinbase when it is offline.
