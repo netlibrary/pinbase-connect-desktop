@@ -12,7 +12,39 @@ The paired worker receives time-limited requests through the regular device poll
 
 ## Hook lists
 
-`hooks.mjs` reads the lists only while **Show hooks** is on. The switch is stored in the app's data folder and belongs to one pairing. A new pairing starts with it off. Every heartbeat carries its state, and the server drops the last list when it is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command.
+`hooks.mjs` reads the lists only while **Show hooks** is on. Both switches of the dialog are stored in the app's data folder and belong to one pairing. A new pairing starts with them off. Every heartbeat carries their state, and the server drops the last list when **Show hooks** is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command. While the file with the switches is in use by another program, nothing is saved and the heartbeat does not say that they are off, because the server would drop the list and end waiting orders. The file is read again before every heartbeat.
+
+## Hook orders
+
+A second switch, **Accept hooks from Pinbase**, lets the server send orders. It needs **Show hooks** and is stored with the same pairing. Orders arrive with the heartbeat and wait in their own queue. `off`, `on` and `delete` carry only IDs and run directly. A `set` order opens `HookDialog` and is written only after a yes there. The yes sends back the hash of what was shown: order, commands and file content. If anything differs by then, the dialog shows the new state and asks again. The server must accept `begin` before a file is touched.
+
+One dialog is open at a time and every waiting order has a row in the tray menu. The dialog has no default button, its focus starts on the heading and Escape closes it. Closing sends nothing. For one second after its content changed, its buttons take no click, because that click may have been meant for something else. Commands are laid out in full and only the body scrolls. If it does not fit, the yes stays disabled until the body was scrolled to its end once, and a hint above the buttons says so. That does not apply to "Let me know", whose lines Pinbase Desktop writes itself. New content starts at its top again. A failed result keeps its window; the same order asks again only after it was closed.
+
+**That wasn’t me** does not wait in the queue. The worker switches accepting off at once and runs nothing that was queued before, then it saves the switch and reports to the server. The dialog says that it is off after the worker sent `hooks` with `accept: false`, which it does only once that is saved. `refuseError` means that it is off but not saved yet. The worker tries again with every heartbeat. The settings window shows the switch as off in both cases.
+
+The next heartbeat then says `hookOrders: false`, and the server ends all waiting orders. That happens even if accepting is on again by then, also after a restart, so nothing that was open at the click can run later. The heartbeat after that takes new orders.
+
+A command is one line. U+0020 is its only blank, and all other whitespace, control, format and default ignorable characters and U+2800 are refused. Letters that Windows draws as nothing are shown with their number, such as ‹U+1700›. `commandAllowed` in `hook-orders.mjs` holds the full rule, which the web and the server check as well.
+
+A program is written with its full path. A batch file or `cmd` starts through `cmd.exe --% /d /c "set NoDefaultCurrentDirectoryInExePath=1&…"`, because batch files often name their programs without a path and `cmd` would look for them in the open project first. The line reads the same in cmd, Windows PowerShell and PowerShell 7. Both apps append their own code on a new line, which `--%` does not reach. A path with `% ^ & !` is refused as `program`.
+
+`hook-file.mjs` replaces only the span of an own entry and leaves all other bytes as they are. `own-hooks.json` in the app's data folder holds the confirmed entries and belongs to one pairing. After a new pairing, older entries count as not from Pinbase. While the file is in use by another program, no order runs and no list is sent. A record with damaged content is renamed to `own-hooks.<time>.damaged.json`, and a new one starts. The full command stays in this record and in the two hook files. The hook list sends its short form.
+
+A hook file can be in use right after it was written, for example by a virus scanner. The worker then reads it again for two seconds. If that does not help, the order stays open in the record, its dialog keeps saying that it is being written, and no other order runs and no list is sent until a later heartbeat can read the file. That also holds after a restart.
+
+For each app, the list says what became of a managed hook:
+
+| State | Meaning |
+| --- | --- |
+| `on`, `off` | The confirmed entry is in the file, or it was taken out by `off` |
+| `changed` | The confirmed entry is no longer in the file as it was written. Only `delete` still works and leaves the file alone |
+| `old` | The last `set` worked for the other app but not for this one, which keeps the entry it had. `off`, `on` and `delete` work on that entry. The state stays, even while the entry is turned off, until a `set` works |
+
+An entry changed by hand is sent with the ID of its hook as long as its place is certain: it stands where the own entry was, and nothing else in that list changed since the last look. The record keeps hashes of the lists for this. From then on the entry is followed by its new content. Once the worker has seen that the entry is gone, a different one that comes to that place later is not taken for it. If other entries changed as well, it could be somebody else's, so it is sent without an ID and counts as new.
+
+The ready-made notice hook runs `node` with a one-line script that writes two words, such as `claude done`, to a local named pipe. The app shows a balloon for them. An open folder approval keeps its balloon.
+
+`ApprovalTests.cs` also covers these dialogs without showing a window. The self-check draws every state once.
 
 ## Installation and updates
 

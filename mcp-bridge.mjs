@@ -45,7 +45,7 @@ export async function protect(value, open = false) {
 export async function atomic(file, body) {
   const temp = file + '.' + randomUUID() + '.tmp'
   try {
-    await writeFile(temp, body, { mode: 0o600, flag: 'wx' })
+    await writeFile(temp, body, { mode: 0o600, flag: 'wx', flush: true })
     await rename(temp, file)
   } finally {
     await unlink(temp).catch(() => {})

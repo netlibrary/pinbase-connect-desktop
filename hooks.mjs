@@ -2,13 +2,14 @@ import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { connectCodex } from './codex-client.mjs'
+import { hookOrders } from './hook-orders.mjs'
 import { atomic } from './mcp-bridge.mjs'
 
 // Reads hooks and local schedules of Claude Code and Codex after the user turned
-// this on here. Nothing in this module writes to a file of either app.
+// this on here. Nothing in this module writes to a file of either app; hook-orders.mjs does.
 // Commands are shortened before they leave the computer: program and file name only.
 
 const maxBytes = 2 ** 20
@@ -55,12 +56,12 @@ function split(command) {
 const home = '(?:CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|CODEX_HOME|HOME|USERPROFILE)'
 const base = new RegExp('^(?:\\$' + home + '|\\$\\{' + home + '(?::-\\.)?\\}|\\$env:' + home + '|%' + home + '%|~)(?=[\\\\/])', 'i')
 const memoryHook = /[\\/]\.pinbase[\\/]memory[\\/](pinbase-memory-(?:hook|start|handover)\.mjs)$/
-/** Last part of a plain path. Assignments, addresses, variables and options are none. */
+/** Last part of a plain path. Assignments, addresses, variables and options are none. A folder may have its short Windows name (PROGRA~1). */
 function nameOf(word) {
   const path = word.replace(/["']/g, '').replace(base, '')
   const mine = memoryHook.exec(path)
   if (mine) return mine[1]
-  if (!/^(?!-)(?:[a-z]:)?[\p{L}\p{M}\p{N}_.,+@()\\/ -]+$/iu.test(path) || line.test(path)) return ''
+  if (!/^(?!-)(?:[a-z]:)?(?:[\p{L}\p{M}\p{N}_.,+@()\\/ -]|(?<=[^\\/\s~])~\d{1,6}(?=[\\/.]|$))+$/iu.test(path) || line.test(path)) return ''
   // With a space it is one path only if it says where it starts.
   if (/\s/.test(path) && path === word.replace(/["']/g, '') && !/^(?:[a-z]:)?[\\/]/i.test(path)) return ''
   return path.split(/[\\/]/).at(-1)
@@ -154,6 +155,12 @@ const topLevel = '$(git rev-parse --show-toplevel)'
  * this function: what is not clearly a program or its script is not named at all.
  */
 export function shorten(command, args) {
+  const { program, file, more } = shortened(command, args)
+  // Pinbase takes only names in these forms and refuses the whole list otherwise.
+  const known = { program: /^[\w.-]{1,60}$/.test(program ?? '') ? program : null, file: /^[\w.-]{1,80}\.[a-z\d]{1,5}$/i.test(file ?? '') ? file : null }
+  return { ...known, more: more || known.program !== program || known.file !== file }
+}
+function shortened(command, args) {
   if (typeof command !== 'string') return { program: null, file: null, more: false }
   if (command.length > maxCommand) return { program: null, file: null, more: true }
   // With a separate argument list, the command is the path of the program as it is.
@@ -205,11 +212,11 @@ function claudeHooks(settings) {
   if (typeof hooks !== 'object' || Array.isArray(hooks)) throw Error('format')
   return Object.entries(hooks).flatMap(([event, groups]) => {
     if (!Array.isArray(groups)) throw Error('format')
-    return groups.flatMap((group) => {
+    return groups.flatMap((group, index) => {
       if (!Array.isArray(group?.hooks)) throw Error('format')
-      return group.hooks.map((hook) => {
+      return group.hooks.map((hook, at) => {
         if (!hook || typeof hook !== 'object') throw Error('format')
-        return { event, matcher: group.matcher, hook }
+        return { event, index, at, matcher: group.matcher, hook }
       })
     })
   })
@@ -217,8 +224,12 @@ function claudeHooks(settings) {
 
 const kinds = ['command', 'http', 'mcp_tool', 'prompt', 'agent']
 const eventName = (name) => (/^[a-z]{1,40}$/i.test(name) ? name[0].toUpperCase() + name.slice(1) : 'Other')
-function entry(sign, { tool, event, matcher, command, args, kind, source, place, enabled, trust, secret }) {
-  const { program, file, more } = kind === 'command' ? shorten(command, args) : { program: null, file: null, more: false }
+/**
+ * `owner` names the hook of Pinbase behind an entry, with its short form unless somebody changed the
+ * entry by hand, or null. Undefined if the server does not ask for it.
+ */
+function entry(sign, { tool, event, matcher, command, args, kind, source, place, enabled, trust, secret, owner }) {
+  const { program, file, more } = owner?.more !== undefined ? owner : (kind === 'command' ? shorten(command, args) : { program: null, file: null, more: false })
   return {
     id: sign([tool, source, place, event, matcher ?? null, kind, secret]),
     tool,
@@ -232,11 +243,12 @@ function entry(sign, { tool, event, matcher, command, args, kind, source, place,
     source,
     place,
     enabled,
-    trust
+    trust,
+    ...(owner !== undefined ? { hook: owner?.hook ?? null } : {})
   }
 }
 
-async function readClaude({ home, claudeDir, places, sign }) {
+async function readClaude({ home, claudeDir, places, sign, ownerOf }) {
   const user = claudeDir ?? join(home, '.claude')
   const files = [{ file: join(user, 'settings.json'), source: 'user', place: null }]
   // One value counts for a project. Its local file wins over the project's, that one over the user's.
@@ -257,7 +269,7 @@ async function readClaude({ home, claudeDir, places, sign }) {
   for (const { file, source, place } of files) {
     try {
       const settings = JSON.parse(await readText(file))
-      const hooks = claudeHooks(settings).map(({ event, matcher, hook }) => ({
+      const hooks = claudeHooks(settings).map(({ event, index, at, matcher, hook }) => ({
         off: () => isOff(place),
         hook: entry(sign, {
           tool: 'claude',
@@ -270,7 +282,8 @@ async function readClaude({ home, claudeDir, places, sign }) {
           place,
           enabled: true,
           trust: null,
-          secret: hook
+          secret: hook,
+          owner: ownerOf && (source === 'user' ? ownerOf('claude', event, index, at, hook.command) : null)
         })
       }))
       result.found = true
@@ -296,7 +309,7 @@ const codexSources = {
 /** Codex skips a hook file it cannot use and only warns about it. */
 const skipped = /failed to (?:read|parse|inspect|normalize)\b[^:]*\bhooks?\b|is not a file|invalid matcher/i
 /** Codex itself says which hooks exist and which of them it allows to run. */
-export function codexHooks(entries, places, sign, codexDir) {
+export function codexHooks(entries, places, sign, codexDir, ownerOf) {
   const seen = new Set()
   const result = { tool: 'codex', off: false, unreadable: [], hooks: [], found: true }
   if (!Array.isArray(entries)) throw Error('format')
@@ -332,6 +345,7 @@ export function codexHooks(entries, places, sign, codexDir) {
       seen.add(key)
       const source = codexSources[h.source] ?? 'managed'
       const kind = codexKinds[h.handlerType] ?? h.handlerType
+      const [, group, at] = /hooks\.json:\w+:(\d+):(\d+)$/.exec(key) ?? []
       result.hooks.push(
         entry(sign, {
           tool: 'codex',
@@ -343,7 +357,8 @@ export function codexHooks(entries, places, sign, codexDir) {
           place: source === 'project' ? placeOf(h.sourcePath) : null,
           enabled: h.enabled !== false,
           trust: ['managed', 'trusted', 'untrusted', 'modified'].includes(h.trustStatus) ? h.trustStatus : null,
-          secret: [h.command, h.server, h.tool]
+          secret: [h.command, h.server, h.tool],
+          owner: ownerOf && (source === 'user' && group ? ownerOf('codex', eventName(h.eventName), Number(group), Number(at), h.command) : null)
         })
       )
     }
@@ -574,15 +589,16 @@ export async function readHooks({
   codex = listCodex,
   home = homedir(),
   env = process.env,
-  now = new Date()
+  now = new Date(),
+  own
 }) {
   const codexDir = env.CODEX_HOME || join(home, '.codex')
-  const claude = await readClaude({ home, claudeDir: env.CLAUDE_CONFIG_DIR, places, sign })
+  const claude = await readClaude({ home, claudeDir: env.CLAUDE_CONFIG_DIR, places, sign, ownerOf: own?.ownerOf })
   const tools = claude.found ? [claude] : []
   if (existsSync(codexDir)) {
     tools.push(
       await codex(places)
-        .then((entries) => codexHooks(entries, places, sign, codexDir))
+        .then((entries) => codexHooks(entries, places, sign, codexDir, own?.ownerOf))
         .catch(() => ({ tool: 'codex', off: false, unreadable: [{ source: 'user', place: null }], hooks: [] }))
     )
   }
@@ -599,7 +615,8 @@ export async function readHooks({
       schedulesUnreadable: schedules.find((s) => s.tool === tool)?.unreadable > 0
     })),
     hooks: unique(tools.flatMap((t) => t.hooks)),
-    schedules: unique(schedules.flatMap((s) => s.items))
+    schedules: unique(schedules.flatMap((s) => s.items)),
+    ...(own ? { managed: own.managed } : {})
   }
 }
 
@@ -628,33 +645,80 @@ const codexRetry = 5 * 60_000
 const pairingOf = (token) => createHash('sha256').update('pinbase-hooks:' + token).digest('hex')
 
 /**
- * The switch lives on this computer. While it is off nothing is read. Every heartbeat
- * carries its state, and the server drops the last list as soon as it is off.
+ * Both switches live on this computer: `show` lets Pinbase see the hooks, `accept` lets it send
+ * orders for them. While `show` is off nothing is read. Every heartbeat carries their state, and
+ * the server drops the last list as soon as it is off.
  */
 export function hookView(config, file, token, notify, overrides = {}) {
   const io = { read: readHooks, list: listCodex, fetch, now: Date.now, env: process.env, home: homedir(), ...overrides }
   const pairing = pairingOf(token)
   let show = false
+  let accept = false
+  /** The saved switches were read. Until then nobody is told that they are off, and nothing is saved. */
+  let known = false
+  /**
+   * "That wasn't me" was chosen, and Pinbase has not heard yet that this computer takes no orders.
+   * It hears that first, which ends all orders open at the click, even if accepting is on again.
+   */
+  let refused = false
+  /** The server knows orders and takes the report fields that belong to them. */
+  let supported = false
   // Never leaves this computer. Without it nobody can test guesses about a command against its id.
   let key = randomBytes(32).toString('hex')
   let current
   let closed = false
-  let running = false
+  let running
   let readAt = 0
   let sentAt = 0
   let sentHash = ''
   let codex
-  const save = () => atomic(file, JSON.stringify({ pairing, key, show }))
-  const display = () => notify({ type: 'hooks', show })
-  const post = async (hooksReport, signal) => {
+  /** "That wasn't me" switched off, but that is not saved yet. */
+  let unsaved = false
+  let turned = 0
+  let saving = Promise.resolve()
+  /** One after another, each with the switches as they are then. The last one always wins. */
+  const save = () => {
+    const next = saving.then(async () => {
+      if (!(await read())) throw Error('locked')
+      await atomic(file, JSON.stringify({ pairing, key, show, accept, refused }))
+    })
+    saving = next.catch(() => {})
+    return next
+  }
+  const display = () => notify({ type: 'hooks', show, accept })
+  /** True once the switches are known. A file that is only in use is read again later. */
+  async function read() {
+    if (known) return true
+    let text
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (e) {
+      if (e.code !== 'ENOENT') return known
+    }
+    if (known) return true
+    known = true
+    try {
+      const saved = JSON.parse(text)
+      // Every new pairing needs its own yes. It may belong to another account.
+      if (saved.pairing === pairing && /^[a-f0-9]{64}$/.test(saved.key)) {
+        key = saved.key
+        show = saved.show === true
+        accept = show && saved.accept === true && !refused
+        refused ||= saved.refused === true
+      }
+    } catch {}
+    return true
+  }
+  const post = async (message, signal) => {
     const response = await io.fetch('https://api.pinbase.app/mcp/computer', {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15000)]),
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ device: config.anchor, desktop: 'windows', tool: 'codex', machine: hostname(), hooksReport })
+      body: JSON.stringify({ device: config.anchor, desktop: 'windows', tool: 'codex', machine: hostname(), ...message })
     })
-    if (!response.ok || (await response.json()).accepted !== true) throw Error('offline')
+    if (!response.ok) throw Object.assign(Error('offline'), { status: response.status })
+    return (await response.json()).accepted === true
   }
   const codexEntries = async (places, signal) => {
     const stamp = codexStamp(places, io.env, io.home)
@@ -675,68 +739,144 @@ export function hookView(config, file, token, notify, overrides = {}) {
     if (!show || io.now() - readAt < readEvery) return
     const sign = (value) => createHmac('sha256', key).update(JSON.stringify(value)).digest('hex').slice(0, 32)
     const places = config.places.filter((p) => existsSync(p.folder))
-    const report = await io.read({
+    // An older server refuses a report with fields it does not know.
+    const own = supported ? await orders.view() : undefined
+    const manage = accept && !refused
+    const read = await io.read({
       places,
       sign,
       codex: (list) => codexEntries(list, signal),
       env: io.env,
-      home: io.home
+      home: io.home,
+      own
     })
+    const report = own ? { ...read, manage } : read
     if (!show || signal.aborted) return
     readAt = io.now()
     const hash = createHash('sha256').update(JSON.stringify(report)).digest('hex')
     if (hash === sentHash && readAt - sentAt < sendEvery) return
-    await post(report, signal)
+    const accepted = await post({ hooksReport: report }, signal).catch((e) => {
+      // Without an answer Pinbase still shows the old list. The next heartbeat sends this one again.
+      if (!(e.status < 500)) readAt = 0
+      throw e
+    })
+    if (!accepted) throw Error('refused')
     sentHash = hash
     sentAt = readAt
+    // The switch was turned while this list was on its way.
+    if (own && manage !== (accept && !refused)) readAt = 0
   }
-  return {
-    display,
-    get show() {
-      return show
-    },
-    async load() {
-      try {
-        const saved = JSON.parse(await readFile(file, 'utf8'))
-        // Every new pairing needs its own yes. It may belong to another account.
-        if (saved.pairing === pairing && /^[a-f0-9]{64}$/.test(saved.key)) {
-          key = saved.key
-          show = saved.show === true
-        }
-      } catch {}
+  async function set(wanted) {
+    if (!known && !(await read())) throw Error('locked')
+    const before = [show, accept]
+    const turn = ++turned
+    show = wanted?.show === true
+    accept = show && wanted.accept === true
+    readAt = 0
+    sentHash = ''
+    if (!show) current?.abort()
+    try {
+      await save()
+      unsaved = false
+    } catch (e) {
+      if (turn === turned) [show, accept] = before
+      // What is not saved must not look as if it were.
+      if (!unsaved) display()
+      throw e
+    } finally {
+      if (!accept) void orders.sync([], false)
+    }
+    display()
+  }
+  /** Stays off even if that cannot be saved. Then it is tried again with every heartbeat. */
+  async function refuse() {
+    turned++
+    accept = false
+    refused = true
+    readAt = 0
+    sentHash = ''
+    void orders.sync([], false)
+    await store(true)
+  }
+  async function store(first) {
+    try {
+      await save()
+      unsaved = false
       display()
-    },
-    async handle(wanted) {
-      const before = show
-      show = wanted === true
+    } catch {
+      unsaved = true
+      if (first) notify({ type: 'refuseError' })
+    }
+  }
+  async function sync() {
+    if (running || closed) return
+    current = new AbortController()
+    // The next heartbeat tries again.
+    running = round(current.signal).catch(() => {})
+    await running
+    running = undefined
+  }
+  const orders = hookOrders(notify, {
+    env: io.env,
+    home: io.home,
+    file: join(dirname(file), 'own-hooks.json'),
+    pairing,
+    shorten,
+    accept: () => accept,
+    refuse,
+    post: (hookOrder) => post({ hookOrder }),
+    async refresh() {
+      // A reading that is under way may have seen the files before the change.
+      while (running) await running
       readAt = 0
       sentHash = ''
-      if (!show) current?.abort()
-      try {
-        await save()
-      } catch (e) {
-        show = before
-        display()
-        throw e
-      }
-      display()
+      await sync()
+    }
+  })
+  return {
+    display,
+    /** Undefined while the saved switches cannot be read */
+    get show() {
+      return known ? show : undefined
     },
+    /** What the next heartbeat says. Undefined like `show`. */
+    get accept() {
+      return known ? accept && !refused : undefined
+    },
+    /** Before each heartbeat: reads the switches if that was not possible yet. */
+    async ready() {
+      if (!known && (await read())) display()
+    },
+    /** A hook file is being changed. The app must not quit now. */
+    get busy() {
+      return orders.busy
+    },
+    async load() {
+      await read()
+      await orders.load()
+      if (known) display()
+    },
+    set,
+    /** Orders of a heartbeat, undefined from an older server. `said`: it told that orders are welcome. */
+    offer(list, said) {
+      if (unsaved && !accept) void store(false)
+      supported = Array.isArray(list)
+      if (!supported) return
+      // A heartbeat from before the click may still bring the orders of then.
+      void orders.sync(list, said && !refused)
+      if (said || !refused) return
+      refused = false
+      readAt = 0
+      if (!unsaved) void save().catch(() => {})
+    },
+    /** Answers from the dialog of an order */
+    answer: (message) => orders.handle(message),
     /** Ends a reading that is under way, so that quitting never waits for Codex. */
     close() {
       closed = true
+      orders.close()
       current?.abort()
     },
-    async sync() {
-      if (running || closed) return
-      running = true
-      current = new AbortController()
-      try {
-        await round(current.signal)
-      } catch {
-        // The next heartbeat tries again.
-      } finally {
-        running = false
-      }
-    }
+    sync
   }
 }

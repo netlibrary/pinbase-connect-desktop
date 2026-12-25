@@ -128,7 +128,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   return {
     get interval() { return (grants.length+1)*1100 },
     get reportDue() { return newGrants || desktop?.decisionVersion !== reportedVersion },
-    get busy() { return !!desktop?.installer?.busy || [...active.values()].some(s=>s.client.busy && !s.client.offline) },
+    get busy() { return !!desktop?.installer?.busy || !!desktop?.hooks?.busy || [...active.values()].some(s=>s.client.busy && !s.client.offline) },
     close() { for (const {client} of active.values()) client.close() },
     async pull(token, targets) {
       // A wakeup is a hint, never permission to start a system or select a workspace.
@@ -141,14 +141,18 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
       const approved = report()
       const declined = desktop?.declined() ?? []
       const watch = live.channel?.needsTicket(approved)
+      await desktop?.hooks?.ready?.()
       const showHooks = desktop?.hooks?.show
+      const takeOrders = desktop?.hooks?.accept === true
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({device:anchor,machine,tool,...(watch ? {watch:true} : {}),desktop:desktop?'windows':'console',desktopVersion,approved,declined,
           ...(desktop?.installer ? {mcpSetup:true} : {}),
           ...(desktop?.admin ? {adminMenu:true} : {}),
-          ...(desktop?.hooks ? {hooks:showHooks} : {}),
+          // Switches that cannot be read right now are not reported as off: Pinbase would drop the list
+          // and end waiting orders. Without hookOrders it leaves both as they are.
+          ...(desktop?.hooks ? showHooks === undefined ? {hooks:true} : {hooks:showHooks,hookOrders:takeOrders} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
       if (response.status===401) {
@@ -156,12 +160,14 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
         return false
       }
       if (!response.ok) throw Error('offline')
-      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks} = await response.json()
+      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks,hookOrders} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
       if (desktop?.stopping) return true
       desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
       await desktop?.installer?.sync(mcpSetup,token)
+      // Orders wait in a queue of their own. Only a server that knows them sends this array.
+      desktop?.hooks?.offer?.(hookOrders,takeOrders)
       // Only a server that knows hook lists offers this, and it takes them only after a heartbeat
       // that said yes. Reading never delays the heartbeat.
       if (hooks === true && showHooks) void desktop?.hooks?.sync()

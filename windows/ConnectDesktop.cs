@@ -19,7 +19,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -28,6 +28,36 @@ namespace Pinbase {
         readonly TrayMenu menu;
         McpDialog setup;
         HooksDialog hooks;
+        // Open orders for hooks, oldest first. One dialog is shown at a time.
+        readonly List<HookDialog> orders=new List<HookDialog>();
+        void HookMessage(Dictionary<string,object> msg){
+            string id=(string)msg["id"];
+            var order=orders.FirstOrDefault(o=>o.Id==id);
+            if(order==null){
+                if((string)msg["state"]!="ask")return;
+                order=new HookDialog(id,T,ProductIcon,(actionName,hash)=>Send(hash==null
+                    ? (object)new {action=actionName,id=id} : new {action=actionName,id=id,hash=hash}),SyncHooks);
+                orders.Add(order);
+            }
+            order.Render(msg);
+            SyncHooks();
+        }
+        // Every order that waits for an answer has a row. Closing a dialog brings up the next one not seen yet.
+        void SyncHooks(){
+            foreach(var order in orders.ToArray()){
+                var each=order;
+                if(each.Waiting && each.RemoveRow==null) each.RemoveRow=menu.AddHook(each.Name,()=>OpenHook(each));
+                if(!each.Waiting && each.RemoveRow!=null){each.RemoveRow();each.RemoveRow=null;}
+                if(each.Over && !each.Shown){orders.Remove(each);each.Dispose();}
+            }
+            if(stopping || orders.Any(o=>o.Shown))return;
+            var next=orders.FirstOrDefault(o=>o.Waiting && !o.Seen);
+            if(next!=null)next.Open(tray.Visible);
+        }
+        void OpenHook(HookDialog order){
+            foreach(var other in orders)if(other!=order)other.Put();
+            order.Open(tray.Visible);
+        }
         void EndSetup(){
             if(setup!=null)setup.Dispose();
             setup=null;menu.SetMcp(null,null,null);
@@ -70,7 +100,8 @@ namespace Pinbase {
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
                         sample.Render(test.json.Deserialize<Dictionary<string,object>>("{\"title\":\"Pinbase\",\"folder\":\"C:\\\\Test\",\"expires\":1999999999000,\"project\":\"demo\",\"targets\":[{\"tool\":\"codex\",\"state\":\"ready\",\"permissions\":[{\"server\":\"Context7\",\"host\":\"mcp.context7.com\",\"read\":true,\"probe\":\"query-docs\",\"name\":\"tools\"}]}]}"));
                     }
-                    using(var sample=new HooksDialog(T,ProductIcon,on=>{})) if(!sample.Check()) return 13;
+                    using(var sample=new HooksDialog(T,ProductIcon,(show,accept)=>{})) if(!sample.Check()) return 13;
+                    using(var sample=new HookDialog("order",T,ProductIcon,(name,hash)=>{},delegate{})) if(!sample.Check()) return 14;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.menu.GrantCount!=1) return 3;
                     using(var welcome=test.Welcome()) {
@@ -184,6 +215,10 @@ namespace Pinbase {
                 ExitThread();
             });
             worker.Start();
+            write=line=> {
+                if(worker.HasExited) return;
+                try { worker.StandardInput.WriteLine(line);worker.StandardInput.Flush(); } catch(IOException) {}
+            };
             worker.BeginOutputReadLine();
             worker.BeginErrorReadLine();
             updates.Tick+=(s,e)=>CheckUpdate();
@@ -261,13 +296,14 @@ namespace Pinbase {
         void Post(Action callback) {
             if(!ui.IsDisposed && ui.IsHandleCreated) ui.BeginInvoke(callback);
         }
+        Action<string> write;
         void Send(object message) {
-            if(worker.HasExited) return;
+            if(write==null) return;
             // Keep the entire wire message ASCII even on Windows consoles with a legacy code page.
             string data=json.Serialize(message);
             var line=new StringBuilder();
             foreach(char c in data) if(c>127) line.Append("\\u"+((int)c).ToString("x4")); else line.Append(c);
-            try { worker.StandardInput.WriteLine(line);worker.StandardInput.Flush(); } catch(IOException) {}
+            write(line.ToString());
         }
         void Stop() {
             if(stopping) return;
@@ -279,6 +315,8 @@ namespace Pinbase {
         protected override void ExitThreadCore() {
             EndSetup();
             if(hooks!=null) hooks.Dispose();
+            foreach(var order in orders) order.Dispose();
+            orders.Clear();
             updates.Dispose();
             tray.Visible=false;
             foreach(var f in prompts.Values.ToArray()) f.Dispose();
@@ -286,8 +324,9 @@ namespace Pinbase {
             tray.Dispose(); menu.Dispose(); worker.Dispose(); ui.Dispose();
             base.ExitThreadCore();
         }
-        void Info(string text, string request=null) {
+        void Info(string text, string request=null, string title=Product) {
             approvalNotice=request;
+            tray.BalloonTipTitle=title;
             tray.BalloonTipText=text;
             if(tray.Visible) tray.ShowBalloonTip(7000);
         }
@@ -320,9 +359,25 @@ namespace Pinbase {
                     break;
                 case "mcp": SetupMessage(m);break;
                 case "hooks":
-                    if(hooks==null) hooks=new HooksDialog(T,ProductIcon,on=>Send(new {action="hooksShow",show=on}));
-                    hooks.SetSaved((bool)m["show"]);
+                    if(hooks==null) hooks=new HooksDialog(T,ProductIcon,(show,accept)=>Send(new {action="hooksSave",show=show,accept=accept}));
+                    hooks.SetSaved((bool)m["show"],(bool)m["accept"]);
                     menu.SetHooks((bool)m["show"],hooks.Open);
+                    if(!(bool)m["accept"]) foreach(var order in orders) order.Refused(true);
+                    break;
+                case "refuseError":
+                    if(hooks!=null) hooks.Refused();
+                    if(orders.Count(o=>o.Refused(false))==0) Info(T("Gerade werden keine Hooks aus Pinbase angenommen. Das ließ sich aber nicht speichern. Prüfe die lokalen Rechte.",
+                        "Hooks from Pinbase are not accepted right now, but that could not be saved. Check local permissions."));
+                    break;
+                case "hook": HookMessage(m);break;
+                case "hookEnd":
+                    var ended=orders.FirstOrDefault(o=>o.Id==(string)m["id"]);
+                    if(ended!=null) {ended.End();SyncHooks();}
+                    break;
+                case "notice":
+                    // Only one balloon is visible. An open folder approval keeps it.
+                    if(prompts.Count==0) Info((string)m["moment"]=="done" ? T("Der Agent hat geantwortet.","The agent has answered.")
+                        : T("Der Agent wartet auf dein Ja.","The agent is waiting for your yes."),null,HookDialog.ToolName((string)m["tool"]));
                     break;
                 case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
                 case "ask": Ask(m);break;

@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -105,6 +107,10 @@ test('Commands keep only program and script name', () => {
     ['node --experimental-loader ./' + secret + '.mjs hook.mjs', { program: 'node', file: null, more: true }],
     ['node "C:/Users/R&D #1/.pinbase/memory/pinbase-memory-hook.mjs"', { program: 'node', file: 'pinbase-memory-hook.mjs', more: false }],
     ['node "C:/Users/สมศักดิ์/a.mjs"', { program: 'node', file: 'a.mjs', more: false }],
+    ['C:\\PROGRA~1\\nodejs\\node.exe C:\\werkzeuge\\check.mjs --fix', { program: 'node', file: 'check.mjs', more: true }],
+    ['node "C:/PROGRA~2/MEINE~12.X/a.mjs"', { program: 'node', file: 'a.mjs', more: false }],
+    ['~/PROGRA~1/a.sh', { program: null, file: 'a.sh', more: false }],
+    ...['~' + secret, 'a~' + secret, 'a~1' + secret, '~1', 'a b~', 'a~~1'].map(part => ['node C:\\' + part + '\\a.mjs', { program: 'node', file: null, more: true }]),
     ['notify-send fertig', { program: 'notify-send', file: null, more: true }],
     ['/usr/bin/python3 a.py', { program: 'python3', file: 'a.py', more: false }],
     ['', { program: null, file: null, more: false }],
@@ -124,6 +130,18 @@ test('Commands keep only program and script name', () => {
   assert.deepEqual(shorten('node x.mjs --k a/' + secret, []), { program: null, file: null, more: false })
   assert.deepEqual(shorten('node', ['a.mjs', secret]), { program: 'node', file: 'a.mjs', more: true })
   assert.deepEqual(shorten('C:\\Users\\Max Muster\\node.exe', ['C:\\Max Muster\\a.mjs']), { program: 'node', file: 'a.mjs', more: false })
+})
+
+test('Names that Pinbase does not take are left out, so that the list is not refused', () => {
+  // The rule of the server for both fields
+  const taken = ({ program, file }) => (program === null || /^[\w.-]{1,60}$/.test(program)) && (file === null || /^[\w.-]{1,80}\.[A-Za-z0-9]{1,5}$/.test(file))
+  for (const name of ['mein lint.cmd', 'prüfen.cmd', 'lint (1).cmd', 'a+b@c.bat', 'x'.repeat(90) + '.cmd']) {
+    const command = 'cmd /c "C:\\Meine Skripte\\' + name + '"'
+    assert.deepEqual(shorten(command), { program: 'cmd', file: null, more: true }, name)
+    for (const text of [command, 'C:\\Windows\\System32\\cmd.exe /d /c call "C:\\a b\\' + name + '" x', '"C:\\a b\\' + name + '"', 'node "C:\\a b\\' + name + '"'])
+      assert.ok(taken(shorten(text)), text)
+  }
+  assert.deepEqual(shorten('cmd /c "C:\\Meine Skripte\\lint.cmd"'), { program: 'cmd', file: 'lint.cmd', more: true })
 })
 
 test('Schedules: simple rhythms are readable, everything else stays open', () => {
@@ -267,6 +285,19 @@ test('Codex: registered and allowed stay separate, the same hook in two folders 
   assert.throws(() => codexHooks([{ cwd: 'a' }], [], sign))
 })
 
+test('An entry changed by hand names its hook and shows what stands there now', async t => {
+  const p = profile(t)
+  const hook = randomUUID()
+  p.write('.claude/settings.json', { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node a.mjs' }, { type: 'command', command: 'node neu.mjs --x' }] }] } })
+  mkdirSync(join(p.home, '.codex'))
+  const asked = []
+  const own = { managed: [], ownerOf: (...at) => (asked.push(at), at[3] ? { hook } : null) }
+  const codex = async () => [{ errors: [], warnings: [], hooks: [{ key: 'C:\\x\\hooks.json:stop:2:1', eventName: 'stop', handlerType: 'command', matcher: null, command: 'node b.mjs', source: 'user', enabled: true, trustStatus: 'modified' }] }]
+  const { hooks } = await p.read({ own, codex })
+  assert.deepEqual(asked, [['claude', 'Stop', 0, 0, 'node a.mjs'], ['claude', 'Stop', 0, 1, 'node neu.mjs --x'], ['codex', 'Stop', 2, 1, 'node b.mjs']])
+  assert.deepEqual(hooks.map(h => [h.file, h.more, h.hook]), [['a.mjs', false, null], ['neu.mjs', true, hook], ['b.mjs', false, hook]])
+})
+
 test('Schedules of both apps, with an open and a closed database', async t => {
   const p = profile(t)
   p.write('.codex/automations/a/automation.toml',
@@ -328,13 +359,13 @@ test('Switched off, nothing is read and nothing is sent', async t => {
   const v = view(t)
   await v.hooks.load()
   await v.hooks.sync()
-  assert.deepEqual([v.io.reads, v.sent, v.events], [0, [], [{ type: 'hooks', show: false }]])
+  assert.deepEqual([v.io.reads, v.sent, v.events], [0, [], [{ type: 'hooks', show: false, accept: false }]])
 })
 
 test('Switched on it reads once a minute, sends changes and stops when switched off', async t => {
   const v = view(t)
   await v.hooks.load()
-  await v.hooks.handle(true)
+  await v.hooks.set({ show: true })
   await v.hooks.sync()
   await v.hooks.sync()
   assert.deepEqual([v.io.reads, v.sent.length], [1, 1])
@@ -348,7 +379,7 @@ test('Switched on it reads once a minute, sends changes and stops when switched 
   v.io.now += 180_000
   await v.hooks.sync()
   assert.equal(v.sent.length, 3)
-  await v.hooks.handle(false)
+  await v.hooks.set({ show: false })
   v.io.now += 180_000
   await v.hooks.sync()
   assert.equal(JSON.parse(readFileSync(v.file, 'utf8')).show, false)
@@ -357,7 +388,7 @@ test('Switched on it reads once a minute, sends changes and stops when switched 
 
 test('A list the server did not take is sent again', async t => {
   const v = view(t)
-  await v.hooks.handle(true)
+  await v.hooks.set({ show: true })
   v.io.ok = false
   await v.hooks.sync()
   v.io.ok = true
@@ -367,9 +398,97 @@ test('A list the server did not take is sent again', async t => {
   assert.equal(v.sent.length, 2)
 })
 
+test('A list that got lost on the way goes out with the next heartbeat', async t => {
+  let answer = () => { throw Error('offline') }
+  let requests = 0
+  const v = view(t, { fetch: async () => { requests++; return answer() } })
+  await v.hooks.set({ show: true })
+  await v.hooks.sync()
+  answer = () => ({ ok: false, status: 502 })
+  await v.hooks.sync()
+  answer = () => Response.json({ accepted: true })
+  await v.hooks.sync()
+  assert.equal(requests, 3)
+  await v.hooks.sync()
+  assert.equal(requests, 3)
+  // A list the server refuses is not repeated all the time.
+  await v.hooks.set({ show: true })
+  answer = () => ({ ok: false, status: 400 })
+  await v.hooks.sync()
+  await v.hooks.sync()
+  assert.equal(requests, 4)
+})
+
+test('"Not me" stays off even if it cannot be saved, and says so only once it is', async t => {
+  const v = view(t)
+  await v.hooks.load()
+  await v.hooks.set({ show: true, accept: true })
+  const saved = readFileSync(v.file, 'utf8')
+  v.events.length = 0
+  // A folder in its place cannot be replaced.
+  rmSync(v.file)
+  mkdirSync(v.file)
+  const answer = v.hooks.answer({ action: 'hookNotMe', id: randomUUID() })
+  assert.deepEqual([v.hooks.show, v.hooks.accept], [true, false])
+  await answer
+  assert.deepEqual(v.events, [{ type: 'refuseError' }])
+  // A failed click on the switch does not say so either.
+  await assert.rejects(v.hooks.set({ show: true, accept: false }))
+  v.hooks.offer([], false)
+  await new Promise(ok => setTimeout(ok, 100))
+  assert.deepEqual(v.events, [{ type: 'refuseError' }])
+  assert.equal(v.hooks.accept, false)
+  rmSync(v.file, { recursive: true })
+  writeFileSync(v.file, saved)
+  v.hooks.offer([], false)
+  for (let i = 0; v.events.length < 2 && i < 100; i++) await new Promise(ok => setTimeout(ok, 10))
+  assert.deepEqual(v.events.at(-1), { type: 'hooks', show: true, accept: false })
+  assert.equal(JSON.parse(readFileSync(v.file, 'utf8')).accept, false)
+  // A switch that is still being saved does not win over it.
+  const on = v.hooks.set({ show: true, accept: true })
+  await v.hooks.answer({ action: 'hookNotMe', id: randomUUID() })
+  await on
+  assert.equal(v.hooks.accept, false)
+  assert.deepEqual(v.events.at(-1), { type: 'hooks', show: true, accept: false })
+  assert.equal(JSON.parse(readFileSync(v.file, 'utf8')).accept, false)
+})
+
+test('Switches in use at the start are read later, not taken for off', async t => {
+  const v = view(t)
+  await v.hooks.load()
+  await v.hooks.set({ show: true, accept: true })
+  const saved = readFileSync(v.file, 'utf8')
+  v.events.length = 0
+  const { readFile } = fs
+  const free = () => { fs.readFile = readFile; syncBuiltinESMExports() }
+  t.after(free)
+  fs.readFile = (file, ...rest) => (file === v.file ? Promise.reject(Object.assign(Error('busy'), { code: 'EBUSY' })) : readFile(file, ...rest))
+  syncBuiltinESMExports()
+  const again = v.open()
+  await again.load()
+  await again.ready()
+  again.offer(undefined, false)
+  await again.sync()
+  assert.deepEqual([again.show, again.accept, v.events, v.sent], [undefined, undefined, [], []])
+  // Saving now would lose the key behind all ids.
+  await assert.rejects(again.set({ show: true, accept: false }))
+  assert.equal(readFileSync(v.file, 'utf8'), saved)
+  free()
+  await again.ready()
+  await again.ready()
+  assert.deepEqual([again.show, again.accept, v.events], [true, true, [{ type: 'hooks', show: true, accept: true }]])
+  await again.set({ show: true, accept: false })
+  assert.equal(JSON.parse(readFileSync(v.file, 'utf8')).key, JSON.parse(saved).key)
+  // Content that says nothing is no reason to wait.
+  writeFileSync(v.file, '{')
+  const fresh = v.open()
+  await fresh.load()
+  assert.deepEqual([fresh.show, fresh.accept], [false, false])
+})
+
 test('A new pairing needs its own yes, a restart keeps it', async t => {
   const v = view(t)
-  await v.hooks.handle(true)
+  await v.hooks.set({ show: true })
   const saved = readFileSync(v.file, 'utf8')
   assert.ok(!saved.includes(token))
   const again = v.open()
@@ -384,7 +503,7 @@ test('A new pairing needs its own yes, a restart keeps it', async t => {
 test('Ids stay the same after a restart and cannot be rebuilt from the credential', async t => {
   const ids = []
   const v = view(t, { read: async ({ sign }) => { ids.push(sign(['x'])); return { tools: [], hooks: [], schedules: [] } } })
-  await v.hooks.handle(true)
+  await v.hooks.set({ show: true })
   await v.hooks.sync()
   const again = v.open()
   await again.load()
@@ -396,15 +515,15 @@ test('Ids stay the same after a restart and cannot be rebuilt from the credentia
 test('A failing Codex is not started again every minute', async t => {
   let starts = 0
   const v = view(t, { read: ({ codex, places }) => codex(places).catch(() => ({ tools: [] })), list: async () => { starts++; throw Error('codex') } })
-  await v.hooks.handle(true)
+  await v.hooks.set({ show: true })
   for (let i = 0; i < 10; i++) { await v.hooks.sync(); v.io.now += 60_000 }
   assert.equal(starts, 2)
 })
 
 test('Switching off or quitting ends a reading at once and sends nothing', async t => {
-  for (const end of [v => v.hooks.handle(false), v => v.hooks.close()]) {
+  for (const end of [v => v.hooks.set({ show: false }), v => v.hooks.close()]) {
     const v = view(t, { read: ({ codex, places }) => codex(places), list: (_, signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(Error('stopped')))) })
-    await v.hooks.handle(true)
+    await v.hooks.set({ show: true })
     const reading = v.hooks.sync()
     await end(v)
     await reading

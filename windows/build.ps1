@@ -12,12 +12,12 @@ if(!$wix -or !(Test-Path -LiteralPath (Join-Path $wix 'candle.exe'))){throw 'Set
 $null=New-Item -ItemType Directory -Force 'dist\app'
 $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
-$files=@('connect.mjs','device.mjs','task-channel.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs')
+$files=@('connect.mjs','device.mjs','task-channel.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 $resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
-& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\TrayMenu.cs windows\ConnectorUpdate.cs
+& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\ConnectorUpdate.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}
 Set-PinbaseSignature $app
 $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru

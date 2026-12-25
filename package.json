@@ -8,8 +8,8 @@
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-connect-desktop",
   "scripts": {
-    "test": "node --test admin.test.mjs mcp.test.mjs connect.test.mjs device.test.mjs desktop.test.mjs hooks.test.mjs pinbase-codex.test.mjs task-channel.test.mjs",
+    "test": "node --test admin.test.mjs mcp.test.mjs connect.test.mjs device.test.mjs desktop.test.mjs hooks.test.mjs hook-file.test.mjs hook-orders.test.mjs pinbase-codex.test.mjs task-channel.test.mjs",
     "build:windows": "powershell.exe -NoProfile -File windows/build.ps1"
   },
-  "files": ["LICENSE", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "mcp-setup.mjs", "mcp-bridge.mjs", "hooks.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
+  "files": ["LICENSE", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "mcp-setup.mjs", "mcp-bridge.mjs", "hooks.mjs", "hook-file.mjs", "hook-orders.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
 }

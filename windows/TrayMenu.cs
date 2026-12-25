@@ -84,13 +84,20 @@ namespace Pinbase {
             request("adminOpen");
         }
         public Action AddApproval(string project, string folder, Action open) {
+            return AddRow(T("Ordnerfreigabe öffnen","Open folder approval"),project,project+"\n"+folder,
+                "M3,7Q3,5 5,5H10L12,7H19Q21,7 21,9V18Q21,20 19,20H5Q3,20 3,18Z M9,13L11,15 15,11",open);
+        }
+        public Action AddHook(string name, Action open) {
+            return AddRow(T("Hook bestätigen","Confirm hook"),name,name,"M13,2L4,14H11L10,22 20,10H13Z",open);
+        }
+        // A row stays until the returned action takes it away.
+        Action AddRow(string label, string name, string tip, string glyph, Action open) {
             var list = Get<StackPanel>("Approvals").Children;
-            var label = T("Ordnerfreigabe öffnen","Open folder approval");
             var button = new Button {
-                Tag="M3,7Q3,5 5,5H10L12,7H19Q21,7 21,9V18Q21,20 19,20H5Q3,20 3,18Z M9,13L11,15 15,11",
+                Tag=glyph,
                 Background=ColorOf("#EAF0FF"), Foreground=ColorOf("#2456DC"),
-                ToolTip=project+"\n"+folder,
-                Content=new TextBlock {Text=label+" · "+project, TextTrimming=TextTrimming.CharacterEllipsis}
+                ToolTip=tip,
+                Content=new TextBlock {Text=label+" · "+name, TextTrimming=TextTrimming.CharacterEllipsis}
             };
             button.Click += (_,e) => { window.Hide(); open(); };
             list.Insert(0,button);

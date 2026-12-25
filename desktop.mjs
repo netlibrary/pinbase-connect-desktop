@@ -1,4 +1,5 @@
 import { installer } from './mcp-setup.mjs'
+import { noticeServer } from './hook-orders.mjs'
 import { hookView } from './hooks.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
 import { browserRequest, discover, pairingToken, rememberPairing, restorePairing } from './pairing.mjs'
@@ -169,6 +170,7 @@ async function main() {
   const target=adminTarget(root)
   const admin=target ? adminAccess(target,notify) : null
   const input=createInterface({input:process.stdin})
+  const notices=noticeServer(notify)
   let desktop,wake,request,stopping=false,clicked=false
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
@@ -182,8 +184,14 @@ async function main() {
       if(msg.action==='stop'){stop();return}
       if(stopping) return
       if(msg.action==='mcpInstall'||msg.action==='mcpSeparate'){void desktop?.installer?.handle(msg);return}
-      if(msg.action==='hooksShow'){
-        void desktop?.hooks?.handle(msg.show).then(()=>wake?.(),()=>notify({type:'saveError'}))
+      if(msg.action==='hooksSave'){
+        void desktop?.hooks?.set(msg).then(()=>wake?.(),()=>notify({type:'saveError'}))
+        return
+      }
+      if(['hookAllow','hookDeny','hookNotMe'].includes(msg.action)){
+        void desktop?.hooks?.answer(msg)
+        // Pinbase hears at once that this computer takes no more orders.
+        if(msg.action==='hookNotMe')wake?.()
         return
       }
       if(msg.action==='adminOpen'){void admin?.open();return}
@@ -239,7 +247,7 @@ async function main() {
     desktop.wake=()=>wake?.()
     desktop.display()
     await runDevice(config,'--remember',desktop)
-  } finally {admin?.authorize(false);request?.close();input.close();process.stdin.pause()}
+  } finally {admin?.authorize(false);request?.close();notices.close();input.close();process.stdin.pause()}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{process.exitCode=1})

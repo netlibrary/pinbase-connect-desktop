@@ -75,13 +75,22 @@ Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale
 
 Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
 
-## Hooks anzeigen (Windows)
+## Hooks anzeigen und verwalten (Windows)
 
-Pinbase zeigt unter **Agents → Bibliothek → Hooks**, was auf deinem PC von selbst startet. Wähle dafür beim Pinbase-Symbol im Infobereich **Hooks anzeigen**, schalte es ein und speichere. Vorher liest Pinbase Desktop keine Hooks. Schaltest du es wieder aus, entfernt Pinbase die Liste.
+Pinbase zeigt unter **Agents → Bibliothek → Hooks**, was auf deinem PC von selbst startet. Wähle dafür beim Pinbase-Symbol im Infobereich **Hooks anzeigen**, schalte es ein und speichere. Vorher liest Pinbase Desktop keine Hooks. Schaltest du es wieder aus, entfernt Pinbase die Liste. Für das Anzeigen ändert Pinbase Desktop keine Datei und keinen Zeitplan.
 
 - Gelesen werden die Hooks von Claude Code und Codex in deinen eigenen Einstellungen und in den verbundenen Projekten, dazu die lokalen Zeitpläne beider Apps. Hooks aus Claude-Plugins sind nicht dabei.
 - Gesendet werden Name, Zeitpunkt, Filter, Programm und Dateiname, wo der Hook eingetragen ist, ob er an ist und ob Codex ihn ausführen darf. Bei Zeitplänen kommen der letzte und der nächste Start dazu. Weitere Teile eines Befehls, Umgebungsvariablen, Kopfzeilen, Adressen und Auftragstexte bleiben auf dem PC. Ein Filter mit Sonderzeichen erscheint als „…“.
-- Pinbase Desktop ändert dabei keine Datei und keinen Zeitplan.
+
+Mit **Hooks aus Pinbase annehmen** im selben Fenster kannst du in Pinbase eigene Hooks anlegen, ändern, ausschalten und löschen. Der Schalter ist am Anfang aus.
+
+- Jeden neuen oder geänderten Hook bestätigst du am PC. Das Fenster zeigt den ganzen Befehl und die Datei, bei einer Änderung auch den bisherigen Stand. Passt das nicht auf den Bildschirm, kannst du zustimmen, sobald du bis zum Ende gescrollt hast. Schließt du es, bleibt die Anfrage höchstens sieben Tage offen. Du findest sie im Infobereich unter **Hook bestätigen**. Ausschalten, wieder einschalten und löschen geht ohne Nachfrage.
+- **Das war ich nicht** lehnt ab und schaltet das Annehmen auf diesem PC aus. Schon eingetragene Hooks laufen weiter, bis du sie löschst: in Pinbase, wenn das Annehmen an ist, oder direkt in Claude Code oder Codex. Das gilt auch, wenn du **Hooks aus Pinbase annehmen** oder **Hooks anzeigen** ausschaltest.
+- Pinbase Desktop ändert nur seine eigenen Einträge, in `~/.claude/settings.json` für Claude Code und in `~/.codex/hooks.json` für Codex. Die Hooks gelten für alle Projekte. Hast du einen Eintrag von Hand geändert, ändert ihn Pinbase nicht mehr. Klappt eine Änderung nur in einer der beiden Apps, behält die andere ihren bisherigen Eintrag, bis du es noch einmal versuchst.
+- In Codex startet ein neuer oder geänderter Hook erst, wenn du ihn auch dort erlaubst. Hast du genau diesen Hook dort schon einmal erlaubt, gilt das weiter und Codex fragt nicht noch einmal.
+- **Bescheid geben** zeigt eine Windows-Meldung, wenn der Agent geantwortet hat oder auf dein Ja wartet. Dafür muss Pinbase Desktop geöffnet sein. Der Chat wird nicht gelesen.
+- Ein eigener Befehl läuft mit deinen Rechten. Er ist eine Zeile. Als Leerraum sind nur normale Leerzeichen erlaubt, unsichtbare Zeichen nicht. Was er ausgibt, kann der Agent lesen. Schreibe keine Passwörter oder Schlüssel hinein. Pinbase speichert den Befehl verschlüsselt, bis du ihn bestätigst, höchstens sieben Tage. In Sicherungen bleibt er verschlüsselt rund 14 Tage länger. Danach steht er nur noch auf deinem PC.
+- Lösche die Hooks in Pinbase, bevor du den Rechner trennst oder Pinbase Desktop entfernst. Sonst bleiben sie in Claude Code und Codex stehen und laufen weiter.
 
 ## Freigaben und Daten
 
@@ -114,7 +123,7 @@ Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](ht
 
 Bei Versionen bis einschließlich 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
 
-Zum Entfernen trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
+Zum Entfernen löschst du zuerst die Hooks, die du in Pinbase angelegt hast. Dann trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
 
 ### Terminal und Dienst
 

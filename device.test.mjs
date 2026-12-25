@@ -56,6 +56,45 @@ test('the heartbeat carries the hook switch and reads only after the offer of th
   assert.equal(reads,before)
   assert.equal(reads,1)
 })
+test('the heartbeat says whether this computer takes hook orders and never waits for them',async ()=>{
+  const bodies=[],offers=[]
+  let reply={}
+  const hooks={show:true,accept:false,sync:()=>{},offer:(list,said)=>{offers.push([list,said])},get busy(){return this.writing===true}}
+  const desktop={declined:()=>[],sync:()=>{},stopping:false,hooks}
+  const device=receiver(config,async ()=>({}),async (_,options)=>{
+    bodies.push(JSON.parse(options.body))
+    return Response.json({enabled:[],hooks:true,...reply})
+  },desktop)
+  await device.poll('test')
+  reply={hookOrders:[{id:'x'}]}
+  hooks.accept=true
+  await device.poll('test')
+  assert.deepEqual(bodies.map(b=>b.hookOrders),[false,true])
+  assert.deepEqual(offers,[[undefined,false],[[{id:'x'}],true]])
+  assert.equal(device.busy,false)
+  hooks.writing=true
+  assert.equal(device.busy,true)
+  await receiver(config,async ()=>({}),async (_,options)=>{
+    bodies.push(JSON.parse(options.body))
+    return Response.json({enabled:[]})
+  },{...desktop,hooks:undefined}).poll('test')
+  assert.equal('hookOrders' in bodies.at(-1),false)
+})
+test('switches that cannot be read yet are not reported as off',async ()=>{
+  const bodies=[],offers=[]
+  let reads=0
+  const hooks={show:undefined,accept:undefined,sync:()=>{reads++},offer:(...a)=>offers.push(a),
+    async ready(){if(bodies.length===1)hooks.show=hooks.accept=true}}
+  const device=receiver(config,async ()=>({}),async (_,options)=>{
+    bodies.push(JSON.parse(options.body))
+    return Response.json({enabled:[],hooks:true,...(bodies.at(-1).hookOrders===undefined ? {} : {hookOrders:[]})})
+  },{declined:()=>[],sync:()=>{},stopping:false,hooks})
+  await device.poll('test')
+  assert.deepEqual([bodies[0].hooks,'hookOrders' in bodies[0],reads],[true,false,0])
+  await device.poll('test')
+  assert.deepEqual([bodies[1].hooks,bodies[1].hookOrders,reads],[true,true,1])
+  assert.deepEqual(offers,[[undefined,false],[[],true]])
+})
 test('Windows uses an explicit CLI first and falls back to the registered app only', async () => {
   const cli = 'D:\\Program Files\\CLI\\codex.exe'
   const root = 'C:\\Apps\\OpenAI.Codex_1'

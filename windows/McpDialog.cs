@@ -41,6 +41,10 @@ namespace Pinbase {
             return new Border{Width=size,Height=size,Child=p,Padding=new Thickness(size*.21),Background=ColorOf(fill),
                 Margin=new Thickness(0,0,11,0),CornerRadius=new CornerRadius(10),VerticalAlignment=VerticalAlignment.Center};
         }
+        internal static FrameworkElement ToolMark(bool codex){
+            return codex?Mark("M4,5L11,12 4,19 M12,19H20",blue,"#EAF1FF",34):
+                Mark("M12,1V23 M1,12H23 M4,4L20,20 M4,20L20,4 M8,2L16,22 M2,8L22,16 M2,16L22,8 M8,22L16,2","#D96D38","#FFF0E9",34);
+        }
         void ButtonFor(string label,Action onClick,bool primary=false,Panel parent=null){
             var button=new Button{Content=label,MinHeight=38,MinWidth=87,Cursor=System.Windows.Input.Cursors.Hand,
                 Margin=new Thickness(8,0,0,0),Padding=new Thickness(14,6,14,6),FontSize=14,FontWeight=FontWeights.SemiBold,
@@ -128,8 +132,7 @@ namespace Pinbase {
                 var status=Text(Status(state),13,state=="verified"||state=="ready"||state=="listed"?green:
                     state=="installing"||state=="testing"?blue:amber,true);
                 DockPanel.SetDock(status,Dock.Right);row.Children.Add(status);
-                row.Children.Add(codex?Mark("M4,5L11,12 4,19 M12,19H20",blue,"#EAF1FF",34):
-                    Mark("M12,1V23 M1,12H23 M4,4L20,20 M4,20L20,4 M8,2L16,22 M2,8L22,16 M2,16L22,8 M8,22L16,2","#D96D38","#FFF0E9",34));
+                row.Children.Add(ToolMark(codex));
                 var label=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
                 label.Children.Add(Text(codex?"Codex":"Claude Code",14,ink,true));
                 if(state=="verified")label.Children.Add(Text(T("Vue-Abfrage erfolgreich","Vue query successful"),12.5,muted));

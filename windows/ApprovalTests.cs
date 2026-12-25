@@ -1,8 +1,12 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Web.Script.Serialization;
 using Forms = System.Windows.Forms;
 
@@ -85,6 +89,274 @@ namespace Pinbase {
                 click();
                 Expect(buttons.Count==0 && prompts.Count==0 && focused==null,"expiry without a heartbeat");
                 Console.WriteLine("Connection notices, menu, multiple requests, cancellation and expiry passed.");
+
+                // Orders for hooks. No window is shown while there is no tray icon.
+                var sent=new List<Dictionary<string,object>>();
+                type.GetField("write",Private).SetValue(app,(Action<string>)(line=>sent.Add(json.Deserialize<Dictionary<string,object>>(line))));
+                var orders=(IList)Field(app,"orders");
+                Func<int,string> id=i=>(string)orders[i].GetType().GetField("Id").GetValue(orders[i]);
+                Func<int,bool> shown=i=>(bool)orders[i].GetType().GetField("Shown").GetValue(orders[i]);
+                Func<int,Window> window=i=>(Window)Field(orders[i],"win");
+                Func<int,string> title=i=>((TextBlock)Field(orders[i],"heading")).Text;
+                // 0 yes, 1 decline, 2 not me
+                Action<int,int> press=(i,n)=>((DockPanel)Field(orders[i],"buttons")).Children.OfType<Button>().ElementAt(n).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Action<int> pump=ms=>{
+                    var end=DateTime.UtcNow.AddMilliseconds(ms);
+                    while(DateTime.UtcNow<end){Forms.Application.DoEvents();System.Threading.Thread.Sleep(5);}
+                };
+                Action settle=()=>pump(120);
+                // New content takes no click for a second.
+                Action read=()=>pump(1150);
+                Func<int,string> text=i=>String.Join("|",((StackPanel)Field(orders[i],"body")).Children.OfType<TextBlock>().Select(b=>b.Text));
+                Func<int,bool> enabled=i=>((DockPanel)Field(orders[i],"buttons")).Children.OfType<Button>().All(b=>b.IsEnabled);
+                Func<string,string,string,bool,object> hook=(key,state,hash,stale)=>new {
+                    type="hook",id=key,change=false,name="check.mjs",moments=new[]{"activity"},filter="any",state=state,stale=stale,hash=hash,before=(object)null,
+                    targets=new[]{new {tool="claude",file=@"C:\Test\settings.json",before=(string)null,after="node check.mjs",ok=state=="done"?(object)true:null,reason=(string)null,off=false}}
+                };
+                send(hook("none","done","x",false));
+                Expect(orders.Count==0 && buttons.Count==0,"no dialog without a question");
+                send(hook("one","ask","h1",false));
+                send(hook("two","ask","h2",false));
+                Expect(orders.Count==2 && buttons.Count==2 && shown(0) && !shown(1),"one dialog at a time, one row for each order");
+                Expect(!window(0).IsVisible,"no window during the test");
+                window(0).Close();
+                settle();
+                Expect(sent.Count==0 && buttons.Count==2 && !shown(0) && shown(1),"closing sends nothing and brings up the next one");
+                window(1).Close();
+                settle();
+                Expect(sent.Count==0 && !shown(0) && !shown(1) && buttons.Count==2,"a seen order does not come back on its own");
+                ((Button)buttons[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expect(id(0)=="one" && shown(0),"row opens its order");
+                read();
+                Expect(enabled(0),"open for an answer");
+                send(hook("one","ask","h3",true));
+                for(int n=0;n<3;n++) press(0,n);
+                settle();
+                Expect(sent.Count==0 && !enabled(0) && shown(0) && ((DockPanel)Field(orders[0],"buttons")).Children.Count==3,"a click meant for the content before does not answer");
+                read();
+                press(0,0);
+                Expect(sent.Count==1 && (string)sent[0]["action"]=="hookAllow" && (string)sent[0]["id"]=="one" && (string)sent[0]["hash"]=="h3","yes sends the shown content");
+                Expect(((DockPanel)Field(orders[0],"buttons")).Children.Count==1,"no second answer");
+                send(hook("one","writing","h3",false));
+                Expect(buttons.Count==1,"no row while writing");
+                send(hook("one","done","h3",false));
+                Expect(shown(0) && orders.Count==2,"result stays until closed");
+                window(0).Close();
+                settle();
+                Expect(orders.Count==1 && id(0)=="two" && sent.Count==1,"result is gone after closing");
+                ((Button)buttons[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                press(0,1);
+                Expect(sent.Count==1,"a window that just opened takes no click");
+                read();
+                press(0,1);
+                settle();
+                Expect(sent.Count==2 && (string)sent[1]["action"]=="hookDeny" && (string)sent[1]["id"]=="two" && !sent[1].ContainsKey("hash") && buttons.Count==0,"decline");
+                send(hook("two","ask","h4",false));
+                Expect(buttons.Count==0 && !shown(0),"an answered order is not asked again");
+                send(new {type="hookEnd",id="two"});
+                Expect(orders.Count==0,"end after the answer");
+                send(hook("three","ask","h5",false));
+                send(hook("four","ask","h6",false));
+                send(new {type="hookEnd",id="three"});
+                Expect(orders.Count==1 && id(0)=="four" && shown(0),"a withdrawn order makes room for the next");
+                string question=title(0);
+                read();
+                press(0,2);
+                Expect((string)sent[2]["action"]=="hookNotMe" && (string)sent[2]["id"]=="four","not me");
+                string wait=text(0);
+                send(new {type="hookEnd",id="four"});
+                Expect(orders.Count==1 && shown(0) && title(0)!=question && text(0)==wait && buttons.Count==0,"waits for the worker");
+                send(new {type="refuseError"});
+                string unsaved=text(0);
+                Expect(unsaved!=wait && shown(0),"says that it is not saved");
+                send(new {type="hooks",show=true,accept=true});
+                Expect(text(0)==unsaved,"an old state confirms nothing");
+                send(new {type="hooks",show=true,accept=false});
+                string off=text(0);
+                Expect(off!=wait && off!=unsaved && shown(0),"claims it only after the worker confirmed");
+                send(new {type="refuseError"});
+                Expect(text(0)==off && tray.BalloonTipText!="","a later error is told in a balloon");
+                window(0).Close();
+                settle();
+                Expect(orders.Count==0 && sent.Count==3,"nothing left");
+
+                // A result keeps its window until it is closed. Only then the same order asks again.
+                send(hook("five","ask","h7",false));
+                send(hook("five","writing","h7",false));
+                send(hook("five","failed","h7",false));
+                read();
+                string result=title(0);
+                send(hook("five","ask","h8",false));
+                Expect(title(0)==result && buttons.Count==0 && ((DockPanel)Field(orders[0],"buttons")).Children.Count==1,"no question in place of the result");
+                press(0,0);
+                settle();
+                Expect(sent.Count==3 && shown(0) && title(0)!=result && buttons.Count==1,"asks again after closing");
+                press(0,0);
+                Expect(sent.Count==3,"a double click on the result does not confirm");
+                read();
+                press(0,0);
+                Expect(sent.Count==4 && (string)sent[3]["hash"]=="h8","yes after reading");
+                send(hook("five","failed","h8",false));
+                send(hook("five","ask","h9",false));
+                send(new {type="hookEnd",id="five"});
+                Expect(shown(0) && title(0)==result,"a withdrawn order leaves its result");
+                window(0).Close();
+                settle();
+                Expect(orders.Count==0 && sent.Count==4,"and does not ask again");
+                sent.RemoveAt(3);
+
+                // Notices never take the balloon from a folder approval.
+                ask("gamma",60000);
+                approvalText=tray.BalloonTipText;
+                focused=null;
+                send(new {type="notice",tool="codex",moment="done"});
+                Expect(tray.BalloonTipText==approvalText,"approval keeps its balloon");
+                click();
+                Expect(focused==prompts["gamma"],"approval still opens from its balloon");
+                send(new {type="cancel",request="gamma"});
+                send(new {type="notice",tool="codex",moment="done"});
+                string finished=tray.BalloonTipText;
+                Expect(tray.BalloonTipTitle=="Codex" && finished!=approvalText,"notice names the app");
+                send(new {type="notice",tool="claude",moment="permission"});
+                Expect(tray.BalloonTipTitle=="Claude Code" && tray.BalloonTipText!=finished,"notice tells what happened");
+                focused=null;
+                click();
+                Expect(focused==null,"a notice opens nothing");
+                ask("delta",60000);
+                Expect(tray.BalloonTipTitle=="Pinbase Desktop","own title for approvals");
+                send(new {type="cancel",request="delta"});
+
+                send(new {type="hooks",show=true,accept=false});
+                var settings=Field(app,"hooks");
+                var accept=(System.Windows.Controls.Primitives.ToggleButton)Field(settings,"accept");
+                Expect(accept.IsChecked==false,"accepting starts off");
+                accept.IsChecked=true;
+                var body=(DockPanel)((Window)Field(settings,"win")).Content;
+                ((StackPanel)((Border)body.Children[0]).Child).Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expect(sent.Count==4 && (string)sent[3]["action"]=="hooksSave" && (bool)sent[3]["show"] && (bool)sent[3]["accept"],"both switches are saved");
+                send(new {type="hooks",show=true,accept=true});
+                Expect(accept.IsChecked==true,"accepting is on");
+                send(new {type="refuseError"});
+                Expect(accept.IsChecked==false,"off after \"not me\", even if that is not saved yet");
+                // The same while the window stands open, which is what these two calls ask for without showing it.
+                foreach(string change in new[]{"refuseError","hooks"}){
+                    send(new {type="hooks",show=true,accept=true});
+                    var open=(Window)Field(settings,"win");
+                    open.WindowStartupLocation=WindowStartupLocation.Manual;open.Left=open.Top=-20000;open.ShowActivated=false;open.ShowInTaskbar=false;
+                    open.Show();
+                    accept.IsChecked=true;
+                    send(change=="hooks"?(object)new {type="hooks",show=true,accept=false}:new {type="refuseError"});
+                    Expect(accept.IsChecked==false,"an open window follows as well");
+                    open.Hide();
+                }
+                Console.WriteLine("Hook orders, notices and switches passed.");
+
+                // A yes needs the whole question in view. The windows stand far outside the screen and take no focus.
+                int before=sent.Count;
+                string tail=String.Join(" ",Enumerable.Repeat("--option=value",400));
+                Func<string,string,string,string,bool,object> full=(key,hash,claude,codex,change)=>new {
+                    type="hook",id=key,change=change,name="check.mjs",moments=new[]{"done"},filter="any",state="ask",stale=false,hash=hash,
+                    before=change?(object)new {moments=new[]{"done"},filter="any"}:null,
+                    targets=new[]{"claude","codex"}.Select(t=>new {tool=t,file=@"C:\Test\"+t+".json",before=change?(t=="claude"?claude:codex)+" --old":null,
+                        after=t=="claude"?claude:codex,ok=(object)null,reason=(string)null,off=false}).ToArray()
+                };
+                Action place=()=>{
+                    var w=window(0);
+                    w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=w.Top=-20000;w.ShowActivated=false;w.ShowInTaskbar=false;
+                    w.Show();
+                    read();
+                };
+                Func<ScrollViewer> view=()=>(ScrollViewer)Field(orders[0],"scroll");
+                Func<int,Button> button=n=>((DockPanel)Field(orders[0],"buttons")).Children.OfType<Button>().ElementAt(n);
+                Func<List<TextBox>> commands=()=>((StackPanel)Field(orders[0],"body")).Children.OfType<Border>().Select(b=>b.Child).OfType<TextBox>().ToList();
+                Action<bool,string> answer=(yes,message)=>{
+                    var hint=(TextBlock)Field(orders[0],"hint");
+                    Expect(button(0).IsEnabled==yes && button(1).IsEnabled && button(2).IsEnabled,message+": buttons");
+                    Expect(hint.IsVisible==!yes && hint.Text!="" && AutomationProperties.GetHelpText((TextBlock)Field(orders[0],"heading"))==(yes?"":hint.Text),message+": hint");
+                };
+                Action<UIElement,Key> hit=(on,key)=>{
+                    on.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(on),0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent});
+                    settle();
+                };
+
+                send(full("six","h10","node.exe "+tail+" --claude","C:\\x\\node.exe "+tail+" --codex",false));
+                place();
+                Expect(commands().Count==2 && commands()[0].Text.EndsWith("--claude") && commands()[1].Text.EndsWith("--codex"),"one full line for each app");
+                Expect(commands().All(b=>b.ActualHeight>150 && b.ExtentHeight<=b.ViewportHeight+1),"no line is cut inside its box");
+                Expect(window(0).ActualHeight<=SystemParameters.WorkArea.Height && view().ScrollableHeight>1,"the window fits the screen, its body scrolls");
+                answer(false,"long command");
+                press(0,0);
+                Expect(sent.Count==before,"no yes before the end was in view");
+                hit(commands()[0],Key.PageDown);
+                Expect(view().VerticalOffset>0,"the keyboard scrolls from inside a command");
+                hit(button(1),Key.Home);
+                Expect(view().VerticalOffset==0,"and from a button");
+                answer(false,"back at the top");
+                hit(button(1),Key.End);
+                answer(true,"scrolled to the end");
+                hit(button(1),Key.Home);
+                answer(true,"once is enough");
+                hit(button(1),Key.End);
+                send(full("six","h11","node.exe "+tail+" --claude2","node.exe "+tail+" --codex",false));
+                read();
+                Expect(view().VerticalOffset==0,"new content starts at its top");
+                answer(false,"new content");
+                hit(button(1),Key.End);
+                press(0,0);
+                Expect(sent.Count==before+1 && (string)sent[before]["hash"]=="h11","yes after the end was in view");
+                send(new {type="hookEnd",id="six"});
+
+                send(full("seven","h12","node.exe check.mjs","node.exe check.mjs",false));
+                place();
+                Expect(view().ScrollableHeight<1,"a short command fits");
+                answer(true,"short command");
+                double height=window(0).ActualHeight;
+                window(0).SizeToContent=SizeToContent.Manual;window(0).Height=320;
+                settle();
+                answer(false,"smaller than its content");
+                window(0).Height=height;
+                settle();
+                answer(true,"large enough again");
+                window(0).Height=320;
+                settle();
+                hit(button(1),Key.End);
+                answer(true,"small and scrolled");
+                window(0).Height=280;
+                settle();
+                answer(true,"already read");
+                send(new {type="hookEnd",id="seven"});
+
+                send(full("eight","h13","node.exe "+tail+" "+tail,"node.exe "+tail+" --codex",true));
+                place();
+                answer(false,"long change");
+                press(0,0);
+                Expect(sent.Count==before+1,"no yes to a change before the end was in view");
+                hit(button(1),Key.End);
+                answer(true,"change read");
+                press(0,0);
+                Expect(sent.Count==before+2 && (string)sent[before+1]["hash"]=="h13","yes to a change");
+                send(new {type="hookEnd",id="eight"});
+
+                // Letters that Windows draws as nothing are shown with their number, in both views. Others stay as they are.
+                foreach(bool change in new[]{false,true}){
+                    send(full("nine","h14","node.exe C:\\w\\che\u1700ck.mjs \U00011083","node.exe C:\\w\\pr\u00FCfen\u6587\u4EF6e\u0301.mjs \U0001F600",change));
+                    place();
+                    var lines=change?((StackPanel)Field(orders[0],"body")).Children.OfType<Border>().Select(b=>b.Child).OfType<Grid>().SelectMany(g=>g.Children.OfType<TextBlock>()).Select(b=>b.Text).ToList():
+                        commands().Select(b=>b.Text).ToList();
+                    Expect(lines.Contains("node.exe C:\\w\\che‹U+1700›ck.mjs ‹U+11083›"),"letters without a picture are named");
+                    Expect(lines.Contains("node.exe C:\\w\\pr\u00FCfen\u6587\u4EF6e\u0301.mjs \U0001F600"),"umlauts, accents, Chinese and emoji stay");
+                    send(new {type="hookEnd",id="nine"});
+                }
+
+                // The ready-made hook runs a line from Pinbase Desktop itself, so it can be answered at once.
+                send(new {type="hook",id="ten",change=false,name=(string)null,moments=new[]{"permission","done"},filter="any",state="ask",stale=false,hash="h15",before=(object)null,
+                    targets=new[]{new {tool="claude",file="C:\\Test\\claude.json",before=(string)null,after="node.exe "+tail,ok=(object)null,reason=(string)null,off=false}}});
+                place();
+                Expect(view().ScrollableHeight>1,"it does not fit either");
+                answer(true,"ready-made hook");
+                send(new {type="hookEnd",id="ten"});
+                Expect(orders.Count==0,"no window left");
+                Console.WriteLine("Long commands, scrolling and resizing passed.");
             }
         }
     }
