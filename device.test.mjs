@@ -34,6 +34,28 @@ test('updating waits for the active turn and skips new claims after the heartbea
   device.close()
   assert.equal(closed,true)
 })
+test('the heartbeat carries the hook switch and reads only after the offer of the server',async ()=>{
+  const bodies=[]
+  let offer=false,reads=0
+  const hooks={show:false,sync:()=>{reads++}}
+  const desktop={declined:()=>[],sync:()=>{},stopping:false,hooks}
+  const poll=d=>receiver(config,async ()=>({}),async (_,options)=>{
+    bodies.push(JSON.parse(options.body))
+    return Response.json({enabled:[],...(offer ? {hooks:true} : {})})
+  },d).poll('test')
+  await poll(desktop)
+  offer=hooks.show=true
+  await poll(desktop)
+  await poll({...desktop,hooks:undefined})
+  assert.deepEqual(bodies.map(b=>b.hooks),[false,true,undefined])
+  // Switched on while a heartbeat was under way: that one still said no
+  const before=reads
+  hooks.show=false
+  const late={...desktop,hooks:{get show(){const now=hooks.show;hooks.show=true;return now},sync:hooks.sync}}
+  await poll(late)
+  assert.equal(reads,before)
+  assert.equal(reads,1)
+})
 test('Windows uses an explicit CLI first and falls back to the registered app only', async () => {
   const cli = 'D:\\Program Files\\CLI\\codex.exe'
   const root = 'C:\\Apps\\OpenAI.Codex_1'

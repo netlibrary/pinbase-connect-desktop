@@ -10,6 +10,10 @@ The Windows build exercises the notification click and tray buttons on the compi
 
 The paired worker receives time-limited requests through the regular device poll. After local confirmation it creates a per-system profile in `%LOCALAPPDATA%\Pinbase\Connect Desktop\mcp`, encrypted for the Windows user. The server receives a digest. The stable stdio bridge checks the working directory and uses the profile to contact the fixed Pinbase MCP endpoint. Configuration tools and tray events carry no bearer token. A successful check confirms MCP access through that bridge. Already running chats may need to reopen the project.
 
+## Hook lists
+
+`hooks.mjs` reads the lists only while **Show hooks** is on. The switch is stored in the app's data folder and belongs to one pairing. A new pairing starts with it off. Every heartbeat carries its state, and the server drops the last list when it is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command.
+
 ## Installation and updates
 
 The installer places the [MIT license](../LICENSE) next to the executable as `LICENSE.txt`. The ZIP and npm archives include the same text as `LICENSE`. Keep the copyright and permission notice with redistributed copies.

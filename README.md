@@ -73,6 +73,14 @@ For new tasks, the Windows app remembers the local Codex or Claude Code chat in 
 
 After a restart, a reply can reach the same chat once Pinbase Desktop is running again and the original chat is still available to the same user in the approved folder. If the association is missing, for instance on a task from an older version, you decide whether to hand it over to a new chat in Pinbase Agents.
 
+## Show hooks (Windows)
+
+Under **Agents → Library → Hooks**, Pinbase shows what starts on its own on your PC. Choose **Show hooks** from the Pinbase icon in the system tray, turn it on and save. Until then, Pinbase Desktop reads no hooks. If you turn it off again, Pinbase removes the list.
+
+- It reads the hooks of Claude Code and Codex in your own settings and in the connected projects, plus the local schedules of both apps. Hooks from Claude plugins are not included.
+- It sends the name, when a hook runs, its filter, the program and file name, where it is registered, whether it is on and whether Codex may run it. For schedules, it adds the last and next start. Other parts of a command, environment variables, headers, addresses and task texts stay on the PC. A filter with special characters appears as “…”.
+- Pinbase Desktop changes no file and no schedule.
+
 ## Permissions and data
 
 - The agent polls `https://api.pinbase.app/mcp/computer` over outbound HTTPS. It sends workspace and availability information. It matches returned IDs against the local list. The connected CLI receives a reference and retrieves the task through Pinbase Agents after claiming it. The CLI's own provider processes its inputs.

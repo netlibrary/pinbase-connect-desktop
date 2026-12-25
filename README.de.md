@@ -75,6 +75,14 @@ Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale
 
 Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
 
+## Hooks anzeigen (Windows)
+
+Pinbase zeigt unter **Agents → Bibliothek → Hooks**, was auf deinem PC von selbst startet. Wähle dafür beim Pinbase-Symbol im Infobereich **Hooks anzeigen**, schalte es ein und speichere. Vorher liest Pinbase Desktop keine Hooks. Schaltest du es wieder aus, entfernt Pinbase die Liste.
+
+- Gelesen werden die Hooks von Claude Code und Codex in deinen eigenen Einstellungen und in den verbundenen Projekten, dazu die lokalen Zeitpläne beider Apps. Hooks aus Claude-Plugins sind nicht dabei.
+- Gesendet werden Name, Zeitpunkt, Filter, Programm und Dateiname, wo der Hook eingetragen ist, ob er an ist und ob Codex ihn ausführen darf. Bei Zeitplänen kommen der letzte und der nächste Start dazu. Weitere Teile eines Befehls, Umgebungsvariablen, Kopfzeilen, Adressen und Auftragstexte bleiben auf dem PC. Ein Filter mit Sonderzeichen erscheint als „…“.
+- Pinbase Desktop ändert dabei keine Datei und keinen Zeitplan.
+
 ## Freigaben und Daten
 
 - Der Agent fragt über ausgehende HTTPS-Verbindungen bei `https://api.pinbase.app/mcp/computer` an. Er übermittelt Arbeitsort und Verfügbarkeit und vergleicht zurückgegebene Kennungen mit der lokalen Liste. Die CLI erhält zunächst eine Referenz. Den Auftragstext erhält sie nach der Übernahme über Pinbase Agents. Der jeweilige KI-Anbieter verarbeitet die Eingaben.

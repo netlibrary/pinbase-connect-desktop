@@ -157,11 +157,11 @@ export function toolInventory(probe, now = () => performance.now()) {
 }
 
 // Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts.
-export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject) {
+export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject, signal) {
   if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
   let child
   try {
-    child = spawn(executable, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    child = spawn(executable, args, { cwd, windowsHide: true, signal, stdio: ['pipe', 'pipe', 'ignore'] })
   } catch { throw Error('codex_start') }
   const pending = new Map()
   const turns = new Map()
@@ -278,6 +278,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
     memoryReady: () => inventory.ready(),
+    hooks: async cwds => (await call('hooks/list', { cwds })).data,
     close: () => child.kill(),
     get busy() { return busy || turns.size > 0 },
     get offline() { return offline },

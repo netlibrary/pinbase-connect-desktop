@@ -1,6 +1,7 @@
 import { installer } from './mcp-setup.mjs'
+import { hookView } from './hooks.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
-import { browserRequest, discover, rememberPairing, restorePairing } from './pairing.mjs'
+import { browserRequest, discover, pairingToken, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, normalize, parse } from 'node:path'
@@ -173,7 +174,7 @@ async function main() {
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}
   })
-  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; request?.close(); wake?.()}
+  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; desktop?.hooks?.close(); request?.close(); wake?.()}
   input.on('close',stop)
   input.on('line',line=>{
     try {
@@ -181,6 +182,10 @@ async function main() {
       if(msg.action==='stop'){stop();return}
       if(stopping) return
       if(msg.action==='mcpInstall'||msg.action==='mcpSeparate'){void desktop?.installer?.handle(msg);return}
+      if(msg.action==='hooksShow'){
+        void desktop?.hooks?.handle(msg.show).then(()=>wake?.(),()=>notify({type:'saveError'}))
+        return
+      }
       if(msg.action==='adminOpen'){void admin?.open();return}
       if(msg.action==='adminClose'){admin?.close();return}
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
@@ -227,6 +232,8 @@ async function main() {
     saveSetup(file,config)
     desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
     desktop.installer=installer(config,notify)
+    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify)
+    await desktop.hooks.load()
     desktop.admin=admin
     desktop.wait=wait
     desktop.wake=()=>wake?.()

@@ -123,7 +123,7 @@ test('The desktop opens the default browser and saves the pairing only after acc
     }
   }
   assert.equal((await done)[0],0)
-  assert.deepEqual(events,['welcome','browser','grants','online'])
+  assert.deepEqual(events,['welcome','browser','hooks','grants','online'])
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 
@@ -144,6 +144,7 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     "  const report=JSON.parse(options.body)",
     "  if(!report.device || report.desktop!=='windows') process.exit(6)",
     "  if(report.discover) return Response.json({places:["+JSON.stringify(slot)+"]})",
+    "  if(report.hooks) console.log('PBC '+JSON.stringify({type:'hooksReport'}))",
     "  if(report.approved.length){",
     "    if(report.approved[0]!=="+JSON.stringify(slot.grant)+") process.exit(7)",
     "    console.log('PBC '+JSON.stringify({type:'approvedReport'}))",
@@ -160,12 +161,14 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   const done=once(child,'exit')
   const events=createInterface({input:child.stdout})
   const send=message=>child.stdin.write(JSON.stringify(message)+'\n')
-  let approved=false, reported=false, revoked=false, code=false
+  let approved=false, reported=false, revoked=false, code=false, shown=false, hooks=0
   for await (const line of events) {
     if(!line.startsWith('PBC '))continue
     const event=JSON.parse(line.slice(4))
     if(event.type==='online') assert.equal(event.notice,undefined)
     if(['code','welcome','retry'].includes(event.type))code=true
+    if(event.type==='hooks' && !hooks++) send({action:'hooksShow',show:true})
+    if(event.type==='hooksReport') shown=true
     if(event.type==='ask')send({action:'allow',id:slot.id,request:slot.request})
     if(event.type==='cooldown' && approved && !reported) assert.fail('cooldown before approval report')
     if(event.type==='grants' && event.items.length) approved=true
@@ -179,7 +182,8 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     }
   }
   assert.equal((await done)[0],0)
-  assert.ok(!code && approved && reported && revoked)
+  assert.ok(!code && approved && reported && revoked && shown)
+  assert.equal(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','hooks.json'),'utf8')).show,true)
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 

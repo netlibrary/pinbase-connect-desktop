@@ -19,7 +19,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -27,6 +27,7 @@ namespace Pinbase {
         readonly NotifyIcon tray = new NotifyIcon();
         readonly TrayMenu menu;
         McpDialog setup;
+        HooksDialog hooks;
         void EndSetup(){
             if(setup!=null)setup.Dispose();
             setup=null;menu.SetMcp(null,null,null);
@@ -69,6 +70,7 @@ namespace Pinbase {
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
                         sample.Render(test.json.Deserialize<Dictionary<string,object>>("{\"title\":\"Pinbase\",\"folder\":\"C:\\\\Test\",\"expires\":1999999999000,\"project\":\"demo\",\"targets\":[{\"tool\":\"codex\",\"state\":\"ready\",\"permissions\":[{\"server\":\"Context7\",\"host\":\"mcp.context7.com\",\"read\":true,\"probe\":\"query-docs\",\"name\":\"tools\"}]}]}"));
                     }
+                    using(var sample=new HooksDialog(T,ProductIcon,on=>{})) if(!sample.Check()) return 13;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.menu.GrantCount!=1) return 3;
                     using(var welcome=test.Welcome()) {
@@ -276,6 +278,7 @@ namespace Pinbase {
         }
         protected override void ExitThreadCore() {
             EndSetup();
+            if(hooks!=null) hooks.Dispose();
             updates.Dispose();
             tray.Visible=false;
             foreach(var f in prompts.Values.ToArray()) f.Dispose();
@@ -316,6 +319,11 @@ namespace Pinbase {
                     AdminEvent((string)m["state"],m.ContainsKey("reason") ? (string)m["reason"] : null);
                     break;
                 case "mcp": SetupMessage(m);break;
+                case "hooks":
+                    if(hooks==null) hooks=new HooksDialog(T,ProductIcon,on=>Send(new {action="hooksShow",show=on}));
+                    hooks.SetSaved((bool)m["show"]);
+                    menu.SetHooks((bool)m["show"],hooks.Open);
+                    break;
                 case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
                 case "ask": Ask(m);break;
                 case "cancel":

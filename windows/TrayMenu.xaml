@@ -105,6 +105,7 @@
         <Button Name="Mcp" Visibility="Collapsed" Height="63" Background="#EAF0FF" Foreground="#2456DC" Margin="0,6" Tag="M12,6Q7,3 2,5V19Q7,17 12,20Q17,17 22,19V5Q17,3 12,6V20" CommandParameter="M9,6L15,12 9,18"/>
         <Button Name="Connect" Tag="M14,7L16,5A4.25,4.25 0 1 1 22,11L18,15Q15,18 12,15 M10,17L8,19A4.25,4.25 0 1 1 2,13L6,9Q9,6 12,9 M8.8,15.2L15.2,8.8" CommandParameter="M6,18L18,6 M7,6H18V17"/>
         <Button Name="Folders" Tag="M21,11V8Q21,6 19,6H12L10,4H5Q3,4 3,6V18Q3,20 5,20H12 M14,15H22V21H14Z M16,15V14A2,2 0 0 1 20,14V15" CommandParameter="M9,6L15,12 9,18"/>
+        <Button Name="Hooks" Visibility="Collapsed" Tag="M13,2L4,14H11L10,22 20,10H13Z" CommandParameter="M9,6L15,12 9,18"/>
         <StackPanel Name="AdminGroup" Visibility="Collapsed">
           <Separator/>
           <Button Name="OpenAdmin" Tag="M12,2L20,5V11Q20,18 12,22Q4,18 4,11V5Z M8.6,11.6L10.9,13.9 15.4,9.1" CommandParameter="M6,18L18,6 M7,6H18V17"/>

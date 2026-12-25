@@ -141,12 +141,14 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
       const approved = report()
       const declined = desktop?.declined() ?? []
       const watch = live.channel?.needsTicket(approved)
+      const showHooks = desktop?.hooks?.show
       const response = await fetcher('https://api.pinbase.app/mcp/computer', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({device:anchor,machine,tool,...(watch ? {watch:true} : {}),desktop:desktop?'windows':'console',desktopVersion,approved,declined,
           ...(desktop?.installer ? {mcpSetup:true} : {}),
           ...(desktop?.admin ? {adminMenu:true} : {}),
+          ...(desktop?.hooks ? {hooks:showHooks} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
       if (response.status===401) {
@@ -154,12 +156,15 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
         return false
       }
       if (!response.ok) throw Error('offline')
-      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket} = await response.json()
+      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
       if (desktop?.stopping) return true
       desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
       await desktop?.installer?.sync(mcpSetup,token)
+      // Only a server that knows hook lists offers this, and it takes them only after a heartbeat
+      // that said yes. Reading never delays the heartbeat.
+      if (hooks === true && showHooks) void desktop?.hooks?.sync()
       grants = places.flatMap(p => {
         const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
         return match ? [{...p,grant:match.grant}] : []
@@ -305,7 +310,7 @@ export async function runDevice(config, option, desktop) {
       }
     }
     await finishTasks(device)
-  } finally { channel.close(); desktop?.admin?.authorize(false); device.close() }
+  } finally { channel.close(); desktop?.admin?.authorize(false); desktop?.hooks?.close(); device.close() }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{console.error('Check Node 22+, the local device configuration and folder permissions.');process.exitCode=1})

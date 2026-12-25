@@ -51,6 +51,7 @@ namespace Pinbase {
                 grants.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
                 grants.IsOpen = true;
             });
+            Bind("Hooks","",delegate {window.Hide(); if(openHooks!=null)openHooks();});
             Bind("OpenAdmin",T("Pinbase Admin öffnen","Open Pinbase Admin"),StartAdmin);
             Bind("Retry",T("Erneut versuchen","Try again"),StartAdmin);
             Bind("Disconnect","",delegate { request("adminClose"); });
@@ -126,6 +127,12 @@ namespace Pinbase {
             rows.Children.Add(new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis});
             rows.Children.Add(new TextBlock{Text=context,FontSize=12,FontWeight=FontWeights.Normal,Foreground=ColorOf("#42516D"),TextTrimming=TextTrimming.CharacterEllipsis});
             Get<Button>("Mcp").Content=rows;
+        }
+        Action openHooks;
+        public void SetHooks(bool shown,Action open) {
+            openHooks=open;
+            ShowPart("Hooks",true);
+            Get<Button>("Hooks").Content=shown ? T("Hooks anzeigen: an","Show hooks: on") : T("Hooks anzeigen: aus","Show hooks: off");
         }
         public void SetUpdate(string version, string state) {
             ShowPart("UpdateGroup",version!=null);
@@ -209,6 +216,10 @@ namespace Pinbase {
             SetAdmin("idle","Test");
             if (!Shown("Warning") || Shown("OpenAdmin") || Shown("Disconnect")) return false;
             SetAdmin("hidden",null);
+            if(Shown("Hooks")) return false;
+            SetHooks(true,delegate {});
+            if(!Shown("Hooks")) return false;
+            ShowPart("Hooks",false);
             return !Shown("AdminGroup") && !Visible;
         }
         bool Shown(string name) { return Get<FrameworkElement>(name).Visibility==Visibility.Visible; }

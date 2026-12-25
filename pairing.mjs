@@ -83,6 +83,8 @@ export async function restorePairing(preferred,fetcher=fetch,root=home()) {
   return valid.length===1 ? valid[0] : null
 }
 
+export const pairingToken=(anchor,root=home())=>readFile(join(root,anchor+'.machine'),'utf8')
+
 export async function rememberPairing({anchor,token},root=home()) {
   await mkdir(root,{recursive:true,mode:0o700})
   const file=join(root,anchor+'.machine')
