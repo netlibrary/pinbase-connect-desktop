@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import assert from 'node:assert/strict'
 import { listen } from './pinbase-codex.mjs'
 import { connectCodex, permitsTaskCall } from './codex-client.mjs'
@@ -128,8 +129,11 @@ test('Start nur für den gewählten Ordner, das Projekt, die Rolle und den laufe
   const args = {project:projectId, role:active.input.roleId, client_session:active.threadId, session_id:randomUUID()}
   const start = approval('memory_session_start',args)
   assert.ok(permitsTaskCall(start,active))
+  for (const machine of [hostname(), 'pc:' + hostname()]) {
+    assert.ok(permitsTaskCall(approval('memory_session_start',{...args,machine}),active))
+  }
   for (const patch of [{project:randomUUID()},{role:randomUUID()},{take_over:'x'},{client_session:'other'},
-    {folder:'/other'},{machine:'unconfirmed'},{role_chat:true},{resume:true}]) {
+    {folder:'/other'},{machine:'unconfirmed'},{machine:'pc:unconfirmed'},{machine:null},{role_chat:true},{resume:true}]) {
     assert.equal(permitsTaskCall(approval('memory_session_start',{...args,...patch}),active),false)
   }
   for(const patch of [{serverName:'untrusted'},{turnId:null},{threadId:'other'},{mode:'url'},

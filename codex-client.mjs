@@ -7,6 +7,9 @@ import { createInterface } from 'node:readline'
 
 // Die lokale Auswahl gilt nur für den laufenden Turn und die zugestellte Referenz.
 // Die Pinbase-API prüft zusätzlich Verbindung, Rolle, Version und Eigentümer.
+/** Pinbase nennt Agenten den Rechner „pc:<Name>“; beide Schreibweisen meinen diesen Rechner */
+const isThisMachine = (name) => typeof name === 'string' && name.replace(/^pc:/, '') === hostname()
+
 export function permitsTaskCall(params, context) {
   if (!context?.active || !params || !context.turnId || params.turnId !== context.turnId ||
     !context.threadId || params.threadId !== context.threadId || params.serverName !== 'pinbase-memory' ||
@@ -26,7 +29,7 @@ export function permitsTaskCall(params, context) {
     return !context.started && only('project','role','client_session','session_id','machine','folder','os','goal','branch','role_chat') &&
       a.project === projectId && (a.role ?? null) === (input.roleId ?? null) &&
       a.client_session === threadId && (a.session_id === undefined || /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(a.session_id)) &&
-      (a.machine === undefined || a.machine === hostname()) && (a.folder === undefined || a.folder === cwd) &&
+      (a.machine === undefined || isThisMachine(a.machine)) && (a.folder === undefined || a.folder === cwd) &&
       (a.role_chat === undefined || a.role_chat === false)
   }
   if (meta.tool_name !== 'memory_task' || a.id !== input.id) return false
