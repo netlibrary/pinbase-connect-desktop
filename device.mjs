@@ -10,7 +10,7 @@ import { claudeClient, receive } from './connect.mjs'
 
 import { chatBook, taskChannel } from './task-channel.mjs'
 
-const desktopVersion = '1.8.1'
+const desktopVersion = '1.9.0'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {

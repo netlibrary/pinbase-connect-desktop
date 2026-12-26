@@ -1,3 +1,4 @@
+param([switch]$Unsigned)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'sign.ps1')
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
@@ -19,7 +20,8 @@ $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
 & $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\ConnectorUpdate.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}
-Set-PinbaseSignature $app
+if($Unsigned){Write-Warning 'Building without a signature. Smart App Control blocks these files.'}
+if(!$Unsigned){Set-PinbaseSignature $app}
 $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
 & $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs
@@ -31,10 +33,10 @@ if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
 # ICE91 flags per-user paths in machine-wide packages. This package is per-user only.
 & (Join-Path $wix 'light.exe') -nologo -sice:ICE91 -out dist\Connector.msi dist\Connector.wixobj
 if($LASTEXITCODE){throw 'Windows Installer linking failed'}
-Set-PinbaseSignature (Join-Path $PWD 'dist\Connector.msi')
+if(!$Unsigned){Set-PinbaseSignature (Join-Path $PWD 'dist\Connector.msi')}
 & $compiler /nologo /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /resource:dist\Connector.msi,Connector.msi "/out:$exe" dist\Version.cs windows\Setup.cs
 if($LASTEXITCODE){throw 'Setup compilation failed'}
-Set-PinbaseSignature $exe
+if(!$Unsigned){Set-PinbaseSignature $exe}
 $result=Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw 'Setup check failed'}
 & $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Net.Http.dll /r:System.Web.Extensions.dll /out:dist\UpdateTests.exe windows\ConnectorUpdate.cs windows\UpdateTests.cs
@@ -57,7 +59,7 @@ try {
 } finally { $archive.Dispose();$stream.Dispose() }
 & npm.cmd pack --ignore-scripts --pack-destination dist --silent
 if ($LASTEXITCODE) {throw 'npm pack failed'}
-foreach($file in @($app,(Join-Path $PWD 'dist\Connector.msi'),$exe)) { Assert-PinbaseSignature $file }
+if(!$Unsigned){foreach($file in @($app,(Join-Path $PWD 'dist\Connector.msi'),$exe)) { Assert-PinbaseSignature $file }}
 $artifacts=@($exe,$zip,(Join-Path $PWD "dist\pinbase-connect-desktop-$version.tgz"))
 $artifacts | ForEach-Object {
   $sha=[Security.Cryptography.SHA256]::Create()

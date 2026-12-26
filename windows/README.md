@@ -100,6 +100,8 @@ Check the built EXE in Explorer at small and large icon sizes. Firefox on Window
 
 Use the Windows SDK SignTool on PATH and a trusted code signing certificate in the build user's personal Windows store. Select its public thumbprint with PINBASE_SIGNER_THUMBPRINT. The build signs and verifies the app, the embedded MSI and the final setup/update executable, in that order. Each requires a trusted signature and an RFC 3161 timestamp. A failed build never authorizes publishing files from dist. Verify the signed package on a clean Windows 11 system with Smart App Control enabled, including initial installation, tray launch and update. Never turn protection off for this test.
 
+`windows/build.ps1 -Unsigned` builds without a certificate, for trying the app on a PC with Smart App Control off. All other checks still run. Without the switch the build fails if a signature is missing.
+
 ### Protection hooks
 
 `hook-guard.mjs` builds the one-line check for **Protect files** and **Stop commands**, `hook-rules.mjs` holds the rules. The web and the server have copies of the rules, and `vectors.json` is the common test. The check starts with a mark such as `'pinbase protect 1'`. With it, an old check from an earlier pairing is found, reported and replaced when the same kind is set up again. An update of the app never changes an existing entry. New code is written only with the next `set`.
