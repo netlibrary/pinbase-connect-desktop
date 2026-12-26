@@ -98,6 +98,15 @@ test('Files that are not clearly understood are damaged and stay untouched', asy
   const target = await p.read('claude')
   await commit(target, edit(target.text, 'Stop', null, mine, 'claude'))
   assert.equal(readFileSync(p.files.claude, 'utf8'), '\uFEFF' + JSON.stringify({ model: 'x', hooks: { Stop: [mine] } }))
+  // One wrong entry before a tool runs, and Claude Code leaves out the whole file.
+  const c = { type: 'command', command: 'x' }
+  for (const event of ['PreToolUse', 'PermissionRequest'])
+    for (const wrong of ['x', { hooks: 'x' }, { matcher: 'x' }, { matcher: 5, hooks: [c] }, { hooks: [null] }, { hooks: [{ command: 'x' }] }, { hooks: [{ type: 'command' }] },
+      { hooks: [{ ...c, timeout: 0 }] }, { hooks: [{ ...c, timeout: '5' }] }, { hooks: [{ ...c, onFailure: 'x' }] }]) await bad('claude', JSON.stringify({ hooks: { [event]: [wrong] } }))
+  for (const fine of [{ hooks: [] }, { matcher: '', hooks: [{ ...c, timeout: 0.5, onFailure: 'block', other: 1 }] }, { hooks: [{ type: 'http', url: 'x' }] }]) {
+    writeFileSync(p.files.claude, JSON.stringify({ hooks: { PreToolUse: [fine], Stop: [] } }))
+    edit((await p.read('claude')).text, 'Stop', null, mine, 'claude')
+  }
   // A broken part this change does not touch is not our business.
   writeFileSync(p.files.claude, '{"hooks":{"Other":5}}')
   edit((await p.read('claude')).text, 'Stop', null, mine, 'claude')

@@ -88,11 +88,11 @@ namespace Pinbase {
                 Text(T("Hooks in Pinbase verwalten?","Manage hooks in Pinbase?"),21,Ink,true)));
             var rows=new StackPanel();
             show=Switch(T("Hooks anzeigen","Show hooks"),
-                T("Pinbase liest die Hooks von Claude Code und Codex, auch die mit einer Uhrzeit.",
-                  "Pinbase reads the hooks of Claude Code and Codex, including scheduled ones."),rows);
+                T("Pinbase liest die Hooks von Claude Code und Codex, auch die mit einer Uhrzeit, und wann Hooks gelaufen sind.",
+                  "Pinbase reads the hooks of Claude Code and Codex, including scheduled ones, and when hooks ran."),rows);
             accept=Switch(T("Hooks aus Pinbase annehmen","Accept hooks from Pinbase"),
-                T("Jeden neuen oder geänderten Hook bestätigst du hier einzeln. Ausschalten, wieder einschalten und löschen geht ohne Nachfrage.",
-                  "You confirm every new or changed hook here. Turning off, turning back on and deleting work without asking."),rows);
+                T("Jeden neuen oder geänderten Hook bestätigst du hier einzeln, bei Schutz-Hooks auch das Ausschalten und Löschen. Alles andere geht ohne Nachfrage.",
+                  "You confirm every new or changed hook here, and for protection hooks also turning off and deleting. Everything else works without asking."),rows);
             // Accepting needs the list, because Pinbase shows there what became of a hook.
             accept.Checked+=(s,e)=>show.IsChecked=true;
             show.Unchecked+=(s,e)=>accept.IsChecked=false;
@@ -102,8 +102,8 @@ namespace Pinbase {
             accept.Checked+=(s,e)=>Note();
             accept.Unchecked+=(s,e)=>Note();
             Note();
-            var note=Text(T("Für die Anzeige werden Name, Zeitpunkt, Filter, Programm und Dateiname, wo der Hook eingetragen ist, ob er an und erlaubt ist und bei festen Uhrzeiten der letzte und nächste Start gesendet. Schlüssel, weitere Teile von Befehlen und Auftragstexte bleiben auf diesem PC.",
-                            "To show them, Pinbase receives the name, time, filter, program and file name, where the hook is registered, whether it is on and allowed and, for set times, the last and next start. Keys, other parts of commands and task texts stay on this PC."),13,Muted);
+            var note=Text(T("Für die Anzeige werden Name, Zeitpunkt, Filter, Programm und Dateiname, wo der Hook eingetragen ist, ob er an und erlaubt ist, wann Hooks aus Pinbase gelaufen sind und mit welchem Ergebnis, und bei festen Uhrzeiten der letzte und nächste Start gesendet. Bei Schutz-Hooks sieht Pinbase außerdem die Liste der Dateien oder Befehle, die du eingegeben hast. Schlüssel, weitere Teile von Befehlen und Auftragstexte bleiben auf diesem PC.",
+                            "To show them, Pinbase receives the name, time, filter, program and file name, where the hook is registered, whether it is on and allowed, when hooks from Pinbase ran and with which result and, for set times, the last and next start. For protection hooks, Pinbase also sees the list of files or commands you entered. Keys, other parts of commands and task texts stay on this PC."),13,Muted);
             note.Margin=new Thickness(0,14,0,0);body.Children.Add(note);
             var stored=Text(T("Gibst du in Pinbase einen Befehl ein, wird er verschlüsselt gespeichert, bis du ihn hier bestätigst, höchstens 7 Tage. In Sicherungen bleibt er verschlüsselt rund 14 Tage länger.",
                               "A command you enter in Pinbase is stored encrypted until you confirm it here, for 7 days at most. It stays encrypted in backups for about 14 more days."),13,Muted);

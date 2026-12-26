@@ -275,6 +275,7 @@ function desk(t, more = {}) {
   const state = { accept: true, lists: 0, log: [] }
   const io = {
     env, home, file: join(home, 'own-hooks.json'), pairing: 'a', shorten,
+    places: () => [],
     accept: () => state.accept,
     refuse: async () => { state.accept = false },
     refresh: async () => { state.lists++; state.log.push('list') },
@@ -311,7 +312,7 @@ function desk(t, more = {}) {
     handle: m => orders.handle(m),
     read: tool => (existsSync(files[tool]) ? JSON.parse(readFileSync(files[tool], 'utf8')).hooks : null),
     write: (tool, hooks) => writeFileSync(files[tool], JSON.stringify({ hooks }, null, 2)),
-    view: () => orders.view(),
+    view: guarded => orders.view(guarded),
     record: () => JSON.parse(readFileSync(io.file, 'utf8')),
     async restart(changes = {}) {
       orders.close()
@@ -343,9 +344,11 @@ test('Nothing is written before a yes with the shown content', async t => {
   await p.beat()
   const ask = p.ask(o.id)
   assert.deepEqual([ask.state, ask.change, ask.stale, ask.name, ask.moments, ask.filter, ask.before], ['ask', false, false, 'check.mjs', ['activity'], 'any', null])
-  assert.deepEqual(Object.keys(ask).sort(), ['before', 'change', 'filter', 'hash', 'id', 'moments', 'name', 'stale', 'state', 'targets', 'type'])
+  assert.deepEqual(Object.keys(ask).sort(), ['action', 'always', 'before', 'change', 'dropped', 'everywhere', 'filter', 'forget', 'hash', 'id', 'moments', 'name', 'recipe', 'renews', 'replaces', 'rules',
+    'stale', 'state', 'targets', 'type', 'unread'])
   assert.deepEqual(ask.targets.map(x => [x.tool, x.file, x.before, x.ok, x.reason]), [['claude', p.files.claude, null, null, null], ['codex', p.files.codex, null, null, null]])
-  assert.ok(ask.targets.every(x => x.after.includes('node') && x.after.endsWith(' C:\\w\\check.mjs') && /^"?[A-Z]:\\/i.test(x.after)))
+  // The command, and the entry that only notes its start
+  assert.ok(ask.targets.every(x => /^"?[A-Z]:\\[^\n]*node[^\n]* C:\\w\\check\.mjs\n"?[A-Z]:\\[^\n]*'pinbase run 1';[^\n]*$/i.test(x.after)))
   // Shown once, however many heartbeats follow
   await p.beat()
   assert.equal(p.events.length, 1)
@@ -422,7 +425,7 @@ test('The start was taken but its answer was lost: reported, never written later
   const off = p.order('off', ['codex'], { hook })
   p.server.lose = true
   await p.beat()
-  assert.equal(p.read('codex').PostToolUse[0].hooks.length, 1)
+  assert.equal(p.read('codex').PostToolUse[0].hooks.length, 2)
   await p.beat()
   assert.deepEqual(off.results, [{ tool: 'codex', ok: true }])
   assert.deepEqual(p.read('codex').PostToolUse, [{ hooks: [] }])
@@ -470,8 +473,9 @@ test('A change replaces only the own entry, a switched-off app stays off', async
   await p.beat()
   const ask = p.ask(move.id)
   assert.equal(ask.change, true)
-  assert.deepEqual(ask.before, { moments: ['activity'], filter: 'any' })
-  assert.ok(ask.targets.every(x => x.before === x.after))
+  assert.deepEqual(ask.before, { moments: ['activity'], filter: 'any', rules: null })
+  // Only the note names the moment.
+  assert.ok(ask.targets.every(x => x.before.split('\n')[0] === x.after.split('\n')[0] && x.before !== x.after))
   assert.deepEqual(ask.targets.map(x => x.off), [true, false])
   await p.allow(move)
   assert.ok(move.results.every(r => r.ok))
@@ -509,7 +513,7 @@ test('Delete removes own entries and the empty place at the end', async t => {
   await p.beat()
   assert.deepEqual(p.read('claude'), { Notification: [], Stop: [] })
   assert.deepEqual(p.read('codex').PermissionRequest, [])
-  assert.deepEqual(p.read('codex').Stop.map(g => g.hooks.length), [1, 0, 1])
+  assert.deepEqual(p.read('codex').Stop.map(g => g.hooks.length), [1, 0, 2])
   p.order('off', ['codex'], { hook: second })
   await p.beat()
   p.order('delete', ['codex'], { hook: second })
@@ -548,10 +552,10 @@ test('An entry changed by hand is never written, only forgotten', async t => {
   assert.deepEqual((await p.view()).managed, [])
 })
 
-/** Own hook behind the handlers of a list in a file, as { hook, file } or null */
+/** Own hook behind the handlers of a list in a file, as { hook, file } or null. The note of an own command is left out. */
 const owners = async (p, tool, event = 'PostToolUse') => {
   const { ownerOf } = await p.view()
-  return p.read(tool)[event].map((g, i) => g.hooks.map((h, j) => ownerOf(tool, event, i, j, h.command)))
+  return p.read(tool)[event].map((g, i) => g.hooks.map((h, j) => ownerOf(tool, event, i, j, h.command)).filter(o => !o?.note))
 }
 
 test('A set that fails in one app leaves the old entry there, and says so until a set works', async t => {
@@ -591,8 +595,8 @@ test('A set that fails in one app leaves the old entry there, and says so until 
   // The new command is known here. The question names the moment the old entry has.
   const again = p.order('set', ['claude', 'codex'], { hook, def: { ...neu, command: null } })
   await p.beat()
-  assert.deepEqual(p.ask(again.id).before, { moments: ['activity'], filter: 'any' })
-  assert.deepEqual(p.ask(again.id).targets.map(x => [x.before.endsWith('check.mjs'), x.after.endsWith('neu.mjs')]), [[false, true], [true, true]])
+  assert.deepEqual(p.ask(again.id).before, { moments: ['activity'], filter: 'any', rules: null })
+  assert.deepEqual(p.ask(again.id).targets.map(x => [x.before.includes('check.mjs'), x.after.includes('neu.mjs')]), [[false, true], [true, true]])
   await p.allow(again)
   assert.deepEqual(await states(p), ['claude on,codex on'])
   assert.deepEqual(p.read('codex').PostToolUse, [foreign('a')])
@@ -703,14 +707,14 @@ test('An entry changed by hand keeps its owner only where its place is certain',
     assert.deepEqual(await owners(s.p, tool), [[null], [{ hook: s.hook }]])
     s.p.order('delete', [tool], { hook: s.hook })
     await s.p.beat()
-    assert.deepEqual(await owners(s.p, tool), [[null], [null]])
+    assert.deepEqual(await owners(s.p, tool), [[null], [null, null]])
 
     // Removed: the next one moved to its place.
     for (const list of [x => [x.a, x.b], x => [x.a, x.b, foreign('node c.mjs')], x => [x.b, x.edited, x.a]]) {
       s = await start()
       s.put(list(s))
       assert.deepEqual(await states(s.p), [tool + ' changed'])
-      assert.deepEqual((await owners(s.p, tool)).flat(), list(s).map(() => null))
+      assert.ok((await owners(s.p, tool)).flat().every(o => o === null))
     }
 
     // Two own hooks, both changed at the same time, and one that takes the place of the other
@@ -1173,6 +1177,408 @@ test('The record cannot be written: no hook is written either', async t => {
   assert.ok(!existsSync(p.files.claude) && !existsSync(p.files.codex))
 })
 
+// ---- Protection hooks
+
+const guard = (rules = ['.env', '*.key'], more = {}) => ({ recipe: 'protect', moments: ['before'], filter: 'edit', command: null, rules, ...more })
+const stop = (rules = ['git push'], more = {}) => ({ recipe: 'block', moments: ['before'], filter: 'command', command: null, rules, ...more })
+/** What the entries in a hook file do with a change of a file: the exit codes of all of them */
+function runEntries(p, tool, path) {
+  const cwd = join(p.home, 'projekt')
+  mkdirSync(cwd, { recursive: true })
+  const env = { ...process.env, USERPROFILE: p.home, HOME: p.home, SystemRoot: root }
+  const input = JSON.stringify(tool === 'claude' ? { tool_name: 'Write', cwd, tool_input: { file_path: join(cwd, path), content: 'x' } }
+    : { tool_name: 'apply_patch', cwd, tool_input: { command: `*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch` } })
+  return (p.read(tool).PreToolUse ?? []).flatMap(g => g.hooks).map(h => (h.args
+    ? spawnSync(h.command, h.args, { cwd, env, input, windowsHide: true })
+    : spawnSync(join(root, 'System32', 'cmd.exe'), ['/d', '/c', `"${h.command}"`], { cwd, env, input, windowsHide: true, windowsVerbatimArguments: true })).status)
+}
+
+test('A protection hook is written after a yes, with its list and the real check', windows, async t => {
+  const p = desk(t)
+  const o = p.order('set', ['claude', 'codex'], { def: guard() })
+  await p.beat()
+  const ask = p.ask(o.id)
+  assert.deepEqual([ask.action, ask.recipe, ask.name, ask.rules, ask.before, ask.always, ask.everywhere, ask.replaces, ask.renews, ask.forget],
+    ['set', 'protect', null, ['.env', '*.key'], null, ['own-hooks.json', 'hook-runs'], [], false, false, false])
+  assert.deepEqual([p.read('claude'), p.read('codex')], [null, null])
+  await p.allow(o)
+  for (const tool of ['claude', 'codex']) {
+    const [{ matcher, hooks }] = p.read(tool).PreToolUse
+    assert.deepEqual([matcher, hooks.length, hooks[0].timeout], [tool === 'claude' ? 'Edit|Write|NotebookEdit' : 'apply_patch', 1, 10])
+    // Under this name the record itself is protected as well.
+    assert.deepEqual([runEntries(p, tool, '.ENV'), runEntries(p, tool, 'a.js'), runEntries(p, tool, '..\\own-hooks.json')], [[2], [0], [2]], tool)
+  }
+  const [m] = (await p.view(true)).managed
+  assert.deepEqual([m.recipe, m.rules, m.version, m.program, m.file, m.more, m.tools], ['protect', ['.env', '*.key'], 1, 'node', null, true,
+    [{ tool: 'claude', state: 'on', records: true }, { tool: 'codex', state: 'on', records: true }]])
+  // An older server would refuse the whole list.
+  assert.deepEqual((await p.view()).managed, [])
+
+  const block = p.order('set', ['claude'], { def: stop() })
+  await p.beat()
+  assert.deepEqual([p.ask(block.id).recipe, p.ask(block.id).always], ['block', null])
+  await p.allow(block)
+  assert.equal(p.read('claude').PreToolUse[1].matcher, 'Bash|PowerShell')
+})
+
+test('Orders for protection hooks that do not fit are refused before any dialog', async t => {
+  const p = desk(t)
+  for (const def of [guard([]), guard(['**']), guard(null), guard(['.env'], { command: 'node a.mjs' }), guard(['.env'], { filter: 'any' }), guard(['.env'], { moments: ['activity'] }),
+    guard(['.env'], { recipe: 'block' }), guard(['x'.repeat(9999)]), { ...definition(), rules: ['.env'] }]) {
+    const o = p.order('set', ['claude'], { def })
+    await p.beat()
+    assert.deepEqual(o.results, [{ tool: 'claude', ok: false, reason: 'failed' }], JSON.stringify(def).slice(0, 200))
+  }
+  // Another kind of hook under the id of a protection hook would switch it off.
+  const hook = await p.managed(['claude'], { def: guard() })
+  const text = readFileSync(p.files.claude, 'utf8')
+  const count = p.events.length
+  for (const def of [definition(), stop(), { recipe: 'notify', moments: ['permission', 'done'], filter: 'any', command: null }]) {
+    const o = p.order('set', ['claude'], { hook, def })
+    await p.beat()
+    assert.deepEqual(o.results, [{ tool: 'claude', ok: false, reason: 'failed' }])
+  }
+  assert.equal(p.events.length, count)
+  assert.equal(readFileSync(p.files.claude, 'utf8'), text)
+})
+
+test('A line that cmd would cut is refused before the dialog, in that app only', windows, async t => {
+  const home = folder(t)
+  const at = length => 'C:\\' + 'x'.repeat(length) + '.exe'
+  const make = length => groupsFor('codex', guard(), { env: process.env, home, file: join(home, 'own-hooks.json'), lang: 'de', node: at(length) }, randomUUID())
+  const [{ group: { hooks: [h] } }] = await make(1)
+  assert.equal((await make(8001 - h.command.length))[0].group.hooks[0].command.length, 8000)
+  await assert.rejects(make(8002 - h.command.length), /failed/)
+  const p = desk(t, { io: { node: at(8000) } })
+  const o = p.order('set', ['claude', 'codex'], { def: guard() })
+  await p.beat()
+  assert.deepEqual(p.ask(o.id).targets.map(x => x.reason), [null, 'failed'])
+  const alone = p.order('set', ['codex'], { def: stop() })
+  await p.beat()
+  assert.equal(p.ask(alone.id), undefined)
+  assert.deepEqual(alone.results, [{ tool: 'codex', ok: false, reason: 'failed' }])
+})
+
+test('Switching off and deleting a protection hook need a yes here, switching on does not', async t => {
+  const same = (p, before) => assert.deepEqual([p.read('claude'), p.read('codex')], before)
+  for (const action of ['off', 'delete']) {
+    const p = desk(t)
+    const hook = await p.managed(undefined, { def: guard() })
+    const before = [p.read('claude'), p.read('codex')]
+    const send = async () => {
+      const o = p.order(action, ['claude', 'codex'], { hook })
+      await p.beat()
+      return o
+    }
+    let o = await send()
+    assert.deepEqual([p.ask(o.id).state, p.ask(o.id).action, p.ask(o.id).recipe, p.ask(o.id).rules, p.ask(o.id).forget, p.ask(o.id).always], ['ask', action, 'protect', ['.env', '*.key'], false, null])
+    assert.deepEqual(p.ask(o.id).targets.map(x => [x.on, x.reason, !!x.before]), [[true, null, true], [true, null, true]])
+    same(p, before)
+    // A yes to something else
+    await p.allow(o, 'f'.repeat(64))
+    assert.equal(p.ask(o.id).stale, true)
+    // Offline
+    p.server.online = false
+    await p.allow(o)
+    assert.equal(p.ask(o.id).state, 'failed')
+    p.server.online = true
+    same(p, before)
+    // Withdrawn
+    await p.beat()
+    p.server.orders = []
+    await p.beat()
+    assert.deepEqual(p.events.at(-1), { type: 'hookEnd', id: o.id })
+    same(p, before)
+    // The answer to the start was lost: not even a protection hook is weakened later.
+    o = await send()
+    p.server.lose = true
+    await p.allow(o)
+    await p.beat()
+    assert.deepEqual(o.results.map(r => r.reason), ['interrupted', 'interrupted'])
+    same(p, before)
+    // It started in an earlier run
+    o = await send()
+    o.state = 'running'
+    await p.restart()
+    await p.beat()
+    assert.deepEqual(o.results.map(r => r.reason), ['interrupted', 'interrupted'])
+    // Waiting over a restart: asked again
+    o = await send()
+    await p.restart()
+    await p.beat()
+    same(p, before)
+    // Declined
+    await p.handle({ action: 'hookDeny', id: o.id })
+    assert.equal(o.state, 'closed')
+    same(p, before)
+    o = await send()
+    await p.allow(o)
+    assert.deepEqual([o.results.every(r => r.ok), p.ask(o.id).state], [true, 'done'])
+    assert.ok(![p.files.claude, p.files.codex].some(f => readFileSync(f, 'utf8').includes('pinbase protect')))
+    if (action === 'delete') continue
+    // Switching on brings back exactly what was confirmed.
+    const count = p.events.length
+    p.order('on', ['claude', 'codex'], { hook })
+    await p.beat()
+    assert.equal(p.events.length, count)
+    same(p, before)
+    // "Not me" changes nothing and stops accepting.
+    o = await send()
+    await p.handle({ action: 'hookNotMe', id: o.id })
+    assert.deepEqual([o.reason, p.state.accept], ['not_me', false])
+    same(p, before)
+  }
+  // The other kinds stay without a question.
+  for (const def of [definition(), { recipe: 'notify', moments: ['permission', 'done'], filter: 'any', command: null }]) {
+    const p = desk(t)
+    const hook = await p.managed(undefined, { def })
+    const count = p.events.length
+    for (const action of ['off', 'on', 'delete']) {
+      const o = p.order(action, ['claude', 'codex'], { hook })
+      await p.beat()
+      assert.ok(o.results.every(r => r.ok))
+    }
+    assert.equal(p.events.length, count)
+  }
+})
+
+test('A changed list shows both lists, the same list renews only the check', async t => {
+  const p = desk(t)
+  const hook = await p.managed(undefined, { def: guard() })
+  const change = p.order('set', ['claude', 'codex'], { hook, def: guard(['.env', 'a/b.txt']) })
+  await p.beat()
+  assert.deepEqual([p.ask(change.id).change, p.ask(change.id).before.rules, p.ask(change.id).rules, p.ask(change.id).renews], [true, ['.env', '*.key'], ['.env', 'a/b.txt'], false])
+  assert.ok(p.ask(change.id).targets.every(x => x.before !== x.after))
+  await p.allow(change)
+  assert.equal(p.read('claude').PreToolUse.length, 1)
+  assert.deepEqual((await p.view(true)).managed[0].rules, ['.env', 'a/b.txt'])
+  // The entry comes from an older Pinbase Desktop.
+  const record = p.record()
+  record.hooks[0].version = 0
+  writeFileSync(p.io.file, JSON.stringify(record))
+  await p.restart()
+  assert.equal((await p.view(true)).managed[0].version, 0)
+  const renew = p.order('set', ['claude', 'codex'], { hook, def: guard(['.env', 'a/b.txt']) })
+  await p.beat()
+  assert.equal(p.ask(renew.id).renews, true)
+  await p.allow(renew)
+  assert.equal((await p.view(true)).managed[0].version, 1)
+})
+
+test('After a change that worked in one app only, the question names the lists that are in the files', async t => {
+  const p = desk(t)
+  const hook = await p.managed(undefined, { def: guard(['.env', 'geheim/']) })
+  const change = p.order('set', ['claude', 'codex'], { hook, def: guard(['.env', '*.key']) })
+  await p.beat()
+  const text = readFileSync(p.files.codex, 'utf8')
+  writeFileSync(p.files.codex, '{')
+  await p.allow(change)
+  await p.allow(change)
+  writeFileSync(p.files.codex, text)
+  assert.deepEqual((await p.view(true)).managed[0].tools.map(x => x.state), ['on', 'old'])
+  const ask = async (action, tools, def) => {
+    const o = p.order(action, tools, { hook, def })
+    await p.beat()
+    return [o, p.ask(o.id)]
+  }
+  for (const action of ['off', 'delete'])
+    for (const [tools, rules] of [[['codex'], ['.env', 'geheim/']], [['claude'], ['.env', '*.key']], [['claude', 'codex'], ['.env', '*.key', 'geheim/']]]) {
+      if (action === 'delete' && tools.length < 2) continue
+      const [o, shown] = await ask(action, tools)
+      assert.deepEqual(shown.rules, rules, action + tools)
+      await p.handle({ action: 'hookDeny', id: o.id })
+    }
+  // A new list takes something away in either app.
+  let [o, shown] = await ask('set', ['claude', 'codex'], guard(['.env']))
+  assert.deepEqual([shown.rules, shown.before.rules, shown.renews], [['.env'], ['.env', '*.key', 'geheim/'], false])
+  await p.handle({ action: 'hookDeny', id: o.id })
+  // An app that cannot be changed now keeps its list.
+  writeFileSync(p.files.codex, '{')
+  ;[o, shown] = await ask('off', ['claude', 'codex'])
+  assert.deepEqual([shown.rules, shown.targets.map(x => x.reason)], [['.env', '*.key'], [null, 'damaged']])
+  await p.allow(o)
+  assert.deepEqual([p.ask(o.id).state, p.ask(o.id).rules], ['failed', ['.env', '*.key']])
+  writeFileSync(p.files.codex, text)
+  // Off in one app: only the list of the other one still stops the agent.
+  ;[o, shown] = await ask('delete', ['claude', 'codex'])
+  assert.deepEqual(shown.rules, ['.env', 'geheim/'])
+  await p.allow(o)
+  assert.deepEqual((await p.view(true)).managed, [])
+})
+
+test('After connecting again the old check is replaced, so switching off lets changes through', windows, async t => {
+  for (const tool of ['claude', 'codex']) {
+    const p = desk(t)
+    const own = { matcher: 'x', hooks: [{ type: 'command', command: 'node own.mjs' }] }
+    p.write(tool, { PreToolUse: [own] })
+    await p.managed([tool], { def: guard() })
+    await p.managed([tool], { def: stop() })
+    // Disconnected and connected: the record of before counts no more, the entries still stop.
+    await p.restart({ pairing: 'b' })
+    assert.deepEqual((await p.view(true)).managed, [])
+    // Somebody put a hook of their own next to it.
+    const groups = p.read(tool).PreToolUse
+    groups[1].hooks.push({ type: 'command', command: 'node beside.mjs' })
+    p.write(tool, { PreToolUse: groups })
+    const o = p.order('set', [tool], { def: guard(['.env']) })
+    await p.beat()
+    assert.deepEqual([p.ask(o.id).replaces, p.ask(o.id).change], [true, false])
+    await p.allow(o)
+    assert.ok(o.results[0].ok)
+    const list = p.read(tool).PreToolUse
+    const kinds = list.map(g => g.hooks.map(h => /pinbase (\w+)/.exec(JSON.stringify(h))?.[1] ?? h.command))
+    assert.deepEqual(kinds, [['node own.mjs'], ['node beside.mjs'], ['block'], ['protect']])
+    const off = p.order('off', [tool], { hook: o.hook })
+    await p.beat()
+    assert.equal(p.ask(off.id).replaces, false)
+    await p.allow(off)
+    p.write(tool, { PreToolUse: p.read(tool).PreToolUse.slice(2) })
+    assert.ok(!runEntries(p, tool, '.env').includes(2) && !readFileSync(p.files[tool], 'utf8').includes('pinbase protect'), tool)
+  }
+})
+
+test('Setting up again names every rule that goes with the old check, or says that its list cannot be read', async t => {
+  for (const [first, second, next, dropped] of [
+    [guard(['.env', '*.key', 'geheim/', 'grüße [a].txt', 'c:/kunden/']), guard(['.ENV', 'x.pem']), guard(['.env', '*.key']), ['geheim/', 'grüße [a].txt', 'c:/kunden/', 'x.pem']],
+    [stop(['git push', 'rm', 'npm publish']), stop(['git push']), stop(['git push']), ['rm', 'npm publish']]
+  ]) {
+    const p = desk(t)
+    await p.managed(['claude'], { def: first })
+    await p.managed(['codex'], { def: second })
+    // The other kind is a hook of its own and says nothing here.
+    await p.managed(['claude'], { def: first.recipe === 'block' ? guard(['fremd']) : stop(['fremd']) })
+    await p.restart({ pairing: 'b' })
+    const text = readFileSync(p.files.codex, 'utf8')
+    const ask = async (tools = ['claude', 'codex']) => {
+      const o = p.order('set', tools, { def: next })
+      await p.beat()
+      const { change, before, rules, replaces, unread, dropped } = p.ask(o.id)
+      assert.deepEqual([change, before, rules, replaces], [false, null, next.rules, true])
+      return [o, unread, dropped]
+    }
+    const [o, ...shown] = await ask()
+    assert.deepEqual(shown, [false, dropped])
+    await p.handle({ action: 'hookDeny', id: o.id })
+
+    // One of the two is no longer written the way Pinbase does it.
+    writeFileSync(p.files.codex, text.replace("rules:['", "rules:[...'"))
+    const [other, ...partly] = await ask()
+    assert.deepEqual(partly, [true, dropped.filter(rule => rule !== 'x.pem')])
+    await p.handle({ action: 'hookDeny', id: other.id })
+    writeFileSync(p.files.codex, text)
+
+    // An app that keeps its old check loses nothing.
+    const claude = readFileSync(p.files.claude, 'utf8')
+    writeFileSync(p.files.claude, '{')
+    const [alone, ...kept] = await ask()
+    assert.deepEqual(kept, [false, dropped.filter(rule => rule === 'x.pem')])
+    writeFileSync(p.files.claude, claude)
+    await p.handle({ action: 'hookDeny', id: alone.id })
+
+    const [last] = await ask()
+    await p.allow(last)
+    assert.ok(last.results.every(r => r.ok))
+    const change = p.order('set', ['claude', 'codex'], { hook: last.hook, def: { ...next, rules: [next.rules[0]] } })
+    await p.beat()
+    const now = p.ask(change.id)
+    assert.deepEqual([now.change, now.replaces, now.unread, now.dropped], [true, false, false, []])
+    await p.handle({ action: 'hookDeny', id: change.id })
+
+    // Next to a known hook, too. Then the same list with a newer check is more than a renewal.
+    const record = p.record()
+    record.hooks[0].version = 0
+    writeFileSync(p.io.file, JSON.stringify(record))
+    p.write('codex', { PreToolUse: [...p.read('codex').PreToolUse, JSON.parse(text).hooks.PreToolUse[0]] })
+    await p.restart()
+    const renew = p.order('set', ['claude', 'codex'], { hook: last.hook, def: next })
+    await p.beat()
+    const both = p.ask(renew.id)
+    assert.deepEqual([both.change, both.replaces, both.renews, both.dropped], [true, true, false, dropped.filter(rule => rule === 'x.pem')])
+  }
+})
+
+test('A list that stops everything in a connected project says so by name', async t => {
+  const p = desk(t)
+  const at = join(p.home, 'werk', 'pinbase')
+  mkdirSync(join(at, 'packages', 'web'), { recursive: true })
+  mkdirSync(join(at, '.git'))
+  mkdirSync(join(p.home, 'anders'))
+  p.io.places = () => [at, join(at, 'packages', 'web'), join(p.home, 'anders')].map(folder => ({ folder }))
+  for (const [rules, names] of [[['.env'], []], [['packages/'], ['web']], [[at.replaceAll('\\', '/') + '/'], ['pinbase', 'web']], [['werk/'], []]]) {
+    const o = p.order('set', ['claude'], { def: guard(rules) })
+    await p.beat()
+    assert.deepEqual(p.ask(o.id)?.everywhere, names, rules[0])
+    await p.handle({ action: 'hookDeny', id: o.id })
+  }
+})
+
+test('A protection hook changed by hand is only forgotten, and its entry stays', async t => {
+  const p = desk(t)
+  const hook = await p.managed(undefined, { def: guard() })
+  const [group] = p.read('claude').PreToolUse
+  group.hooks[0].timeout = 20
+  p.write('claude', { PreToolUse: [group] })
+  assert.deepEqual(await (async () => (await p.view(true)).managed[0].tools.map(x => x.state))(), ['changed', 'on'])
+  const o = p.order('delete', ['claude', 'codex'], { hook })
+  await p.beat()
+  assert.deepEqual([p.ask(o.id).forget, p.ask(o.id).targets.map(x => x.forget)], [false, [true, false]])
+  await p.allow(o)
+  assert.deepEqual([p.read('claude').PreToolUse, p.read('codex').PreToolUse], [[group], []])
+  assert.deepEqual((await p.view(true)).managed, [])
+  // Only here
+  const alone = await p.managed(['claude'], { def: stop() })
+  p.write('claude', { PreToolUse: [] })
+  const last = p.order('delete', ['claude'], { hook: alone })
+  await p.beat()
+  assert.equal(p.ask(last.id).forget, true)
+  await p.allow(last)
+  assert.deepEqual([last.results, (await p.view(true)).managed], [[{ tool: 'claude', ok: true }], []])
+})
+
+test('An own command and its note are one hook, whichever of both was changed by hand', async t => {
+  for (const tool of ['claude', 'codex']) {
+    const p = desk(t)
+    const hook = await p.managed([tool])
+    const [mine] = p.read(tool).PostToolUse
+    const all = async () => {
+      const { ownerOf } = await p.view(true)
+      return p.read(tool).PostToolUse[0].hooks.map((h, i) => { const o = ownerOf(tool, 'PostToolUse', 0, i, h.command); return o && [o.hook === hook, o.note === true, o.file ?? null] })
+    }
+    const put = (...hooks) => p.write(tool, { PostToolUse: [{ ...mine, hooks }] })
+    const [command, note] = mine.hooks
+    const other = { type: 'command', command: 'node other.mjs' }
+    assert.deepEqual([await states(p), await all()], [[tool + ' on'], [[true, false, 'check.mjs'], [true, true, null]]])
+    put({ ...command, timeout: 5 }, note)
+    assert.deepEqual([await states(p), await all()], [[tool + ' changed'], [[true, false, null], [true, true, null]]])
+    put(command, { ...note, timeout: 9 })
+    assert.deepEqual([await states(p), await all()], [[tool + ' changed'], [[true, false, 'check.mjs'], null]])
+    put(other, command)
+    assert.deepEqual(await all(), [null, [true, false, 'check.mjs']])
+    put(command)
+    assert.deepEqual([await states(p), await all()], [[tool + ' changed'], [[true, false, 'check.mjs']]])
+  }
+})
+
+test('Own commands from before the journal say that they note nothing', async t => {
+  const p = desk(t)
+  const hook = await p.managed()
+  const record = p.record()
+  for (const use of Object.values(record.hooks[0].tools)) use.entries[0].group.hooks.length = 1
+  delete record.hooks[0].rules
+  delete record.hooks[0].version
+  writeFileSync(p.io.file, JSON.stringify(record))
+  for (const tool of ['claude', 'codex']) p.write(tool, { PostToolUse: [record.hooks[0].tools[tool].entries[0].group] })
+  await p.restart()
+  const [m] = (await p.view(true)).managed
+  assert.deepEqual([m.rules, m.version, m.tools.map(x => [x.state, x.records])], [null, null, [['on', false], ['on', false]]])
+  assert.ok(!('rules' in (await p.view()).managed[0]) && !('records' in (await p.view()).managed[0].tools[0]))
+  // The next change adds the note.
+  const o = p.order('set', ['claude', 'codex'], { hook, def: { moments: ['done'] } })
+  await p.beat()
+  await p.allow(o)
+  assert.deepEqual((await p.view(true)).managed[0].tools.map(x => x.records), [true, true])
+})
+
 // ---- Together with the list
 
 test('The list names own hooks, never a full command, and is fresh before the result', async t => {
@@ -1185,7 +1591,7 @@ test('The list names own hooks, never a full command, and is fresh before the re
   const list = async () => {
     const { hooks } = JSON.parse(readFileSync(file, 'utf8'))
     await gate
-    return [{ cwd: home, errors: [], warnings: [], hooks: Object.entries(hooks).flatMap(([event, groups]) => groups.flatMap((g, i) => g.hooks.map((h, j) => ({
+    return [{ cwd: env.CODEX_HOME, errors: [], warnings: [], hooks: Object.entries(hooks).flatMap(([event, groups]) => groups.flatMap((g, i) => g.hooks.map((h, j) => ({
       key: `${file}:${event.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase()}:${i}:${j}`, eventName: event[0].toLowerCase() + event.slice(1), handlerType: 'command', matcher: g.matcher ?? null,
       command: h.command, source: 'user', sourcePath: file, enabled: true, trustStatus: 'untrusted' })))) }]
   }

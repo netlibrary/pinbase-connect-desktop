@@ -57,6 +57,18 @@ function scan(text) {
 }
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+/**
+ * Claude Code leaves out its whole user file if one entry in these lists has a wrong shape: no hook in it
+ * runs. In other lists it only drops the entry. Only shapes that are certainly wrong count here.
+ */
+export function skipsAll(hooks) {
+  const text = (v) => typeof v === 'string'
+  const wrong = (h) => !isObject(h) || !text(h.type) || (h.type === 'command' && !text(h.command)) ||
+    (h.timeout !== undefined && !(h.timeout > 0 && typeof h.timeout === 'number')) ||
+    (h.onFailure !== undefined && !['continue', 'block'].includes(h.onFailure))
+  return ['PreToolUse', 'PermissionRequest'].some((event) => Object.hasOwn(hooks, event) && (!Array.isArray(hooks[event]) ||
+    hooks[event].some((g) => !isObject(g) || (g.matcher !== undefined && !text(g.matcher)) || !Array.isArray(g.hooks) || g.hooks.some(wrong))))
+}
 /** The hooks part of a file, or an error if a part this module relies on has another shape */
 function hooksOf(text, tool) {
   let data
@@ -69,7 +81,7 @@ function hooksOf(text, tool) {
   // Codex does not load a hook file with other keys.
   if (tool === 'codex' && Object.keys(data).some((k) => !['description', 'hooks'].includes(k))) throw Error('damaged')
   const hooks = Object.hasOwn(data, 'hooks') ? data.hooks : {}
-  if (!isObject(hooks)) throw Error('damaged')
+  if (!isObject(hooks) || (tool === 'claude' && skipsAll(hooks))) throw Error('damaged')
   return { data, hooks }
 }
 const groupsOf = (hooks, event) => {

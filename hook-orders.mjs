@@ -1,17 +1,22 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, readFile, rename, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { lstat, readFile, realpath, rename, stat } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { join, win32 } from 'node:path'
+import { basename, dirname, join, win32 } from 'node:path'
 import { homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { commit, edit, isEmptyGroup, locate, readTarget, reasonOf } from './hook-file.mjs'
+import { guardCode, listOf, markOf, runCode } from './hook-guard.mjs'
+import { fileHit, rulesAllowed, version } from './hook-rules.mjs'
+import { runsDir } from './hook-runs.mjs'
 import { atomic } from './mcp-bridge.mjs'
 
 // Hooks that Pinbase manages on this computer. New and changed content is written only after
-// a yes in the dialog here. The record next to the app is the source of truth: it knows the
-// exact groups that were confirmed, and only those are ever changed.
+// a yes in the dialog here, and so is everything that weakens a protection hook. The record next
+// to the app is the source of truth: it knows the exact groups that were confirmed, and only those
+// are ever changed. The one exception is an old check that a new protection hook replaces.
 
 const toolNames = ['claude', 'codex']
 const sha = (value) => createHash('sha256').update(value).digest('hex')
@@ -34,8 +39,13 @@ export function commandAllowed(command) {
 
 const moments = ['start', 'prompt', 'before', 'permission', 'activity', 'done']
 const filtered = ['before', 'activity']
-function validDefinition({ recipe, moments: at, filter, command }) {
+/** The filter of the two protection hooks. They stop an action before it happens. */
+const guards = { protect: 'edit', block: 'command' }
+const isGuard = (recipe) => Object.hasOwn(guards, recipe ?? '')
+function validDefinition({ recipe, moments: at, filter, command, rules }) {
   if (!Array.isArray(at)) return false
+  if (isGuard(recipe)) return isDeepStrictEqual(at, ['before']) && filter === guards[recipe] && command === null && rulesAllowed(recipe, rules)
+  if (rules !== null) return false
   if (recipe === 'notify') return isDeepStrictEqual(at, ['permission', 'done']) && filter === 'any' && command === null
   return recipe === 'command' && at.length === 1 && moments.includes(at[0]) && commandAllowed(command) &&
     (filter === 'any' || (['command', 'edit'].includes(filter) && filtered.includes(at[0])))
@@ -121,15 +131,32 @@ function placeOf(tool, moment, filter) {
 /** Local name of the pipe on which Pinbase Desktop hears that a chat is done or waits. One per Windows user. */
 export const pipeName = (home = homedir()) => 'pinbase-' + sha(home.toLowerCase()).slice(0, 12)
 
-/** The entries a definition stands for in one app: [{ event, group }] */
-export async function groupsFor(tool, definition, { env, home, node = process.execPath, short = shortPath }) {
+/** A path as the check compares it: the real one, also if its end does not exist yet, in lower case with slashes */
+async function realPath(path) {
+  const up = dirname(path)
+  const real = await realpath(path).catch(async () => (up === path ? path : join(await realPath(up), basename(path))))
+  return real.replaceAll('\\', '/').toLowerCase()
+}
+/** What "Dateien schützen" protects with every list: the record and the journal of Pinbase Desktop */
+const alwaysFor = async ({ file, home }) => [await realPath(file), (await realPath(runsDir(home))) + '/']
+
+/** Line length Codex gets at most. cmd reads 8,191 characters. */
+const maxLine = 8000
+/**
+ * The entries a definition stands for in one app: [{ event, group }]. The first handler of a group is
+ * the hook. An own command has a second one that only notes when the hook started.
+ */
+export async function groupsFor(tool, definition, { env, home, file, lang, node = process.execPath, short = shortPath }, hook) {
+  const inline = async (js, timeout) => {
+    if (tool === 'claude') return { type: 'command', command: node, args: ['-e', js], timeout }
+    const command = `${await startOf(node, env, short)} -e "${js}"`
+    if (command.length > maxLine) throw Error('failed')
+    return { type: 'command', command, timeout }
+  }
+  const { recipe, rules } = definition
   const handler = async (moment) => {
-    if (definition.recipe === 'notify') {
-      const js = `require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`
-      return tool === 'claude'
-        ? { type: 'command', command: node, args: ['-e', js], timeout: 5 }
-        : { type: 'command', command: `${await startOf(node, env, short)} -e "${js}"`, timeout: 5 }
-    }
+    if (recipe === 'notify') return inline(`require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`, 5)
+    if (isGuard(recipe)) return inline(guardCode({ tool, hook, recipe, rules, lang, also: recipe === 'protect' ? await alwaysFor({ file, home }) : [] }), 10)
     const [first, ...args] = wordsOf(definition.command)
     const path = await programPath(first, env)
     const batch = isBatch(path)
@@ -140,13 +167,34 @@ export async function groupsFor(tool, definition, { env, home, node = process.ex
   }
   return Promise.all(definition.moments.map(async (moment) => {
     const { event, matcher } = placeOf(tool, moment, definition.filter)
-    return { event, group: { ...(matcher ? { matcher } : {}), hooks: [await handler(moment)] } }
+    const note = recipe === 'command' ? [await inline(runCode({ tool, hook, moment }), 5)] : []
+    return { event, group: { ...(matcher ? { matcher } : {}), hooks: [await handler(moment), ...note] } }
   }))
 }
 
-/** Everything that runs, one line per entry */
+/** Everything that runs, one line per entry. For an own command, the second line is its note. */
 const linesOf = (entries) =>
-  entries.map(({ group: { hooks: [h] } }) => (h.args ? [h.command, ...h.args].map(quoted).join(' ') : h.command)).join('\n')
+  entries.flatMap(({ group: { hooks } }) => hooks.map((h) => (h.args ? [h.command, ...h.args].map(quoted).join(' ') : h.command))).join('\n')
+
+/** The rules of a list that another one does not contain, each once. Upper and lower case are the same. */
+function missing(list, others) {
+  const known = new Set(others.map((rule) => rule.toLowerCase()))
+  return list.filter((rule) => !known.has(rule.toLowerCase()) && known.add(rule.toLowerCase()))
+}
+
+/**
+ * Names of the connected projects in which a list stops every change. The name ~ cannot be part of
+ * a rule, so a rule that covers it covers everything there.
+ */
+function everywhere(rules, places) {
+  const root = (dir) => {
+    for (let at = dir; ; at = dirname(at)) {
+      if (existsSync(join(at, '.git'))) return at
+      if (dirname(at) === at) return dir
+    }
+  }
+  return [...new Set(places.filter(({ folder }) => fileHit(folder + '/~', rules, root(folder))).map(({ folder }) => basename(folder)))]
+}
 
 // ---- Notices
 
@@ -184,7 +232,8 @@ export function noticeServer(notify, { name = pipeName(), now = Date.now } = {})
 
 /**
  * io: env, home, file (record), pairing, accept() and refuse() for the switch on this computer,
- * post(message) → accepted, refresh() sends the hook list, shorten(command) → short form.
+ * post(message) → accepted, refresh() sends the hook list, shorten(command) → short form,
+ * lang for the sentences of the checks, places() → connected folders.
  * refuse() switches off at once and saves that afterwards.
  */
 export function hookOrders(notify, io) {
@@ -226,6 +275,8 @@ export function hookOrders(notify, io) {
     await atomic(io.file, JSON.stringify({ pairing: io.pairing, hooks, places, pending, outbox }))
   }
   const own = (hook) => hooks.find((h) => h.hook === hook)
+  /** The record here decides, never the order: a stolen account must not weaken a protection hook silently. */
+  const needsYes = ({ action, hook }) => action === 'set' || (action !== 'on' && isGuard(own(hook)?.recipe))
   const read = (tool) => readTarget(tool, io.env, io.home)
   /** Both hook files, null for one that cannot be read right now, `missing` if the app itself is not there */
   async function readFiles() {
@@ -330,9 +381,13 @@ export function hookOrders(notify, io) {
   async function planTool(order, definition, tool) {
     const known = own(order.hook)?.tools[tool]
     const remove = order.action === 'delete' || (order.action === 'set' && !order.tools.includes(tool))
-    const plan = { tool, file: null, before: known ? linesOf(known.entries) : null, after: null, reason: null, known, next: undefined }
+    const plan = { tool, file: null, before: known ? linesOf(known.entries) : null, after: null, reason: null, known, next: undefined,
+      // forget: nothing of ours is left to remove. replaced: the lists of the checks of an earlier
+      // pairing that go, null for one that cannot be read.
+      forget: false, replaced: [] }
     try {
       if (!definition || (order.action !== 'set' && !known)) throw Error('failed')
+      if (own(order.hook) && own(order.hook).recipe !== definition.recipe) throw Error('failed')
       const target = await read(tool).catch((e) => {
         plan.file = e.file ?? null
         // Without the app there is nothing left to remove.
@@ -360,6 +415,7 @@ export function hookOrders(notify, io) {
           throw Error('exists')
       }
       if (remove) {
+        plan.forget = !!target && known.on && !known.entries.some((e) => locate({ [e.event]: groups(e.event) }, e) >= 0)
         for (const e of target ? known.entries : []) {
           // An entry edited by hand is no longer ours and stays.
           if (known.on) take(e, true)
@@ -382,7 +438,21 @@ export function hookOrders(notify, io) {
           return put(e.event, slot(e) ? e.index : null, e.group)
         })
       } else {
-        const wanted = await groupsFor(tool, definition, io)
+        const wanted = await groupsFor(tool, definition, io, order.hook)
+        // A hook that stays off takes no check away.
+        if (isGuard(definition.recipe) && known?.on !== false) {
+          const { event } = wanted[0]
+          const mine = hooks.flatMap((h) => (h.tools[tool]?.on ? h.tools[tool].entries : [])).map((e) => (e.event === event ? locate({ [event]: groups(event) }, e) : -1))
+          // From the end, so that the places before stay
+          for (let i = groups(event).length - 1; i >= 0; i--) {
+            const group = groups(event)[i]
+            const old = group.hooks.filter((h) => markOf(h)?.kind === definition.recipe)
+            const rest = group.hooks.filter((h) => !old.includes(h))
+            if (mine.includes(i) || !old.length) continue
+            plan.text = edit(plan.text, event, i, rest.length ? { ...group, hooks: rest } : null, tool, true)
+            plan.replaced.unshift(...old.map(listOf))
+          }
+        }
         const before = (event) => known?.entries.find((e) => e.event === event)
         if (known && !known.on) {
           plan.next = { on: false, command: definition.command, entries: wanted.map((g) => ({ ...g, index: before(g.event)?.index ?? null })) }
@@ -406,10 +476,19 @@ export function hookOrders(notify, io) {
   function definitionOf(order) {
     const known = own(order.hook)
     if (order.action !== 'set') return known ?? null
-    const { recipe, moments: at, filter } = order
+    const { recipe, moments: at, filter, rules = null } = order
     const command = order.command ?? (recipe === 'command' ? known?.command : null) ?? null
-    const definition = { recipe, moments: at, filter, command }
+    const definition = { recipe, moments: at, filter, command, rules, version: isGuard(recipe) ? version : null }
     return validDefinition(definition) ? definition : null
+  }
+  /**
+   * The rules that stop the agent now in the apps this order can change. After a set that worked in
+   * one app only, the lists differ. If the hook is on in none of them, all their lists count.
+   */
+  function standingRules(tools, rules) {
+    const open = tools.filter((t) => t.known && !t.reason)
+    const on = open.filter((t) => t.known.on && !t.forget)
+    return rules && [...new Set([on, open].find((list) => list.length)?.flatMap((t) => t.known.old?.rules ?? rules) ?? rules)]
   }
   async function planOrder(order) {
     const definition = definitionOf(order)
@@ -417,9 +496,11 @@ export function hookOrders(notify, io) {
     const names = toolNames.filter((t) => order.tools.includes(t) || others.includes(t))
     const tools = []
     for (const tool of names) tools.push(await planTool(order, definition, tool))
-    const hash = sha(JSON.stringify([order.id, order.action, definition,
+    const standing = standingRules(tools, own(order.hook)?.rules ?? null)
+    const covered = order.action === 'set' && definition?.recipe === 'protect' ? everywhere(definition.rules, io.places()) : []
+    const hash = sha(JSON.stringify([order.id, order.action, definition, covered, standing,
       tools.map((t) => [t.tool, t.file, t.reason, t.text ?? null, t.after, t.target?.bytes ? sha(t.target.bytes) : null])]))
-    return { order, definition, tools, hash }
+    return { order, definition, tools, hash, asks: needsYes(order), everywhere: covered, standing }
   }
 
   // -- Dialog
@@ -427,24 +508,40 @@ export function hookOrders(notify, io) {
   function show(plan, state, stale = false) {
     const { order, definition, tools, hash } = plan
     const known = plan.known
+    const { action } = order
+    const { recipe } = definition ?? {}
+    // What the order brings, or what it takes away
+    const rules = (action === 'set' ? definition?.rules : plan.standing) ?? null
+    // What still can go through. The others stay as they are.
+    const open = tools.filter((t) => !t.reason)
+    const replaced = open.flatMap((t) => t.replaced)
     const { program, file } = definition?.command ? io.shorten(definition.command) : {}
     const path = definition?.command && wordsOf(definition.command)[0].split(/[\\/]/).at(-1)
     notify({
-      type: 'hook', id: order.id, change: !!known, name: file ?? program ?? path ?? null,
+      type: 'hook', id: order.id, action, recipe: recipe ?? null, change: !!known, name: file ?? program ?? path ?? null, rules,
       moments: definition?.moments ?? [], filter: definition?.filter ?? 'any', state, stale, hash,
-      before: known ? { moments: known.moments, filter: known.filter } : null,
+      before: known ? { moments: known.moments, filter: known.filter, rules: plan.standing } : null,
+      always: recipe === 'protect' && action === 'set' ? ['own-hooks.json', 'hook-runs'] : null,
+      everywhere: plan.everywhere, replaces: replaced.length > 0,
+      // What an old check still stops and the new list does not, and whether one of them could not be read
+      dropped: missing(replaced.flatMap((list) => list ?? []), rules ?? []), unread: replaced.includes(null),
+      renews: action === 'set' && isGuard(recipe) && known?.version < version && isDeepStrictEqual(plan.standing, rules) && !replaced.length,
+      forget: action === 'delete' && open.length > 0 && open.every((t) => t.forget),
       targets: tools.map((t) => ({ tool: t.tool, file: t.file, before: t.before, after: t.after, ok: t.ok ?? (t.reason ? false : null), reason: t.reason,
-        // Turned off in this app, and it stays so
-        off: t.next?.on === false }))
+        // on: the hook runs in this app until now. off: it is turned off there afterwards.
+        on: t.known?.on === true, off: t.next?.on === false, forget: t.forget }))
     })
   }
   function ask(plan, stale = false) {
+    // Its hook went away in the meantime. The next heartbeat reports that.
+    if (!plan.asks) return dismiss(plan.order.id)
     const known = own(plan.order.hook)
-    // An app that still has the old entry is the reason to ask again, so its moment is the one before.
-    plan.known = known && (plan.tools.find((t) => t.known?.old)?.known.old ?? { moments: known.moments, filter: known.filter })
+    // An app that still has the old entry is the reason to ask again, so its state is the one before.
+    plan.known = known && (plan.tools.find((t) => t.known?.old)?.known.old ?? stateOf(known))
     prompts.set(plan.order.id, plan)
     show(plan, 'ask', stale)
   }
+  const stateOf = ({ moments, filter, rules, version }) => ({ moments, filter, rules, version })
   function dismiss(id) {
     if (prompts.delete(id)) notify({ type: 'hookEnd', id })
   }
@@ -480,7 +577,7 @@ export function hookOrders(notify, io) {
       if (definition)
         for (const { tool } of tools) {
           const use = entry.tools[tool]
-          if (use && !done.some((t) => t.tool === tool)) entry.tools[tool] = { ...use, old: use.old ?? { moments: before.moments, filter: before.filter } }
+          if (use && !done.some((t) => t.tool === tool)) entry.tools[tool] = { ...use, old: use.old ?? stateOf(before) }
         }
       const at = hooks.findIndex((h) => h.hook === hook)
       hooks = hooks.toSpliced(at < 0 ? hooks.length : at, at < 0 ? 0 : 1, ...(Object.keys(entry.tools).length ? [entry] : []))
@@ -503,9 +600,8 @@ export function hookOrders(notify, io) {
   }
   async function write(plan, stopped) {
     const { order, definition, tools } = plan
-    const { recipe, moments: at, filter, command } = definition ?? {}
     pending = {
-      id: order.id, hook: order.hook, definition: order.action === 'set' && definition ? { recipe, moments: at, filter, command } : null,
+      id: order.id, hook: order.hook, definition: order.action === 'set' ? definition : null,
       tools: tools.map(({ tool, known, next, reason }) => ({ tool, known, next, reason }))
     }
     // Without the record nobody could later tell that an entry is ours.
@@ -540,7 +636,7 @@ export function hookOrders(notify, io) {
     if (!pending || !(await finish())) return
     const plan = writing
     await publish()
-    if (plan?.order.action === 'set') show(plan, plan.tools.every((t) => t.ok) ? 'done' : 'failed')
+    if (plan?.asks) show(plan, plan.tools.every((t) => t.ok) ? 'done' : 'failed')
   }
   /** Nothing is written before the server said that the order still stands. */
   async function execute(plan) {
@@ -614,7 +710,7 @@ export function hookOrders(notify, io) {
       if (order.state === 'running') {
         // Its yes belongs to an earlier run, or the confirmation was lost before anything was written.
         const lost = uncertain.delete(id)
-        if (lost && order.action !== 'set') wrote = (await execute(await planOrder(order))) !== 'offline' || wrote
+        if (lost && !needsYes(order)) wrote = (await execute(await planOrder(order))) !== 'offline' || wrote
         else if (lost || first) {
           interrupted(order)
           await save().catch(() => {})
@@ -626,7 +722,7 @@ export function hookOrders(notify, io) {
       const plan = await planOrder(order)
       // The plan takes a moment, and an answer in the dialog does not wait for it.
       if (finished.has(id) || !io.accept()) continue
-      if (order.action === 'set' && plan.tools.some((t) => !t.reason)) ask(plan)
+      if (plan.asks && plan.tools.some((t) => !t.reason)) ask(plan)
       else wrote = (await execute(plan)) !== 'offline' || wrote
     }
     if (wrote) await renew()
@@ -710,15 +806,21 @@ export function hookOrders(notify, io) {
       if (message?.action === 'hookDeny') return enqueue(() => decline(message.id))
       if (message?.action === 'hookNotMe') return notMe(message.id)
     },
-    /** State of the own hooks in the files as they are now, and a way to recognize their entries */
-    async view() {
+    /** The own hook that gave notice, or undefined */
+    noticed: (tool) => hooks.find((h) => h.recipe === 'notify' && h.tools[tool]?.on)?.hook,
+    /**
+     * State of the own hooks in the files as they are now, and a way to recognize their entries.
+     * `guarded`: the server knows protection hooks. An older one would refuse a list with them.
+     */
+    async view(guarded = false) {
       if (!(await ready())) throw Error('locked')
       const files = await readFiles()
       // While something is being written, a new entry would look like a foreign one.
       if (pending) throw Error('locked')
       if (track(files)) void enqueue(save)
-      const [mine, now] = [hooks, places]
-      const stateOf = (file, use) => {
+      const now = places
+      const mine = guarded ? hooks : hooks.filter((h) => !isGuard(h.recipe))
+      const useOf = (file, use) => {
         // Nobody edited an entry whose app is gone.
         if (file?.missing) return 'missing'
         // A file that cannot be read right now says nothing about the entry.
@@ -726,14 +828,20 @@ export function hookOrders(notify, io) {
         return use.old ? 'old' : use.on ? 'on' : 'off'
       }
       const short = (command) => (command === null ? { program: 'node', file: null, more: true } : io.shorten(command))
+      // An own command from before the journal has no second handler.
+      const records = (h, use) => h.recipe !== 'command' || use.entries.every((e) => e.group.hooks.length > 1)
       return {
         managed: mine.map((h) => ({
           hook: h.hook, recipe: h.recipe, moments: h.moments, filter: h.filter, ...short(h.command),
-          tools: Object.entries(h.tools).map(([tool, use]) => ({ tool, state: stateOf(files[tool], use) }))
+          ...(guarded ? { rules: h.rules ?? null, version: h.version ?? null } : {}),
+          tools: Object.entries(h.tools).map(([tool, use]) => ({ tool, state: useOf(files[tool], use), ...(guarded ? { records: records(h, use) } : {}) }))
         })),
+        /** Own entries stand in the file of this app and should run. */
+        runsIn: (tool) => hooks.some((h) => h.tools[tool]?.on && files[tool] && !files[tool].missing && isIn(files[tool], h.tools[tool])),
         /**
          * The own hook behind one handler of a file. For an entry changed by hand it is the one that
          * was there before, without the short form, because the content is no longer ours.
+         * `note`: this handler is only the second one of an own command.
          */
         ownerOf(tool, event, index, at, command) {
           const hook = files[tool] && now[tool + ' ' + event]?.[index]?.hook
@@ -741,10 +849,13 @@ export function hookOrders(notify, io) {
           const { hooks: handlers } = files[tool].hooks[event][index]
           // Codex may still name what it read before.
           if ((handlers?.[at]?.command ?? null) !== (command ?? null)) return null
-          const use = mine.find((h) => h.hook === hook).tools[tool]
-          const [ours] = use.entries.find((e) => e.event === event).group.hooks
+          const use = mine.find((h) => h.hook === hook)?.tools[tool]
+          if (!use) return null
+          const [ours, note] = use.entries.find((e) => e.event === event).group.hooks
           if (isDeepStrictEqual(handlers[at], ours)) return { hook, ...short(use.command) }
-          return handlers.length === 1 ? { hook } : null
+          if (note && isDeepStrictEqual(handlers[at], note)) return { hook, note: true }
+          const edited = at === 0 && handlers.length <= (note ? 2 : 1) && !handlers.some((h) => isDeepStrictEqual(h, ours))
+          return edited ? { hook } : null
         }
       }
     },

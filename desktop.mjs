@@ -1,10 +1,12 @@
 import { installer } from './mcp-setup.mjs'
 import { noticeServer } from './hook-orders.mjs'
+import { dropRuns, runsDir } from './hook-runs.mjs'
 import { hookView } from './hooks.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
 import { browserRequest, discover, pairingToken, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
@@ -194,6 +196,7 @@ async function main() {
         if(msg.action==='hookNotMe')wake?.()
         return
       }
+      if(msg.action==='noticed'){desktop?.hooks?.noticed(msg);return}
       if(msg.action==='adminOpen'){void admin?.open();return}
       if(msg.action==='adminClose'){admin?.close();return}
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
@@ -207,6 +210,8 @@ async function main() {
       try {
         const saved=await restorePairing(previous?.anchor)
         if(saved){config=syncedSetup(saved,previous);break}
+        // Nobody sees the runs of hooks that stayed behind.
+        await dropRuns(runsDir(homedir())).catch(()=>{})
         if(stopping) return
         notify({type:retry?'expired':'welcome'})
         while(!clicked && !stopping)await wait(60000)
@@ -240,7 +245,7 @@ async function main() {
     saveSetup(file,config)
     desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
     desktop.installer=installer(config,notify)
-    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify)
+    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify,{lang:process.argv[2]==='de'?'de':'en'})
     await desktop.hooks.load()
     desktop.admin=admin
     desktop.wait=wait

@@ -1,13 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { codexHooks, cronCadence, hookView, nextStart, readHooks, rruleCadence, shorten, tomlStrings } from './hooks.mjs'
+import { guardCode } from './hook-guard.mjs'
+import { runsDir } from './hook-runs.mjs'
+import { codexHooks, cronCadence, hookView, listCodex, nextStart, readHooks, rruleCadence, shorten, tomlStrings } from './hooks.mjs'
 
 const secret = 'sk-GEHEIM-4711'
 const sign = value => createHash('sha256').update('test' + JSON.stringify(value)).digest('hex').slice(0, 32)
@@ -292,10 +294,136 @@ test('An entry changed by hand names its hook and shows what stands there now', 
   mkdirSync(join(p.home, '.codex'))
   const asked = []
   const own = { managed: [], ownerOf: (...at) => (asked.push(at), at[3] ? { hook } : null) }
-  const codex = async () => [{ errors: [], warnings: [], hooks: [{ key: 'C:\\x\\hooks.json:stop:2:1', eventName: 'stop', handlerType: 'command', matcher: null, command: 'node b.mjs', source: 'user', enabled: true, trustStatus: 'modified' }] }]
+  const codex = async () => [{ cwd: join(p.home, '.codex'), errors: [], warnings: [], hooks: [{ key: 'C:\\x\\hooks.json:stop:2:1', eventName: 'stop', handlerType: 'command', matcher: null, command: 'node b.mjs', source: 'user', enabled: true, trustStatus: 'modified' }] }]
   const { hooks } = await p.read({ own, codex })
   assert.deepEqual(asked, [['claude', 'Stop', 0, 0, 'node a.mjs'], ['claude', 'Stop', 0, 1, 'node neu.mjs --x'], ['codex', 'Stop', 2, 1, 'node b.mjs']])
   assert.deepEqual(hooks.map(h => [h.file, h.more, h.hook]), [['a.mjs', false, null], ['neu.mjs', true, hook], ['b.mjs', false, hook]])
+})
+
+/** What the orders tell about own hooks, for a server that knows protection hooks */
+const guarded = (more = {}) => ({ guarded: true, managed: [], ownerOf: () => null, runsIn: () => false, ...more })
+
+test('Claude Code: a file it leaves out as a whole is told apart from one that cannot be read', async t => {
+  const p = profile(t)
+  const own = guarded()
+  const skipped = async () => {
+    const { tools: [claude] } = await p.read({ own })
+    return [claude.skipped, claude.unreadable.length > 0]
+  }
+  const good = { type: 'command', command: 'a.cmd' }
+  for (const [text, expected] of [
+    ['{', [true, true]], ['{"hooks":{}} // x', [true, true]], ['', [false, true]], ['{}', [false, false]], ['{"hooks":[]}', [false, true]],
+    [{ hooks: { PreToolUse: [{ matcher: 5, hooks: [good] }] } }, [true, false]],
+    [{ hooks: { PermissionRequest: [{ hooks: [{ ...good, timeout: 0 }] }] } }, [true, false]],
+    // In other lists only the entry itself is lost.
+    [{ hooks: { Stop: [{ hooks: [{ ...good, timeout: 0 }] }] } }, [false, false]],
+    [{ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [good] }] } }, [false, false]]
+  ]) {
+    p.write('.claude/settings.json', text)
+    assert.deepEqual(await skipped(), expected, JSON.stringify(text))
+  }
+  // A project cannot drop the file of the user.
+  p.write('projekt/.claude/settings.json', '{')
+  assert.deepEqual(await skipped(), [false, true])
+  // An older server gets neither field.
+  assert.deepEqual(Object.keys((await p.read()).tools[0]), ['tool', 'off', 'unreadable', 'schedulesUnreadable'])
+})
+
+test('Claude Code: projects that switch all hooks off are named', async t => {
+  const p = profile(t)
+  const offIn = async () => (await p.read({ own: guarded() })).tools[0].offIn
+  p.write('.claude/settings.json', {})
+  assert.deepEqual(await offIn(), [])
+  p.write('projekt/.claude/settings.json', { disableAllHooks: true })
+  assert.deepEqual(await offIn(), [p.place.id])
+  p.write('projekt/.claude/settings.local.json', { disableAllHooks: false })
+  assert.deepEqual(await offIn(), [])
+  // Off for the user is not off in the project.
+  p.write('.claude/settings.json', { disableAllHooks: true })
+  rmSync(join(p.home, 'projekt', '.claude'), { recursive: true })
+  const { tools: [claude] } = await p.read({ own: guarded() })
+  assert.deepEqual([claude.off, claude.offIn], [true, []])
+})
+
+test('Codex: a dropped file and hooks that are switched off as a whole', () => {
+  const place = { id: randomUUID(), folder: join(tmpdir(), 'Projekt') }
+  const user = join(tmpdir(), 'u')
+  const file = join(user, 'hooks.json')
+  const own = guarded({ runsIn: tool => tool === 'codex' })
+  const of = (entry, more = own) => {
+    const { off, skipped, unreadable } = codexHooks([{ cwd: user, hooks: [], errors: [], warnings: [], ...entry }], [place], sign, user, more)
+    return [off, skipped, unreadable.length > 0]
+  }
+  for (const verb of ['read', 'parse']) {
+    assert.deepEqual(of({ warnings: [`failed to ${verb} hooks config ${file}: x`] }), [false, true, true])
+    assert.deepEqual(of({ warnings: [`failed to ${verb} hooks config ${join(place.folder, '.codex', 'hooks.json')}: x`] }), [true, false, true])
+  }
+  // The other entries still run.
+  assert.deepEqual(of({ warnings: [`invalid matcher "[" in ${file}: x`] }), [false, false, true])
+  // It lists nothing although own entries are in the file.
+  assert.deepEqual(of({}), [true, false, false])
+  assert.deepEqual(of({}, guarded()), [false, false, false])
+  // Without the answer for the user nothing is known.
+  for (const entries of [[], [{ cwd: place.folder, hooks: [], errors: [], warnings: [] }]]) {
+    const { off, offIn, unreadable } = codexHooks(entries, [place], sign, user, own)
+    assert.deepEqual([off, offIn, unreadable], [false, [], [{ source: 'user', place: null }]])
+  }
+  const listed = { key: file + ':stop:0:0', eventName: 'stop', handlerType: 'command', matcher: null, command: 'node b.mjs', source: 'user', enabled: true, trustStatus: 'trusted' }
+  assert.deepEqual(of({ hooks: [listed] }), [false, false, false])
+})
+
+test('Codex: projects that switch all hooks off are named, the only connected one as well', () => {
+  const user = join(tmpdir(), 'u', '.codex')
+  const [a, b] = ['A', 'B'].map(name => ({ id: randomUUID(), folder: join(tmpdir(), name) }))
+  const mine = { key: join(user, 'hooks.json') + ':stop:0:0', eventName: 'stop', handlerType: 'command', matcher: null, command: 'node b.mjs', source: 'user', enabled: true, trustStatus: 'trusted' }
+  const inA = { ...mine, key: 'a', source: 'project', sourcePath: join(a.folder, '.codex', 'hooks.json') }
+  const answer = (cwd, hooks, more = {}) => ({ cwd, hooks, errors: [], warnings: [], ...more })
+  const own = guarded({ runsIn: tool => tool === 'codex' })
+  const of = (entries, places = [a, b]) => {
+    const { off, offIn, hooks } = codexHooks(entries, places, sign, user, own)
+    return [off, offIn, hooks.length]
+  }
+  const on = answer(user, [mine])
+  assert.deepEqual(of([on, answer(a.folder, []), answer(b.folder, [mine])]), [false, [a.id], 1])
+  assert.deepEqual(of([on, answer(a.folder, [])], [a]), [false, [a.id], 1])
+  assert.deepEqual(of([on, answer(a.folder.toUpperCase() + '\\', [inA])], [a]), [false, [a.id], 2])
+  assert.deepEqual(of([on, answer(a.folder, [mine, inA]), answer(b.folder, [mine])]), [false, [], 2])
+  // No chat starts with a broken config, and a file that was in use proves nothing.
+  assert.deepEqual(of([on, answer(a.folder, [], { errors: [{ path: a.folder, message: 'x' }] }),
+    answer(b.folder, [], { warnings: ['failed to read hooks config ' + join(user, 'hooks.json') + ': x'] })]), [false, [], 1])
+  // Off for the user is not off in the project, and a project can switch them on for itself.
+  assert.deepEqual(of([answer(user, []), answer(a.folder, []), answer(b.folder, [mine])]), [true, [], 1])
+})
+
+test('Codex is asked for its own folder as well, and always closed again', async () => {
+  const asked = []
+  let closed = 0
+  const before = process.env.CODEX_HOME
+  process.env.CODEX_HOME = join(tmpdir(), 'u', '.codex')
+  try {
+    const connect = async cwd => ({ hooks: async cwds => (asked.push([cwd, ...cwds]), ['x']), close: () => closed++ })
+    assert.deepEqual(await listCodex([{ folder: 'A' }, { folder: 'B' }], undefined, connect), ['x'])
+  } finally {
+    if (before === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = before
+  }
+  assert.deepEqual([asked, closed], [[['A', join(tmpdir(), 'u', '.codex'), 'A', 'B']], 1])
+})
+
+test('A check that no record knows is named, one of our own or in a project is not', async t => {
+  const p = profile(t)
+  const code = recipe => guardCode({ tool: 'claude', hook: randomUUID(), recipe, rules: ['x'], also: [], lang: 'de' })
+  const h = recipe => ({ type: 'command', command: 'node', args: ['-e', code(recipe)], timeout: 10 })
+  const list = { PreToolUse: [{ hooks: [h('protect'), h('block'), { type: 'command', command: 'a.cmd' }] }] }
+  p.write('.claude/settings.json', { hooks: list })
+  p.write('projekt/.claude/settings.json', { hooks: list })
+  const guards = async own => (await p.read({ own })).hooks.map(x => x.guard)
+  assert.deepEqual(await guards(guarded()), ['protect', 'block', null, null, null, null])
+  assert.deepEqual(await guards(guarded({ ownerOf: (...a) => (a[3] ? null : { hook: randomUUID() }) })), [null, 'block', null, null, null, null])
+  assert.ok((await guards({ ...guarded(), guarded: false })).every(g => g === undefined))
+  // The note of an own command is not a hook of its own.
+  const noted = await p.read({ own: guarded({ ownerOf: (...a) => (a[3] === 1 ? { hook: randomUUID(), note: true } : null) }) })
+  assert.equal(noted.hooks.length, 5)
 })
 
 test('Schedules of both apps, with an open and a closed database', async t => {
@@ -529,4 +657,110 @@ test('Switching off or quitting ends a reading at once and sends nothing', async
     await reading
     assert.deepEqual(v.sent, [])
   }
+})
+
+// ---- Runs
+
+test('The journal exists only while the hooks are shown', async t => {
+  const v = view(t)
+  const dir = runsDir(v.home)
+  // Left behind by an earlier time
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, '3.log'), 'x')
+  await v.hooks.load()
+  assert.ok(!existsSync(dir))
+  await v.hooks.set({ show: true })
+  assert.equal(readdirSync(dir).length, 9)
+  rmSync(dir, { recursive: true })
+  await v.hooks.ready()
+  assert.ok(!existsSync(dir))
+  // Somebody deleted it. A minute later it is there again.
+  v.io.now += 60_000
+  await v.hooks.ready()
+  assert.equal(readdirSync(dir).length, 9)
+  const again = v.open()
+  await again.load()
+  assert.equal(readdirSync(dir).length, 9)
+  await again.set({ show: false })
+  assert.ok(!existsSync(dir))
+})
+
+test('Disconnecting deletes the journal for good, quitting keeps it', async t => {
+  const v = view(t)
+  const dir = runsDir(v.home)
+  await v.hooks.set({ show: true })
+  v.hooks.close()
+  assert.equal(readdirSync(dir).length, 9)
+  const next = v.open()
+  await next.load()
+  await next.disconnected()
+  assert.ok(!existsSync(dir))
+  // The dialog may still be open.
+  v.io.now += 60_000
+  await next.ready()
+  await next.set({ show: true })
+  assert.ok(!existsSync(dir))
+})
+
+test('Switches that cannot be read delete no journal', async t => {
+  const v = view(t)
+  await v.hooks.set({ show: true })
+  const dir = runsDir(v.home)
+  const { readFile } = fs
+  t.after(() => { fs.readFile = readFile; syncBuiltinESMExports() })
+  fs.readFile = async (file, ...rest) => (file === v.file ? Promise.reject(Object.assign(Error('busy'), { code: 'EBUSY' })) : readFile(file, ...rest))
+  syncBuiltinESMExports()
+  const next = v.open()
+  await next.load()
+  assert.equal(readdirSync(dir).length, 9)
+})
+
+test('Runs reach only a server that knows them, stops at once and passes with the regular report', async t => {
+  const start = Date.now()
+  const at = (minutes) => start + minutes * 60_000
+  const v = view(t, { read: readHooks, list: async () => [] })
+  mkdirSync(join(v.home, 'c'))
+  v.env.CLAUDE_CONFIG_DIR = join(v.home, 'c')
+  v.env.CODEX_HOME = join(v.home, 'x')
+  v.io.now = start
+  await v.hooks.set({ show: true, accept: true })
+  const answer = m => v.hooks.answer(m)
+  const settled = () => answer({ action: 'hookDeny', id: randomUUID() })
+  const hook = randomUUID(), message = randomUUID()
+  const orders = [
+    { id: randomUUID(), hook, action: 'set', state: 'waiting', tools: ['claude'], recipe: 'protect', moments: ['before'], filter: 'edit', command: null, rules: ['.env'] },
+    { id: randomUUID(), hook: message, action: 'set', state: 'waiting', tools: ['claude'], recipe: 'notify', moments: ['permission', 'done'], filter: 'any', command: null, rules: null }]
+  v.hooks.offer(orders, true, true)
+  await settled()
+  for (const o of orders) await answer({ action: 'hookAllow', id: o.id, hash: v.events.findLast(e => e.type === 'hook' && e.id === o.id).hash })
+  const noted = (minutes, result, more = '') => appendFileSync(join(runsDir(v.home), Math.floor(at(minutes) / 864e5) % 9 + '.log'), `${at(minutes)} ${hook} claude before ${result}${more}\n`)
+  const round = async minutes => {
+    v.io.now = at(minutes)
+    const count = v.sent.length
+    await v.hooks.sync()
+    return v.sent.slice(count).filter(Boolean).at(-1)
+  }
+  let report = await round(5)
+  assert.deepEqual([report.guards, report.runs, report.runsCut, report.managed.length], [1, [], false, 2])
+  noted(5.5, 'passed')
+  assert.equal(await round(6.1), undefined)
+  noted(6.2, 'stopped')
+  noted(6.3, 'stopped', ' C:\\geheim\\.env')
+  report = await round(7.2)
+  assert.deepEqual(report.runs.map(r => [r.hook, r.result, r.count]), [[hook, 'stopped', 1], [hook, 'passed', 1]])
+  assert.ok(!JSON.stringify(report).includes('geheim'))
+  noted(7.3, 'passed')
+  assert.equal(await round(8.3), undefined)
+  assert.equal((await round(10.3)).runs.find(r => r.result === 'passed').count, 2)
+  // The app has shown a message. Without a hook for it, or for another moment, there is no run.
+  v.hooks.noticed({ tool: 'claude', moment: 'done' })
+  v.hooks.noticed({ tool: 'codex', moment: 'done' })
+  v.hooks.noticed({ tool: 'claude', moment: 'start' })
+  assert.deepEqual((await round(13.4)).runs.filter(r => r.hook === message).map(r => [r.tool, r.moment, r.result, r.count]), [['claude', 'done', 'done', 1]])
+  // An older server
+  v.hooks.offer([], true, false)
+  report = await round(16.5)
+  assert.ok(!('guards' in report) && !('runs' in report) && !('runsCut' in report))
+  assert.deepEqual(report.managed.map(m => m.recipe), ['notify'])
+  assert.ok(!('rules' in report.managed[0]))
 })

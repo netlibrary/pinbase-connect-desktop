@@ -12,11 +12,26 @@ The paired worker receives time-limited requests through the regular device poll
 
 ## Hook lists
 
-`hooks.mjs` reads the lists only while **Show hooks** is on. Both switches of the dialog are stored in the app's data folder and belong to one pairing. A new pairing starts with them off. Every heartbeat carries their state, and the server drops the last list when **Show hooks** is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command. While the file with the switches is in use by another program, nothing is saved and the heartbeat does not say that they are off, because the server would drop the list and end waiting orders. The file is read again before every heartbeat.
+`hooks.mjs` reads the lists only while **Show hooks** is on. Both switches of the dialog are stored in the app's data folder and belong to one pairing. A new pairing starts with them off. Every heartbeat carries their state, and the server drops the last list when **Show hooks** is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. It answers for each folder on its own, and where hooks are switched off it lists nothing and says nothing about it. The worker therefore also asks for the Codex folder itself, outside the projects. If own entries are in the file but not listed there, all hooks are off (`off`). If they are only missing for a connected project, its `.codex/config.toml` switches them off (`offIn`). IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command. While the file with the switches is in use by another program, nothing is saved and the heartbeat does not say that they are off, because the server would drop the list and end waiting orders. The file is read again before every heartbeat.
+
+### Runs
+
+`hook-runs.mjs` keeps the journal in `%USERPROFILE%\.pinbase\hook-runs`, not in AppData, because a packaged app sees its own copy of that folder. There are nine files, one per UTC day: seven full days reach back into an eighth, and the file of tomorrow is empty. One line is `time id tool moment result` and never holds a path, a command or a rule. Only the worker creates the folder, and only while **Show hooks** is on. It deletes the folder when that is switched off, as soon as the server no longer knows the pairing, and at a start without a pairing. Quitting keeps it. The hooks append to files that exist. The worker only empties the file of tomorrow.
+
+| Hook | Who writes | Result |
+| --- | --- | --- |
+| Protection hooks | the check itself | `stopped`, `passed`, `error` |
+| Own commands | a second handler beside the command | `started` |
+| Notice | the worker, after the app sent `noticed` | `done` |
+| Schedules | the worker, for each new last start | `started` |
+
+The journal is a report, not a proof: every program of this user can write to it. A line in any other form is ignored. The list carries at most 100 rows of the last seven days. `stopped` and `error` stay single, the others are counted per day. Errors beyond the newest 40 are counted per day as well. If more than 100 rows are left, errors go in first, then the last row of every hook, tool and moment, then stops, then the rest. New rows of `stopped` and `error` go out with the next round, the rest with the regular list.
+
+The new fields, protection hooks and runs are sent only if the server answered with `hookGuards: true`. An older server would refuse the whole list.
 
 ## Hook orders
 
-A second switch, **Accept hooks from Pinbase**, lets the server send orders. It needs **Show hooks** and is stored with the same pairing. Orders arrive with the heartbeat and wait in their own queue. `off`, `on` and `delete` carry only IDs and run directly. A `set` order opens `HookDialog` and is written only after a yes there. The yes sends back the hash of what was shown: order, commands and file content. If anything differs by then, the dialog shows the new state and asks again. The server must accept `begin` before a file is touched.
+A second switch, **Accept hooks from Pinbase**, lets the server send orders. It needs **Show hooks** and is stored with the same pairing. Orders arrive with the heartbeat and wait in their own queue. `off`, `on` and `delete` carry only IDs and run directly. A `set` order opens `HookDialog` and is written only after a yes there. So do `off` and `delete` of a protection hook. The record on this PC decides what is one, not the order. The yes sends back the hash of what was shown: order, commands and file content. If anything differs by then, the dialog shows the new state and asks again. The server must accept `begin` before a file is touched.
 
 One dialog is open at a time and every waiting order has a row in the tray menu. The dialog has no default button, its focus starts on the heading and Escape closes it. Closing sends nothing. For one second after its content changed, its buttons take no click, because that click may have been meant for something else. Commands are laid out in full and only the body scrolls. If it does not fit, the yes stays disabled until the body was scrolled to its end once, and a hint above the buttons says so. That does not apply to "Let me know", whose lines Pinbase Desktop writes itself. New content starts at its top again. A failed result keeps its window; the same order asks again only after it was closed.
 
@@ -28,7 +43,7 @@ A command is one line. U+0020 is its only blank, and all other whitespace, contr
 
 A program is written with its full path. A batch file or `cmd` starts through `cmd.exe --% /d /c "set NoDefaultCurrentDirectoryInExePath=1&…"`, because batch files often name their programs without a path and `cmd` would look for them in the open project first. The line reads the same in cmd, Windows PowerShell and PowerShell 7. Both apps append their own code on a new line, which `--%` does not reach. A path with `% ^ & !` is refused as `program`.
 
-`hook-file.mjs` replaces only the span of an own entry and leaves all other bytes as they are. `own-hooks.json` in the app's data folder holds the confirmed entries and belongs to one pairing. After a new pairing, older entries count as not from Pinbase. While the file is in use by another program, no order runs and no list is sent. A record with damaged content is renamed to `own-hooks.<time>.damaged.json`, and a new one starts. The full command stays in this record and in the two hook files. The hook list sends its short form.
+`hook-file.mjs` replaces only the span of an own entry and leaves all other bytes as they are. `own-hooks.json` in the app's data folder holds the confirmed entries and belongs to one pairing. After a new pairing, older entries count as not from Pinbase. If a new protection hook replaces such an old check, the worker reads the old list from its line without running it (`listOf` in `hook-guard.mjs`). `dropped` holds the rules that the new list does not contain, and the dialog shows them as no longer protected or stopped. With `unread`, the line was not exactly in the format of Pinbase, and the dialog says that it cannot tell. While the file is in use by another program, no order runs and no list is sent. A record with damaged content is renamed to `own-hooks.<time>.damaged.json`, and a new one starts. The full command stays in this record and in the two hook files. The hook list sends its short form.
 
 A hook file can be in use right after it was written, for example by a virus scanner. The worker then reads it again for two seconds. If that does not help, the order stays open in the record, its dialog keeps saying that it is being written, and no other order runs and no list is sent until a later heartbeat can read the file. That also holds after a restart.
 
@@ -82,3 +97,13 @@ Check the built EXE in Explorer at small and large icon sizes. Firefox on Window
 ## Release signing
 
 Use the Windows SDK SignTool on PATH and a trusted code signing certificate in the build user's personal Windows store. Select its public thumbprint with PINBASE_SIGNER_THUMBPRINT. The build signs and verifies the app, the embedded MSI and the final setup/update executable, in that order. Each requires a trusted signature and an RFC 3161 timestamp. A failed build never authorizes publishing files from dist. Verify the signed package on a clean Windows 11 system with Smart App Control enabled, including initial installation, tray launch and update. Never turn protection off for this test.
+
+### Protection hooks
+
+`hook-guard.mjs` builds the one-line check for **Protect files** and **Stop commands**, `hook-rules.mjs` holds the rules. The web and the server have copies of the rules, and `vectors.json` is the common test. The check starts with a mark such as `'pinbase protect 1'`. With it, an old check from an earlier pairing is found, reported and replaced when the same kind is set up again. An update of the app never changes an existing entry. New code is written only with the next `set`.
+
+Codex gets a line of at most 8,000 characters. If a list makes it longer, the order fails before a dialog opens. The dialog shows every rule and closes the full line behind **Technical details**, which does not have to be read before a yes.
+
+For Claude Code, the list says `skipped` if the user's settings are no valid JSON or if an entry under `PreToolUse` or `PermissionRequest` has a wrong shape. Claude Code then leaves out the whole file. An own order gives `damaged` in that case. For Codex, `skipped` follows its warning about the user's hook file. `off` means that own entries are in the file while Codex lists no hook of the user and gives no warning.
+
+Putting back an older version of the app is not supported. It would switch off and delete protection hooks without asking.

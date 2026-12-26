@@ -110,7 +110,7 @@ namespace Pinbase {
                 Func<int,string> text=i=>String.Join("|",((StackPanel)Field(orders[i],"body")).Children.OfType<TextBlock>().Select(b=>b.Text));
                 Func<int,bool> enabled=i=>((DockPanel)Field(orders[i],"buttons")).Children.OfType<Button>().All(b=>b.IsEnabled);
                 Func<string,string,string,bool,object> hook=(key,state,hash,stale)=>new {
-                    type="hook",id=key,change=false,name="check.mjs",moments=new[]{"activity"},filter="any",state=state,stale=stale,hash=hash,before=(object)null,
+                    type="hook",id=key,change=false,name="check.mjs",moments=new[]{"activity"},filter="any",state=state,stale=stale,hash=hash,before=(object)null,action="set",recipe="command",
                     targets=new[]{new {tool="claude",file=@"C:\Test\settings.json",before=(string)null,after="node check.mjs",ok=state=="done"?(object)true:null,reason=(string)null,off=false}}
                 };
                 send(hook("none","done","x",false));
@@ -205,20 +205,47 @@ namespace Pinbase {
                 Expect(orders.Count==0 && sent.Count==4,"and does not ask again");
                 sent.RemoveAt(3);
 
-                // Notices never take the balloon from a folder approval.
+                // Weakening a protection hook asks in the same way.
+                foreach(string action in new[]{"off","delete"}){
+                    send(new {type="hook",id="guard",action=action,recipe="protect",change=true,name=(string)null,rules=new[]{".env"},moments=new[]{"before"},filter="edit",state="ask",stale=false,hash="g1",
+                        before=new {moments=new[]{"before"},filter="edit",rules=new[]{".env"}},always=(object)null,everywhere=new string[0],replaces=false,renews=false,forget=false,
+                        targets=new[]{new {tool="claude",file=@"C:\Test\settings.json",before="node x",after=(string)null,ok=(object)null,reason=(string)null,on=true,off=false,forget=false}}});
+                    Expect(shown(0) && buttons.Count==1 && title(0).Contains("Claude Code") && title(0).Contains(Environment.MachineName),"asks where it is weakened");
+                    read();
+                    press(0,0);
+                    Expect(sent.Count==4 && (string)sent[3]["action"]=="hookAllow" && (string)sent[3]["hash"]=="g1","yes to "+action);
+                    sent.RemoveAt(3);
+                    send(new {type="hookEnd",id="guard"});
+                    settle();
+                    Expect(orders.Count==0,"gone after "+action);
+                }
+
+                // Before the switch is turned on, its window names everything that is sent.
+                var told=String.Join(" ",((StackPanel)((ScrollViewer)((DockPanel)((Window)Field(Field(app,"hooks"),"win")).Content).Children[1]).Content).Children.OfType<TextBlock>().Select(b=>b.Text));
+                Expect(told.Contains("wann Hooks aus Pinbase gelaufen sind und mit welchem Ergebnis") || told.Contains("when hooks from Pinbase ran and with which result"),"the note names runs and results");
+
+                // Notices never take the balloon from a folder approval. The worker hears only of those that were shown.
+                var balloons=type.GetField("balloon",Private);
+                var none=balloons.GetValue(app);
+                int balloon=0;
+                balloons.SetValue(app,(Func<Forms.NotifyIcon,bool>)(icon=>{balloon++;return true;}));
                 ask("gamma",60000);
                 approvalText=tray.BalloonTipText;
                 focused=null;
                 send(new {type="notice",tool="codex",moment="done"});
-                Expect(tray.BalloonTipText==approvalText,"approval keeps its balloon");
+                Expect(tray.BalloonTipText==approvalText && balloon==1 && sent.Count==3,"approval keeps its balloon");
                 click();
                 Expect(focused==prompts["gamma"],"approval still opens from its balloon");
                 send(new {type="cancel",request="gamma"});
                 send(new {type="notice",tool="codex",moment="done"});
                 string finished=tray.BalloonTipText;
                 Expect(tray.BalloonTipTitle=="Codex" && finished!=approvalText,"notice names the app");
+                Expect(sent.Count==4 && (string)sent[3]["action"]=="noticed" && (string)sent[3]["tool"]=="codex" && (string)sent[3]["moment"]=="done","a shown notice is told");
+                sent.RemoveAt(3);
+                balloons.SetValue(app,none);
                 send(new {type="notice",tool="claude",moment="permission"});
                 Expect(tray.BalloonTipTitle=="Claude Code" && tray.BalloonTipText!=finished,"notice tells what happened");
+                Expect(sent.Count==3,"without an icon nothing was shown");
                 focused=null;
                 click();
                 Expect(focused==null,"a notice opens nothing");
@@ -255,7 +282,7 @@ namespace Pinbase {
                 int before=sent.Count;
                 string tail=String.Join(" ",Enumerable.Repeat("--option=value",400));
                 Func<string,string,string,string,bool,object> full=(key,hash,claude,codex,change)=>new {
-                    type="hook",id=key,change=change,name="check.mjs",moments=new[]{"done"},filter="any",state="ask",stale=false,hash=hash,
+                    type="hook",id=key,change=change,name="check.mjs",moments=new[]{"done"},filter="any",state="ask",stale=false,hash=hash,action="set",recipe="command",
                     before=change?(object)new {moments=new[]{"done"},filter="any"}:null,
                     targets=new[]{"claude","codex"}.Select(t=>new {tool=t,file=@"C:\Test\"+t+".json",before=change?(t=="claude"?claude:codex)+" --old":null,
                         after=t=="claude"?claude:codex,ok=(object)null,reason=(string)null,off=false}).ToArray()
@@ -348,8 +375,51 @@ namespace Pinbase {
                     send(new {type="hookEnd",id="nine"});
                 }
 
+                // A list has to be read to its end. The technical part behind it does not count, open or closed.
+                Func<string,string,object> list=(key,action)=>new {type="hook",id=key,action=action,recipe="protect",change=action!="set",name=(string)null,
+                    rules=Enumerable.Range(1,120).Select(i=>"folder "+i+"/*.json").ToArray(),moments=new[]{"before"},filter="edit",state="ask",stale=false,hash="h16",
+                    before=action=="set"?null:(object)new {moments=new[]{"before"},filter="edit",rules=Enumerable.Range(1,120).Select(i=>"folder "+i+"/*.json").ToArray()},
+                    always=new[]{"x"},everywhere=new string[0],replaces=false,renews=false,forget=false,
+                    targets=new[]{new {tool="claude",file=@"C:\Test\settings.json",before=action=="set"?null:"node x "+tail,after="node x "+tail,ok=(object)null,reason=(string)null,on=action!="set",off=false,forget=false}}};
+                foreach(string action in new[]{"set","off"}){
+                    send(list("list",action));
+                    place();
+                    var details=(Expander)Field(orders[0],"details");
+                    Expect(!details.IsExpanded,"technical part starts closed");
+                    answer(false,"long list");
+                    details.IsExpanded=true;
+                    settle();
+                    answer(false,"opening the technical part reads nothing");
+                    double end=details.TranslatePoint(new Point(),(UIElement)Field(orders[0],"body")).Y+20;
+                    view().ScrollToVerticalOffset(end-view().ViewportHeight-30);
+                    settle();
+                    answer(false,"not quite at the end of the list");
+                    view().ScrollToVerticalOffset(end-view().ViewportHeight+1);
+                    settle();
+                    Expect(view().VerticalOffset<view().ScrollableHeight-100,"the technical part goes on below");
+                    answer(true,"list read");
+                    send(new {type="hookEnd",id="list"});
+                }
+
+                // An old check that is replaced: the rules that go stand above the new list, or the dialog says that it can't tell.
+                foreach(string recipe in new[]{"protect","block"})foreach(bool change in new[]{false,true})foreach(bool unread in new[]{false,true}){
+                    send(new {type="hook",id="again",action="set",recipe=recipe,change=change,name=(string)null,rules=new[]{"kept"},moments=new[]{"before"},filter="edit",state="ask",stale=false,hash="h17",
+                        before=change?(object)new {moments=new[]{"before"},filter="edit",rules=new[]{"kept","was/","OLD/"}}:null,always=(object)null,everywhere=new string[0],replaces=true,renews=false,forget=false,
+                        dropped=new[]{"old/","older/"},unread=unread,
+                        targets=new[]{new {tool="claude",file=@"C:\Test\settings.json",before=change?"node y":null,after="node x",ok=(object)null,reason=(string)null,on=change,off=false,forget=false}}});
+                    var parts=((StackPanel)Field(orders[0],"body")).Children.OfType<Border>().ToList();
+                    var lists=parts.Select(b=>b.Child).OfType<Grid>().Select(g=>String.Join(" ",g.Children.OfType<TextBlock>().Select(b=>b.Text).Where(x=>x!=""))).ToList();
+                    Expect(lists.Count==2 && lists[0]==(change?"- was/ - OLD/ - older/":"- old/ - older/") && lists[1].EndsWith("kept"),"names what the old check covered: "+String.Join(" | ",lists));
+                    var head=text(0);
+                    Expect(recipe=="protect"?head.Contains("Nicht mehr geschützt") || head.Contains("No longer protected"):head.Contains("Nicht mehr gestoppt") || head.Contains("No longer stopped"),"says that it goes");
+                    var warned=parts.Select(b=>b.Child).OfType<DockPanel>().SelectMany(p=>p.Children.OfType<TextBlock>()).Select(b=>b.Text).ToList();
+                    Expect(warned.Any(x=>x.Contains("Die alte Liste kann Pinbase nicht lesen.") || x.Contains("read the old list."))==unread,"says if the old list cannot be read");
+                    send(new {type="hookEnd",id="again"});
+                    settle();
+                }
+
                 // The ready-made hook runs a line from Pinbase Desktop itself, so it can be answered at once.
-                send(new {type="hook",id="ten",change=false,name=(string)null,moments=new[]{"permission","done"},filter="any",state="ask",stale=false,hash="h15",before=(object)null,
+                send(new {type="hook",id="ten",change=false,name=(string)null,action="set",recipe="notify",moments=new[]{"permission","done"},filter="any",state="ask",stale=false,hash="h15",before=(object)null,
                     targets=new[]{new {tool="claude",file="C:\\Test\\claude.json",before=(string)null,after="node.exe "+tail,ok=(object)null,reason=(string)null,off=false}}});
                 place();
                 Expect(view().ScrollableHeight>1,"it does not fit either");

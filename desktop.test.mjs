@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
@@ -98,6 +98,9 @@ test('The desktop opens the default browser and saves the pairing only after acc
     "  return Response.json({desktop:'windows',enabled:[]})",
     "}"
   ].join('\n'))
+  // Without a pairing nobody sees what the hooks noted.
+  const runs=join(dir,'.pinbase','hook-runs')
+  mkdirSync(runs,{recursive:true})
   const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
     env:{HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,SystemRoot:process.env.SystemRoot??''},
     stdio:['pipe','pipe','ignore'],windowsHide:true
@@ -110,7 +113,10 @@ test('The desktop opens the default browser and saves the pairing only after acc
     if(!line.startsWith('PBC '))continue
     const event=JSON.parse(line.slice(4))
     events.push(event.type)
-    if(event.type==='welcome')send('connect')
+    if(event.type==='welcome'){
+      assert.ok(!existsSync(runs))
+      send('connect')
+    }
     if(event.type==='browser'){
       const [,port,challenge]=new URL(event.url).hash.split('/')
       const r=await visit('http://127.0.0.1:'+port+'/pinbase/'+challenge+'/'+slot.id+'/'+'f'.repeat(64))
@@ -193,7 +199,43 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   assert.ok(took<3000,String(took))
   const saved=JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','hooks.json'),'utf8'))
   assert.deepEqual([saved.show,saved.accept],[true,false])
+  // Quitting keeps what the hooks noted.
+  assert.ok(existsSync(join(dir,'.pinbase','hook-runs')))
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
+})
+
+test('A computer disconnected in Pinbase leaves no journal behind', {timeout:14000}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connect-gone-'))
+  const stub=join(dir,'stub.mjs')
+  const slot={...place('gone'),folder:dir}
+  const runs=join(dir,'.pinbase','hook-runs')
+  await rememberPairing({anchor:slot.id,token:'a'.repeat(64)},join(dir,'.pinbase','connect'))
+  writeFileSync(stub,[
+    "import { homedir } from 'node:os'",
+    "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
+    "globalThis.fetch=async(_,options)=>{",
+    "  const report=JSON.parse(options.body)",
+    "  if(report.discover) return Response.json({places:["+JSON.stringify(slot)+"]})",
+    "  return report.hooks ? new Response(null,{status:401}) : Response.json({desktop:'windows',enabled:[]})",
+    "}"
+  ].join('\n'))
+  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
+    env:{HOME:dir,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,CLAUDE_CONFIG_DIR:join(dir,'claude'),CODEX_HOME:join(dir,'codex'),
+      SystemRoot:process.env.SystemRoot??''},
+    stdio:['pipe','pipe','ignore'],windowsHide:true
+  })
+  t.after(()=>{child.kill();rmSync(dir,{recursive:true,force:true})})
+  const done=once(child,'exit')
+  let shown=false
+  for await(const line of createInterface({input:child.stdout})){
+    if(!line.startsWith('PBC '))continue
+    const event=JSON.parse(line.slice(4))
+    if(event.type==='online') child.stdin.write(JSON.stringify({action:'hooksSave',show:true,accept:false})+'\n')
+    if(event.type==='hooks' && event.show) shown=existsSync(runs)
+  }
+  assert.equal((await done)[0],0)
+  assert.ok(shown)
+  assert.ok(!existsSync(runs))
 })
 
 test('No change after timeout, revocation, project or path switch, replaced grant or refusal',()=>{

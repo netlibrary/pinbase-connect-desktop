@@ -12,7 +12,8 @@ using System.Windows.Threading;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 
 namespace Pinbase {
-    // One order from Pinbase that adds or changes a hook on this PC. Nothing is written before a yes in here.
+    // One order from Pinbase that adds or changes a hook on this PC, or weakens one that protects something.
+    // Nothing is written before a yes in here.
     // Closing means later: the order keeps its row in the tray menu and nothing is sent.
     sealed class HookDialog:IDisposable {
         const string Green="#146C37",Red="#A62B2B",Amber="#885207",Ink=HooksDialog.Ink,Muted=HooksDialog.Muted;
@@ -30,6 +31,8 @@ namespace Pinbase {
         // The button that says yes. It waits until the whole question was in view.
         Button confirm;
         bool scrolled;
+        // Closed technical part at the end. A yes does not wait for it.
+        Expander details;
         // Runs while new content is too fresh for a click. Its buttons do nothing until then.
         readonly DispatcherTimer fresh=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromSeconds(1)};
         // The question that follows a failed result once that is closed
@@ -90,14 +93,20 @@ namespace Pinbase {
             fresh.Stop();fresh.Start();
             Update();
         }
-        // A command can be longer than the screen. Then its end has to be reached once before a yes.
+        // Where the part ends that has to be read. While the window is not laid out, that is never reached.
+        double ReadEnd(){
+            if(details==null)return body.DesiredSize.Height;
+            return details.IsArrangeValid && details.ActualHeight>0?details.TranslatePoint(new Point(),body).Y+body.Margin.Top:Double.PositiveInfinity;
+        }
+        // A question can be longer than the screen. Then its end has to be reached once before a yes.
         bool InView(){
             // The hint takes room that the body gets back without it. All sizes come from the same layout pass,
             // so showing or hiding the hint never changes the answer.
             double room=scroll.ActualHeight+footer.ActualHeight-buttons.ActualHeight;
             // Pinbase Desktop writes the lines of "Let me know" itself. Nothing in them comes from the account.
-            if(!win.IsVisible || IsNotice(current) || body.DesiredSize.Height<room+1)return true;
-            if(scroll.ScrollableHeight>=1 && scroll.VerticalOffset>scroll.ScrollableHeight-1)scrolled=true;
+            double end=ReadEnd();
+            if(!win.IsVisible || IsNotice(current) || end<room+1)return true;
+            if(scroll.ScrollableHeight>=1 && scroll.VerticalOffset+scroll.ViewportHeight>end-1)scrolled=true;
             return scrolled;
         }
         void Update(){
@@ -182,14 +191,40 @@ namespace Pinbase {
             rows.Children.Add(row);
         }
         void Command(string text,string tool){
+            body.Children.Add(CommandBox(text,tool));
+        }
+        Border CommandBox(string text,string tool){
             var box=new TextBox{Text=Visible(text).Replace("\n","\n\n"),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Background=Brushes.Transparent,
                 Foreground=HooksDialog.ColorOf(Ink),FontFamily=Mono,FontSize=13,Padding=new Thickness(11,9,11,9)};
             AutomationProperties.SetName(box,T("Das wird ausgeführt","This is what runs")+(tool==null?"":" · "+tool));
             var frame=HooksDialog.Box(box);
             frame.Background=HooksDialog.ColorOf("#F5F6FC");frame.Padding=new Thickness(0,2,3,2);
             frame.Margin=new Thickness(0,tool==null?8:5,0,0);
-            body.Children.Add(frame);
+            return frame;
         }
+        // Every full line, for those who want to see it
+        void Details(IEnumerable<Row> targets,string key){
+            var lines=new StackPanel();
+            foreach(var t in targets.Where(t=>Value(t,key)!=null)){
+                var name=HooksDialog.Text(ToolName(Value(t,"tool")),13,Muted);
+                name.Margin=new Thickness(0,8,0,0);
+                lines.Children.Add(name);
+                lines.Children.Add(CommandBox(Value(t,key),ToolName(Value(t,"tool"))));
+            }
+            if(lines.Children.Count==0)return;
+            details=new Expander{Header=T("Technische Einzelheiten","Technical details"),Content=lines,Margin=new Thickness(0,18,0,0),Template=Folded};
+            AutomationProperties.SetName(details,(string)details.Header);
+            body.Children.Add(details);
+        }
+        static readonly ControlTemplate Folded=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Expander'><StackPanel>"+
+            "<ToggleButton Cursor='Hand' HorizontalAlignment='Left' Content='{TemplateBinding Header}' IsChecked='{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}'><ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>"+
+            "<Border Name='Focus' BorderThickness='2' BorderBrush='Transparent' CornerRadius='6' Margin='-6,-4' Padding='4,2' Background='Transparent'><StackPanel Orientation='Horizontal'>"+
+            "<Path Name='Arrow' Data='M0,0L5,5 0,10' Stroke='#2456DC' StrokeThickness='2' Width='10' Height='10' VerticalAlignment='Center' RenderTransformOrigin='0.5,0.5'/>"+
+            "<TextBlock Text='{TemplateBinding Content}' FontSize='13' FontWeight='SemiBold' Foreground='#2456DC' Margin='5,0,0,0'/></StackPanel></Border><ControlTemplate.Triggers>"+
+            "<Trigger Property='IsChecked' Value='True'><Setter TargetName='Arrow' Property='Data' Value='M0,2L5,7 10,2'/></Trigger>"+
+            "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Focus' Property='BorderBrush' Value='#101E41'/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template></ToggleButton>"+
+            "<ContentPresenter Name='Lines' Visibility='Collapsed'/></StackPanel><ControlTemplate.Triggers><Trigger Property='IsExpanded' Value='True'><Setter TargetName='Lines' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
         // Windows draws some letters of rare scripts as nothing. Those stand here with their number,
         // so that no other file or argument can look like the one shown.
         static string Visible(string text){
@@ -222,9 +257,31 @@ namespace Pinbase {
                 var cell=HooksDialog.Text(cells[i],13,color);
                 cell.FontFamily=Mono;cell.VerticalAlignment=VerticalAlignment.Top;
                 cell.Margin=i==0?new Thickness(14,3,8,3):new Thickness(0,3,14,3);
-                if(i==0)AutomationProperties.SetName(cell,sign=="-"?T("Bisher","Before"):sign=="+"?T("Neu","New"):T("Unverändert","Unchanged"));
+                // A plain list needs no room for signs and names.
+                if(i<2 && label=="" && (i==1 || sign==""))cell.Margin=new Thickness(i==0?14:0,0,0,0);
+                if(i==0 && sign!="")AutomationProperties.SetName(cell,sign=="-"?T("Bisher","Before"):sign=="+"?T("Neu","New"):T("Unverändert","Unchanged"));
                 Grid.SetRow(cell,at);Grid.SetColumn(cell,i);grid.Children.Add(cell);
             }
+        }
+        static Grid Lines(){
+            var grid=new Grid{Margin=new Thickness(0,10,0,10)};
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            return grid;
+        }
+        void Boxed(Grid lines,double top){
+            var box=HooksDialog.Box(lines);
+            box.Background=HooksDialog.ColorOf("#F5F6FC");box.Margin=new Thickness(0,top,0,0);
+            body.Children.Add(box);
+        }
+        // Every file or command of a list on a line of its own
+        void Rules(string label,IEnumerable<string> rules,Func<string,string> sign){
+            if(label!=null)Add(label,18,14.5,Ink,true);
+            var grid=Lines();
+            bool signs=rules.Any(r=>sign(r)!=" ");
+            foreach(string rule in rules)Line(grid,signs?sign(rule):"","",rule);
+            Boxed(grid,8);
         }
         void Compare(Grid grid,string label,string before,string after){
             if(before==after){if(after!=null)Line(grid," ",label,after);return;}
@@ -243,8 +300,16 @@ namespace Pinbase {
         static string Value(Row row,string key){object v;return row.TryGetValue(key,out v)?v as string:null;}
         static bool Flag(Row row,string key){object v;return row.TryGetValue(key,out v) && v is bool && (bool)v;}
         static List<string> Moments(Row definition){return ((IEnumerable)definition["moments"]).Cast<string>().ToList();}
-        // Only the ready-made hook that gives notice starts at two moments.
-        static bool IsNotice(Row msg){return Moments(msg).Count==2;}
+        static bool IsNotice(Row msg){return Value(msg,"recipe")=="notify";}
+        // The two hooks that stop the agent
+        static bool IsGuard(Row msg){return Value(msg,"recipe")=="protect" || Value(msg,"recipe")=="block";}
+        static List<string> Strings(Row row,string key){
+            object v;
+            return row!=null && row.TryGetValue(key,out v) && v is IEnumerable?((IEnumerable)v).Cast<string>().ToList():new List<string>();
+        }
+        // First line of an entry: the hook itself. Behind it stands only the note of an own command.
+        static string First(string lines){return lines==null?null:lines.Split('\n')[0];}
+        static string ActionOf(Row msg){return Value(msg,"action")??"set";}
         string When(Row definition){
             var at=Moments(definition);
             string filter=Value(definition,"filter");
@@ -278,14 +343,20 @@ namespace Pinbase {
         }
         // What happens or happened to one app
         string Outcome(Row target,bool sameWhen){
-            bool over=state=="done"||state=="failed";
+            bool over=state=="done"||state=="failed",guard=IsGuard(current);
             string tool=ToolName(Value(target,"tool")),reason=Value(target,"reason"),after=Value(target,"after");
             if(reason!=null)return (over?"":T("Bleibt, wie es ist. ","Stays as it is. "))+Reason(reason,tool);
-            if(after==null)return over?T("Entfernt","Removed"):T("Wird dort entfernt","Will be removed there");
+            if(Flag(target,"forget"))return T("Von Hand geändert. Der Eintrag bleibt dort, Pinbase zeigt ihn nicht mehr als eigenen.","Changed by hand. The entry stays there, Pinbase no longer shows it as its own.");
+            if(ActionOf(current)=="off")return !Flag(target,"on")?T("Schon ausgeschaltet","Already turned off"):over?T("Ausgeschaltet","Turned off"):T("Wird dort ausgeschaltet","Will be turned off there");
+            if(after==null)return over?T("Entfernt","Removed"):T("Wird dort entfernt","Will be removed there")+(guard && ActionOf(current)=="set" && Flag(target,"on")?T(". Der Agent wird dort nicht mehr gestoppt.",". The agent is no longer stopped there."):"");
             if(Flag(target,"off"))return over?T("Gespeichert. Der Hook bleibt dort ausgeschaltet.","Saved. The hook stays turned off there."):
                 T("Der Hook bleibt dort ausgeschaltet.","The hook stays turned off there.");
             if(sameWhen && after==Value(target,"before"))return T("Unverändert","Unchanged");
             if(!AsksAgain(target,sameWhen))return over?T("Eingetragen","Added"):T("Gilt sofort","Takes effect right away");
+            if(guard && Flag(target,"on")){
+                string until=T("Bis du ihn in Codex wieder erlaubst, wirkt der Schutz dort in neuen Chats nicht.","Until you allow it in Codex again, the protection does not work there in new chats.");
+                return over?T("Eingetragen. ","Added. ")+until+T(" Das machst du dort in den Einstellungen unter „Hooks“, im Terminal mit /hooks."," You do this in a terminal with /hooks, or in its settings under “Hooks”."):until;
+            }
             return over?T("Eingetragen. Der Hook startet dort erst, wenn er auch in Codex erlaubt ist. Das prüfst du dort in den Einstellungen unter „Hooks“, im Terminal mit /hooks. Eine frühere Erlaubnis für genau diesen Hook gilt weiter.",
                           "Added. The hook only starts there once it is also allowed in Codex. You can check this in its settings under “Hooks”, or in a terminal with /hooks. An earlier permission for exactly this hook still applies."):
                 T("Startet erst, wenn er auch in Codex erlaubt ist. Eine frühere Erlaubnis für genau diesen Hook gilt weiter.",
@@ -318,14 +389,126 @@ namespace Pinbase {
                     path.FontFamily=Mono;path.ToolTip=file;
                     lines.Children.Add(path);
                 }
-                lines.Children.Add(HooksDialog.Text(Outcome(target,sameWhen),13,bad?Amber:!Flag(target,"ok")?Muted:AsksAgain(target,sameWhen)?Ink:Green));
+                lines.Children.Add(HooksDialog.Text(Outcome(target,sameWhen),13,bad?Amber:!Flag(target,"ok")?(IsGuard(current) && Flag(target,"on") && after==null && ActionOf(current)=="set"?Ink:Muted):AsksAgain(target,sameWhen)?Ink:Green));
                 row.Children.Add(lines);
                 rows.Children.Add(row);
             }
             Boxed(rows,top);
         }
         string Places(IEnumerable<Row> targets){
-            return String.Join(T(" und "," and "),targets.Where(t=>Value(t,"after")!=null && Value(t,"reason")==null).Select(t=>ToolName(Value(t,"tool"))));
+            return And(targets.Where(t=>Value(t,"after")!=null && Value(t,"reason")==null).Select(t=>ToolName(Value(t,"tool"))));
+        }
+        string And(IEnumerable<string> names){
+            var all=names.ToList();
+            return all.Count<2?String.Concat(all):String.Join(", ",all.Take(all.Count-1))+T(" und "," and ")+all.Last();
+        }
+        string RecipeName(Row msg){
+            switch(Value(msg,"recipe")){
+                case "notify":return T("Bescheid geben","Let me know");
+                case "protect":return T("Dateien schützen","Protect files");
+                case "block":return T("Befehle stoppen","Stop commands");
+                default:return Value(msg,"name")??T("Befehl","Command");
+            }
+        }
+        string Heading(Row msg,bool change,List<Row> targets){
+            string action=ActionOf(msg);
+            bool forget=Flag(msg,"forget");
+            if(state=="ask" && action!="set"){
+                if(forget)return String.Format(T("„{0}“ aus Pinbase entfernen?","Remove “{0}” from Pinbase?"),Name);
+                var there=targets.Where(t=>Value(t,"reason")==null && !Flag(t,"forget") && (action=="delete" || Flag(t,"on"))).Select(t=>ToolName(Value(t,"tool")));
+                return String.Format(action=="off"?T("„{0}“ in {1} auf {2} ausschalten?","Turn off “{0}” in {1} on {2}?"):T("„{0}“ in {1} auf {2} löschen?","Delete “{0}” in {1} on {2}?"),Name,And(there),Environment.MachineName);
+            }
+            if(state=="ask")return change?T("Änderung übernehmen?","Apply this change?"):T("Hook einrichten?","Set up this hook?");
+            if(state=="writing")return action=="off"?T("Hook wird ausgeschaltet …","Turning off the hook…"):forget?T("Hook wird entfernt …","Removing the hook…"):action=="delete"?T("Hook wird gelöscht …","Deleting the hook…"):
+                change?T("Änderung wird übernommen …","Applying the change…"):T("Hook wird eingerichtet …","Setting up the hook…");
+            if(state=="done")return action=="off"?T("Hook ausgeschaltet","Hook turned off"):forget?T("Hook aus Pinbase entfernt","Hook removed from Pinbase"):action=="delete"?T("Hook gelöscht","Hook deleted"):
+                change?T("Änderung übernommen","Change applied"):T("Hook eingerichtet","Hook set up");
+            if(targets.Any(t=>Flag(t,"ok")))return T("Nur teilweise geklappt","Only partly done");
+            return action=="off"?T("Hook nicht ausgeschaltet","Hook not turned off"):forget?T("Hook nicht entfernt","Hook not removed"):action=="delete"?T("Hook nicht gelöscht","Hook not deleted"):
+                change?T("Änderung nicht übernommen","Change not applied"):T("Hook nicht eingerichtet","Hook not set up");
+        }
+
+        // -- Hooks that stop the agent
+
+        string Listed(Row msg){return Value(msg,"recipe")=="protect"?T("Geschützt","Protected"):T("Gestoppt wird","Stopped");}
+        // What else a list does, right where it is read
+        void Around(Row msg){
+            if(Strings(msg,"always").Count>0)Add(T("Immer geschützt: Verlauf und Merkliste von Pinbase Desktop","Always protected: history and hook list of Pinbase Desktop"),8,13,Muted);
+            var stuck=Strings(msg,"everywhere");
+            if(stuck.Count>0)Warn(String.Format(stuck.Count==1?T("Damit wird im Projekt {0} jede Änderung gestoppt.","This stops every change in the project {0}."):
+                T("Damit wird in den Projekten {0} jede Änderung gestoppt.","This stops every change in the projects {0}."),And(stuck.Select(Visible))));
+            if(Flag(msg,"replaces"))Add(T("Ersetzt den alten Hook aus einer früheren Verbindung.","Replaces the old hook from an earlier connection."),12);
+            if(Flag(msg,"unread"))Warn(Value(msg,"recipe")=="protect"?T("Die alte Liste kann Pinbase nicht lesen. Was oben fehlt, ist danach nicht mehr geschützt.","Pinbase can’t read the old list. Anything missing above is no longer protected afterwards."):
+                T("Die alte Liste kann Pinbase nicht lesen. Was oben fehlt, wird danach nicht mehr gestoppt.","Pinbase can’t read the old list. Anything missing above is no longer stopped afterwards."));
+        }
+        // What this yes takes away stands above the list, from the list before and from an old check that goes.
+        void Gone(Row msg,IEnumerable<string> before){
+            var gone=before.Concat(Strings(msg,"dropped")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if(gone.Count>0)Rules(Value(msg,"recipe")=="protect"?T("Nicht mehr geschützt","No longer protected"):T("Nicht mehr gestoppt","No longer stopped"),gone,r=>"-");
+        }
+        void SetGuard(Row msg,bool change,Row before,List<Row> targets,bool sameWhen){
+            var rules=Strings(msg,"rules");
+            if(change){
+                var old=Strings(before,"rules");
+                Func<List<string>,string,bool> has=(list,rule)=>list.Contains(rule,StringComparer.OrdinalIgnoreCase);
+                Add(String.Format(T("„{0}“ läuft automatisch mit deinen Rechten auf diesem PC.","“{0}” runs automatically with your rights on this PC."),Name),15,14,Muted);
+                if(Flag(msg,"renews"))Add(T("Die Liste bleibt gleich. Nur die Prüfung wird erneuert.","The list stays the same. Only the check is renewed."),12);
+                Gone(msg,old.Where(r=>!has(rules,r)));
+                Rules(Listed(msg),rules,r=>has(old,r)?" ":"+");
+            }else{
+                Warn(T("Läuft künftig automatisch mit deinen Rechten auf diesem PC.","Will run automatically with your rights on this PC."));
+                Facts(msg,targets,null);
+                Gone(msg,new string[0]);
+                Rules(Listed(msg),rules,r=>" ");
+            }
+            Around(msg);
+            if(!change){
+                Add(Value(msg,"recipe")=="protect"?T("Hilft gegen Versehen, ist aber keine Sperre. Über einen Befehl oder wenn die Prüfung ausfällt, kann der Agent die Datei trotzdem ändern.",
+                        "Helps against mistakes, but is not a lock. With a command, or when the check fails, the agent can still change the file."):
+                    T("Hilft gegen Versehen, ist aber keine Sperre. Über ein Skript, eine andere Schreibweise oder wenn die Prüfung ausfällt, läuft der Befehl trotzdem.",
+                        "Helps against mistakes, but is not a lock. In a script, written in another way, or when the check fails, the command still runs."),12);
+                Add(T("Pinbase sieht, wann der Hook lief und ob er gestoppt hat. Datei und Befehl bleiben auf diesem PC.","Pinbase sees when the hook ran and whether it stopped something. The file and the command stay on this PC."),9,14,Muted);
+            }
+            Add(T("Das wird ausgeführt","This is what runs"),18,14.5,Ink,true);
+            Add(T("Eine Prüfung aus Pinbase Desktop. Aus deinem Pinbase-Konto kommt nur die Liste oben.","A check from Pinbase Desktop. Only the list above comes from your Pinbase account."),6);
+            Add(T("Das wird geändert","This is what changes"),18,14.5,Ink,true);
+            Targets(targets,sameWhen,!change,8);
+            Details(targets,"after");
+        }
+        void Weaken(Row msg,List<Row> targets){
+            bool forget=Flag(msg,"forget");
+            var there=targets.Where(t=>Value(t,"reason")==null).ToList();
+            if(forget)Add(String.Format(T("In {0} auf {1} bleibt alles, wie es ist. Pinbase zeigt den Hook dann nicht mehr als eigenen.","In {0} on {1}, everything stays as it is. Pinbase then no longer shows the hook as its own."),
+                And(there.Select(t=>ToolName(Value(t,"tool")))),Environment.MachineName),16);
+            else{
+                bool on=there.Any(t=>Flag(t,"on") && !Flag(t,"forget"));
+                Add(on?T("Der Agent wird dann hier nicht mehr gestoppt bei:","The agent is then no longer stopped here for:"):T("Der Hook ist hier schon ausgeschaltet. Seine Liste:","The hook is already turned off here. Its list:"),16);
+                Rules(null,Strings(msg,"rules"),r=>on?"-":" ");
+            }
+            // One app without anything special is already named in the title.
+            if(!forget && (targets.Count>1 || targets.Any(t=>Value(t,"reason")!=null)))Targets(targets,false,false,14);
+            if(!forget)OpenChats(there);
+            Details(targets,"before");
+        }
+        void OpenChats(IEnumerable<Row> targets){
+            if(targets.Any(t=>Value(t,"tool")=="codex" && Flag(t,"on") && !Flag(t,"forget")))
+                Add(T("Offene Chats in Codex behalten den alten Stand, bis du Codex neu startest.","Open chats in Codex keep the old state until you restart Codex."),12,14,Muted);
+        }
+        void Facts(Row msg,List<Row> targets,string what){
+            var facts=new StackPanel();
+            Fact(facts,T("Name in Pinbase","Name in Pinbase"),Name);
+            Fact(facts,T("Wann","When"),When(msg));
+            if(what!=null)Fact(facts,T("Was","What"),what);
+            Fact(facts,T("Wo","Where"),String.Format(T("Auf diesem PC ({0}), in {1}","On this PC ({0}), in {1}"),Environment.MachineName,Places(targets)));
+            Fact(facts,T("Projekte","Projects"),T("Alle","All"));
+            Boxed(facts,16);
+        }
+        // The second entry of an own command
+        void Noted(List<Row> targets){
+            var noted=targets.Where(t=>Value(t,"reason")==null && Value(t,"after")!=null && Value(t,"after").Contains("\n")).ToList();
+            if(noted.Count==0)return;
+            Add(T("Dazu kommt ein kleiner Eintrag, der nur die Uhrzeit für den Verlauf festhält.","A small entry is added that only notes the time for the history.")+
+                (noted.Any(t=>Value(t,"tool")=="codex")?T(" Codex fragt dich dort nach beiden Einträgen."," Codex asks you there about both entries."):""),9,14,Muted);
         }
 
         public void Render(Row msg){
@@ -336,18 +519,14 @@ namespace Pinbase {
             bool retry=state=="failed";
             current=msg;state=Value(msg,"state");
             bool change=Flag(msg,"change"),notice=IsNotice(msg),ask=state=="ask";
-            Name=notice?T("Bescheid geben","Let me know"):Value(msg,"name")??T("Befehl","Command");
+            Name=RecipeName(msg);
             Clear();
             var targets=((IEnumerable)msg["targets"]).Cast<Row>().ToList();
             var before=change?msg["before"] as Row:null;
             string when=When(msg),old=before==null?null:When(before);
+            bool weaken=ActionOf(msg)!="set";
 
-            string title=ask?(change?T("Änderung übernehmen?","Apply this change?"):T("Hook einrichten?","Set up this hook?")):
-                state=="writing"?(change?T("Änderung wird übernommen …","Applying the change…"):T("Hook wird eingerichtet …","Setting up the hook…")):
-                state=="done"?(change?T("Änderung übernommen","Change applied"):T("Hook eingerichtet","Hook set up")):
-                targets.Any(t=>Flag(t,"ok"))?T("Nur teilweise geklappt","Only partly done"):
-                change?T("Änderung nicht übernommen","Change not applied"):T("Hook nicht eingerichtet","Hook not set up");
-            body.Children.Add(HooksDialog.Heading(Shield,T("Aus deinem Pinbase-Konto","From your Pinbase account"),Title(title)));
+            body.Children.Add(HooksDialog.Heading(Shield,T("Aus deinem Pinbase-Konto","From your Pinbase account"),Title(Heading(msg,change,targets))));
             if(ask && Flag(msg,"stale"))Warn(T("Die Datei wurde inzwischen geändert. Prüfe noch einmal.","The file has changed in the meantime. Please check again."));
             else if(ask && retry)Warn(T("Das hat gerade nicht geklappt. Versuche es noch einmal.","That didn’t work just now. Please try again."));
 
@@ -355,46 +534,45 @@ namespace Pinbase {
                 Add(String.Format(T("„{0}“ auf {1}","“{0}” on {1}"),Name,Environment.MachineName),14,14,Muted);
                 if(state!="writing"){
                     Targets(targets,when==old,false,14);
+                    if(weaken)OpenChats(targets.Where(t=>Flag(t,"ok")));
                     ButtonFor(T("Fertig","Done"),true,win.Close);
                 }else ButtonFor(T("Schließen","Close"),false,win.Close);
             }else{
-                if(change){
+                if(weaken)Weaken(msg,targets);
+                else if(IsGuard(msg))SetGuard(msg,change,before,targets,when==old);
+                else if(change){
                     Add(String.Format(T("„{0}“ läuft automatisch mit deinen Rechten auf diesem PC.","“{0}” runs automatically with your rights on this PC."),Name),15,14,Muted);
-                    var grid=new Grid{Margin=new Thickness(0,10,0,10)};
-                    grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-                    grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-                    grid.ColumnDefinitions.Add(new ColumnDefinition());
+                    var grid=Lines();
                     Compare(grid,T("Wann","When"),old,when);
                     foreach(var t in targets){
-                        string kept=Value(t,"before");
-                        Compare(grid,ToolName(Value(t,"tool")),kept,Value(t,"reason")==null?Value(t,"after"):kept);
+                        string kept=Value(t,"before"),next=Value(t,"reason")==null?Value(t,"after"):kept;
+                        // Of an own command only the command itself. Its note stands in the details.
+                        Compare(grid,ToolName(Value(t,"tool")),notice?kept:First(kept),notice?next:First(next));
                     }
-                    var box=HooksDialog.Box(grid);
-                    box.Background=HooksDialog.ColorOf("#F5F6FC");box.Margin=new Thickness(0,13,0,0);
-                    body.Children.Add(box);
+                    Boxed(grid,13);
+                    if(!notice)Noted(targets);
                     Targets(targets,when==old,false,16);
+                    if(!notice)Details(targets,"after");
                 }else{
                     Warn(T("Läuft künftig automatisch mit deinen Rechten auf diesem PC.","Will run automatically with your rights on this PC."));
-                    var facts=new StackPanel();
-                    Fact(facts,T("Name in Pinbase","Name in Pinbase"),Name);
-                    Fact(facts,T("Wann","When"),when);
-                    Fact(facts,T("Was","What"),notice?T("Zeigt eine Meldung, solange Pinbase Desktop geöffnet ist. Der Chat wird nicht gelesen.","Shows a message while Pinbase Desktop is open. The chat is not read."):
+                    Facts(msg,targets,notice?T("Zeigt eine Meldung, solange Pinbase Desktop geöffnet ist. Der Chat wird nicht gelesen.","Shows a message while Pinbase Desktop is open. The chat is not read."):
                         T("Startet ein Programm. Was es ausgibt, auch Fehler, kann der Agent lesen.","Starts a program. The agent can read what it outputs, including errors."));
-                    Fact(facts,T("Wo","Where"),String.Format(T("Auf diesem PC ({0}), in {1}","On this PC ({0}), in {1}"),Environment.MachineName,Places(targets)));
-                    Fact(facts,T("Projekte","Projects"),T("Alle","All"));
-                    Boxed(facts,16);
                     Add(T("Das wird ausgeführt","This is what runs"),18,14.5,Ink,true);
                     var runs=targets.Where(t=>Value(t,"after")!=null).ToList();
-                    if(runs.Select(t=>Value(t,"after")).Distinct().Count()==1)Command(Value(runs[0],"after"),null);
+                    Func<Row,string> line=t=>notice?Value(t,"after"):First(Value(t,"after"));
+                    if(runs.Select(line).Distinct().Count()==1)Command(line(runs[0]),null);
                     else foreach(var t in runs){
                         Add(ToolName(Value(t,"tool")),8,13,Muted);
-                        Command(Value(t,"after"),ToolName(Value(t,"tool")));
+                        Command(line(t),ToolName(Value(t,"tool")));
                     }
+                    if(!notice)Noted(targets);
                     Add(T("Das wird geändert","This is what changes"),18,14.5,Ink,true);
                     Targets(targets,false,true,8);
+                    if(!notice)Details(targets,"after");
                 }
                 string hash=Value(msg,"hash");
-                confirm=ButtonFor(change?T("Übernehmen","Apply"):T("Einrichten","Set up"),true,()=>{
+                confirm=ButtonFor(ActionOf(msg)=="off"?T("Ausschalten","Turn off"):Flag(msg,"forget")?T("Entfernen","Remove"):weaken?T("Löschen","Delete"):
+                    change?T("Übernehmen","Apply"):T("Einrichten","Set up"),true,()=>{
                     if(!InView())return;
                     send("hookAllow",hash);
                     Working();
@@ -409,7 +587,7 @@ namespace Pinbase {
             Guard();
             FromTop();
         }
-        void Clear(){body.Children.Clear();buttons.Children.Clear();confirm=null;}
+        void Clear(){body.Children.Clear();buttons.Children.Clear();confirm=null;details=null;}
         // The app confirms this state or asks again. Until then nobody can answer twice.
         void Working(){
             var msg=new Row(current);
@@ -458,7 +636,7 @@ namespace Pinbase {
         public bool Check(){
             Func<string,string,string,Row> target=(tool,was,next)=>new Row{{"tool",tool},{"file","C:\\Test\\hooks.json"},{"before",was},{"after",next},{"ok",null},{"reason",null}};
             Func<string,Row,string[],Row[],Row> message=(name,was,at,list)=>new Row{{"id",Id},{"change",was!=null},{"name",name},{"moments",at},{"filter","any"},
-                {"state","ask"},{"stale",false},{"hash","a"},{"before",was},{"targets",list}};
+                {"state","ask"},{"stale",false},{"hash","a"},{"before",was},{"targets",list},{"action","set"},{"recipe",name==null?"notify":"command"},{"rules",null}};
             var both=new[]{"permission","done"};
             Render(message(null,null,both,new[]{target("claude",null,"a\nb"),target("codex",null,"c\nd")}));
             if(!Waiting || Over || buttons.Children.Count!=3)return false;
@@ -476,6 +654,15 @@ namespace Pinbase {
                 Render(failed);
             }
             if(!Over)return false;
+            foreach(string recipe in new[]{"protect","block"})foreach(string action in new[]{"set","off","delete","forget"})foreach(string next in new[]{"ask","writing","done","failed"})foreach(var was in new[]{null,new Row{{"moments",new[]{"before"}},{"filter","edit"},{"rules",new[]{"a","b"}}}}){
+                var on=target("codex","a",action=="delete"||action=="forget"?null:"b");on["on"]=true;on["forget"]=action=="forget";on["ok"]=next=="done"?(object)true:null;
+                var guard=message("",was,new[]{"before"},new[]{on});
+                guard["recipe"]=recipe;guard["action"]=action=="forget"?"delete":action;guard["forget"]=action=="forget";guard["state"]=next;guard["rules"]=new[]{"b","c"};
+                guard["always"]=new[]{"x"};guard["everywhere"]=new[]{"p","q"};guard["replaces"]=guard["unread"]=true;guard["dropped"]=new[]{"d"};
+                state=null;
+                Render(guard);
+                if(Name!=RecipeName(guard) || buttons.Children.Count!=(next=="ask"?3:1))return false;
+            }
             var done=new Row(stale);done["state"]="done";
             Render(done);
             return Over && !Waiting && !Shown && !win.IsVisible;

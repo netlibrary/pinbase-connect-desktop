@@ -19,7 +19,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -190,7 +190,7 @@ namespace Pinbase {
                 else { menu.Toggle(); if(menu.Visible) CheckUpdate(); }
             };
             tray.Visible=true;
-            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs") {
+            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs "+T("de","en")) {
                 WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                 RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
             };
@@ -324,11 +324,17 @@ namespace Pinbase {
             tray.Dispose(); menu.Dispose(); worker.Dispose(); ui.Dispose();
             base.ExitThreadCore();
         }
-        void Info(string text, string request=null, string title=Product) {
+        // Hands the message to Windows. False without an icon it could come from.
+        Func<NotifyIcon,bool> balloon=icon=>{
+            if(!icon.Visible) return false;
+            icon.ShowBalloonTip(7000);
+            return true;
+        };
+        bool Info(string text, string request=null, string title=Product) {
             approvalNotice=request;
             tray.BalloonTipTitle=title;
             tray.BalloonTipText=text;
-            if(tray.Visible) tray.ShowBalloonTip(7000);
+            return balloon(tray);
         }
         void OnMessage(string line) {
             if(stopping) return;
@@ -375,9 +381,10 @@ namespace Pinbase {
                     if(ended!=null) {ended.End();SyncHooks();}
                     break;
                 case "notice":
-                    // Only one balloon is visible. An open folder approval keeps it.
-                    if(prompts.Count==0) Info((string)m["moment"]=="done" ? T("Der Agent hat geantwortet.","The agent has answered.")
-                        : T("Der Agent wartet auf dein Ja.","The agent is waiting for your yes."),null,HookDialog.ToolName((string)m["tool"]));
+                    // Only one balloon is visible. An open folder approval keeps it. Only what was shown counts as a run.
+                    if(prompts.Count==0 && Info((string)m["moment"]=="done" ? T("Der Agent hat geantwortet.","The agent has answered.")
+                        : T("Der Agent wartet auf dein Ja.","The agent is waiting for your yes."),null,HookDialog.ToolName((string)m["tool"])))
+                        Send(new {action="noticed",tool=m["tool"],moment=m["moment"]});
                     break;
                 case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
                 case "ask": Ask(m);break;
