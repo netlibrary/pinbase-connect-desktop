@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { connectCodex, sameFolder } from './codex-client.mjs'
 import { skipsAll } from './hook-file.mjs'
 import { markOf } from './hook-guard.mjs'
+import { keptHooks } from './hook-kept.mjs'
 import { hookOrders } from './hook-orders.mjs'
 import { version } from './hook-rules.mjs'
 import { addRun, dropRuns, openRuns, readRuns, runsDir } from './hook-runs.mjs'
@@ -228,28 +229,35 @@ function claudeHooks(settings) {
 
 const kinds = ['command', 'http', 'mcp_tool', 'prompt', 'agent']
 const eventName = (name) => (/^[a-z]{1,40}$/i.test(name) ? name[0].toUpperCase() + name.slice(1) : 'Other')
+/** What Pinbase may see of an entry: never an argument, an address, a prompt or the name of a setting */
+export function describe(event, matcher, kind, command, args) {
+  const { program, file, more } = kind === 'command' ? shorten(command, args) : { program: null, file: null, more: false }
+  return { event: eventName(event), matcher: filter(matcher), kind: kinds.includes(kind) ? kind : 'other', program, file, more, own: own(file, program) }
+}
+/** Why Pinbase cannot manage or remove an entry. `spot`: the entry in the user file, undefined if it is not from there. */
+const fixedOf = (spot, isUser, mine) => (mine ? 'own' : !isUser ? 'place' : spot ? spot.fixed : 'damaged')
 /**
  * `owner` names the hook of Pinbase behind an entry, with its short form unless somebody changed the
- * entry by hand, or null. Undefined if the server does not ask for it. The same goes for `guard`.
+ * entry by hand, or null. Undefined if the server does not ask for it. The same goes for `guard` and `spot`.
  */
-function entry(sign, { tool, event, matcher, command, args, kind, source, place, enabled, trust, secret, owner, guard }) {
-  const { program, file, more } = owner?.more !== undefined ? owner : (kind === 'command' ? shorten(command, args) : { program: null, file: null, more: false })
+function entry(sign, { tool, event, matcher, command, args, kind, source, place, enabled, trust, secret, owner, guard, spot, isUser }) {
+  const { own: memory, ...seen } = describe(event, matcher, kind, command, args)
+  const { program, file, more } = owner?.more !== undefined ? owner : seen
   return {
     id: sign([tool, source, place, event, matcher ?? null, kind, secret]),
     tool,
-    event: eventName(event),
-    matcher: filter(matcher),
-    kind: kinds.includes(kind) ? kind : 'other',
+    ...seen,
     program,
     file,
     more,
-    own: own(file, program),
+    own: owner?.more !== undefined ? own(file, program) : memory,
     source,
     place,
     enabled,
     trust,
     ...(owner !== undefined ? { hook: owner?.hook ?? null } : {}),
-    ...(guard !== undefined ? { guard } : {})
+    ...(guard !== undefined ? { guard } : {}),
+    ...(spot !== undefined ? { fixed: fixedOf(spot, isUser, memory || guard) } : {})
   }
 }
 /** The check of a protection hook that no record knows, for instance after connecting again */
@@ -293,7 +301,8 @@ async function readClaude({ home, claudeDir, places, sign, own }) {
         const isUser = source === 'user'
         const owner = own && (isUser ? own.ownerOf('claude', event, index, at, hook.command) : null)
         if (owner?.note) return []
-        return [{ off: () => isOff(place), hook: entry(sign, {
+        const spot = own?.foreign ? (isUser && own.entryAt('claude', event, index, at, hook.command)) || null : undefined
+        return [{ off: () => isOff(place), content: spot?.content, hook: entry(sign, {
           tool: 'claude',
           event,
           matcher,
@@ -306,7 +315,9 @@ async function readClaude({ home, claudeDir, places, sign, own }) {
           trust: null,
           secret: hook,
           owner,
-          guard: own?.guarded ? strayGuard(hook, isUser, owner) : undefined
+          guard: own?.guarded ? strayGuard(hook, isUser, owner) : undefined,
+          spot,
+          isUser
         }) }]
       })
       result.found = true
@@ -321,6 +332,7 @@ async function readClaude({ home, claudeDir, places, sign, own }) {
   result.off = switches.get('user') === true
   result.offIn = places.map((p) => p.id).filter((id) => (switches.get('local' + id) ?? switches.get('project' + id)) === true)
   result.hooks = found.map(({ off, hook }) => ({ ...hook, enabled: !off() }))
+  result.contents = found.map(({ content }) => content)
   return result
 }
 
@@ -341,7 +353,7 @@ const dropped = /failed to (?:read|parse) hooks config/i
  */
 export function codexHooks(entries, places, sign, codexDir, own) {
   const seen = new Set()
-  const result = { tool: 'codex', off: false, skipped: false, offIn: [], unreadable: [], hooks: [], found: true }
+  const result = { tool: 'codex', off: false, skipped: false, offIn: [], unreadable: [], hooks: [], contents: [], found: true }
   if (!Array.isArray(entries)) throw Error('format')
   // The innermost folder counts when one connected folder lies in another.
   const nested = [...places].sort((a, b) => b.folder.length - a.folder.length)
@@ -379,9 +391,12 @@ export function codexHooks(entries, places, sign, codexDir, own) {
       const source = codexSources[h.source] ?? 'managed'
       const kind = codexKinds[h.handlerType] ?? h.handlerType
       const [, group, at] = /hooks\.json:\w+:(\d+):(\d+)$/.exec(key) ?? []
-      const isOwn = source === 'user' && group
+      // An entry in config.toml counts as the user's too. Only its key tells that it is not in the hook file.
+      const isOwn = source === 'user' && !!group
       const owner = own && (isOwn ? own.ownerOf('codex', eventName(h.eventName), Number(group), Number(at), h.command) : null)
       if (owner?.note) continue
+      const spot = own?.foreign ? (isOwn && own.entryAt('codex', eventName(h.eventName), Number(group), Number(at), h.command)) || null : undefined
+      result.contents.push(spot?.content)
       result.hooks.push(
         entry(sign, {
           tool: 'codex',
@@ -395,7 +410,9 @@ export function codexHooks(entries, places, sign, codexDir, own) {
           trust: ['managed', 'trusted', 'untrusted', 'modified'].includes(h.trustStatus) ? h.trustStatus : null,
           secret: [h.command, h.server, h.tool],
           owner,
-          guard: own?.guarded ? strayGuard(h, isOwn, owner) : undefined
+          guard: own?.guarded ? strayGuard(h, isOwn, owner) : undefined,
+          spot,
+          isUser: isOwn
         })
       )
     }
@@ -636,6 +653,22 @@ function claudeRoots(env) {
 /** The same entry can stand in one file twice. */
 const unique = (items) => [...new Map(items.map((item) => [item.id, item])).values()].slice(0, maxItems)
 
+/**
+ * Entries of all user files with what they stand for: id → { tool, content }. An id that stands for several
+ * is not clear: Codex names two entries the same that differ only in their time limit. Both are marked.
+ */
+function clearIds(tools) {
+  const result = new Map()
+  const count = new Map()
+  for (const { hooks } of tools) for (const { id } of hooks) count.set(id, (count.get(id) ?? 0) + 1)
+  for (const { tool, hooks, contents = [] } of tools)
+    hooks.forEach((h, i) => {
+      if (count.get(h.id) > 1 && [null, 'shared'].includes(h.fixed)) h.fixed = 'twice'
+      result.set(h.id, h.fixed === null && !h.hook && contents[i] ? { tool, content: contents[i] } : null)
+    })
+  return result
+}
+
 /** Everything Pinbase shows. `sign` turns local details into an id that reveals nothing about them. */
 export async function readHooks({
   places,
@@ -656,6 +689,7 @@ export async function readHooks({
         .catch(() => ({ tool: 'codex', off: false, skipped: false, offIn: [], unreadable: [{ source: 'user', place: null }], hooks: [] }))
     )
   }
+  if (own?.foreign) own.list?.(clearIds(tools))
   const { roots, profiles } = claudeRoots(env)
   if (profiles)
     for (const dir of await readdir(profiles, { withFileTypes: true }).catch(() => []))
@@ -671,7 +705,8 @@ export async function readHooks({
     })),
     hooks: unique(tools.flatMap((t) => t.hooks)),
     schedules: unique(schedules.flatMap((s) => s.items)),
-    ...(own ? { managed: own.managed } : {})
+    ...(own ? { managed: own.managed } : {}),
+    ...(own?.foreign ? { foreign: true, kept: own.kept } : {})
   }
 }
 
@@ -720,6 +755,8 @@ export function hookView(config, file, token, notify, overrides = {}) {
   let supported = false
   /** It also knows protection hooks and runs. */
   let guarded = false
+  /** And hooks that do not come from Pinbase, adopted and kept ones. */
+  let foreign = false
   // Never leaves this computer. Without it nobody can test guesses about a command against its id.
   let key = randomBytes(32).toString('hex')
   let current
@@ -755,6 +792,7 @@ export function hookView(config, file, token, notify, overrides = {}) {
     saving = next.catch(() => {})
     return next
   }
+  const sign = (value) => createHmac('sha256', key).update(JSON.stringify(value)).digest('hex').slice(0, 32)
   const display = () => notify({ type: 'hooks', show, accept })
   /** True once the switches are known. A file that is only in use is read again later. */
   async function read() {
@@ -808,10 +846,9 @@ export function hookView(config, file, token, notify, overrides = {}) {
   async function round(signal) {
     await tend()
     if (!show || signal.aborted || io.now() - readAt < readEvery) return
-    const sign = (value) => createHmac('sha256', key).update(JSON.stringify(value)).digest('hex').slice(0, 32)
     const places = config.places.filter((p) => existsSync(p.folder))
     // An older server refuses a report with fields it does not know.
-    const own = supported ? { ...(await orders.view(guarded)), guarded } : undefined
+    const own = supported ? { ...(await orders.view(guarded, foreign)), guarded, foreign, list: orders.list } : undefined
     const manage = accept && !refused
     const read = await io.read({
       places,
@@ -901,6 +938,10 @@ export function hookView(config, file, token, notify, overrides = {}) {
     file: join(dirname(file), 'own-hooks.json'),
     pairing,
     shorten,
+    describe,
+    sign,
+    kept: io.kept ?? keptHooks({ file: join(dirname(file), 'kept-hooks.json'), now: io.now }),
+    now: io.now,
     lang: io.lang,
     places: () => config.places,
     accept: () => accept,
@@ -928,6 +969,7 @@ export function hookView(config, file, token, notify, overrides = {}) {
     async ready() {
       if (!known && (await read())) display()
       await tend()
+      void orders.tend()
     },
     /** A hook file is being changed. The app must not quit now. */
     get busy() {
@@ -942,12 +984,13 @@ export function hookView(config, file, token, notify, overrides = {}) {
     set,
     /**
      * Orders of a heartbeat, undefined from an older server. `said`: it told that orders are welcome.
-     * `guards`: the server knows protection hooks and runs.
+     * `guards`: the server knows protection hooks and runs. `others`: it also knows adopted and kept hooks.
      */
-    offer(list, said, guards) {
+    offer(list, said, guards, others) {
       if (unsaved && !accept) void store(false)
       supported = Array.isArray(list)
       guarded = supported && guards === true
+      foreign = guarded && others === true
       if (!supported) return
       // A heartbeat from before the click may still bring the orders of then.
       void orders.sync(list, said && !refused)
@@ -961,7 +1004,7 @@ export function hookView(config, file, token, notify, overrides = {}) {
       const id = orders.noticed(tool)
       if (id && ['permission', 'done'].includes(moment)) void inJournal(() => show && addRun(runs, { id, tool, moment, result: 'done', at: io.now() }))
     },
-    /** Answers from the dialog of an order */
+    /** Answers from a dialog, and clicks on kept hooks */
     answer: (message) => orders.handle(message),
     /** The computer was disconnected: hooks that stay behind must not go on noting runs nobody sees. */
     disconnected() {

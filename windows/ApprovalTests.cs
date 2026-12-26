@@ -220,9 +220,114 @@ namespace Pinbase {
                     Expect(orders.Count==0,"gone after "+action);
                 }
 
+                // An entry that was edited here: its own version or the one from Pinbase. Rows and lists are all in view before the yes.
+                foreach(string action in new[]{"restore","keep"}){
+                    bool back=action=="restore";
+                    Func<string,string,bool,object> version=(state,reason,moved)=>new {type="hook",id="version",action=action,recipe="protect",change=true,name=(string)null,rules=back?new[]{".env","*.key"}:new[]{"*.key","*.pem"},moments=new[]{"before"},filter="edit",state=state,stale=false,hash="v1",
+                        before=new {moments=new[]{"before"},filter="edit",rules=back?new[]{"*.key","*.pem"}:new[]{".env","*.key"}},always=(object)null,everywhere=new string[0],replaces=false,renews=false,unread=false,forget=false,dropped=new string[0],
+                        targets=new[]{new {tool="codex",file=@"C:\Test\hooks.json",before="node x",after="node y",ok=state=="done"?(object)true:null,reason=reason,on=true,off=false,forget=false,gone=false,entry="{}",
+                            rows=new[]{new {at="PreToolUse",name="time",was=60,now=10}},loses=back?new[]{"async"}:new string[0],stays=back?"node other.mjs":null,moved=moved,staysMoved=moved}}};
+                    Func<string> all=()=>{
+                        var found=new List<string>();
+                        Action<object> walk=null;
+                        walk=node=>{
+                            var line=node as TextBlock;var box=node as TextBox;
+                            if(line!=null)found.Add(line.Text);
+                            else if(box!=null)found.Add(box.Text);
+                            else if(node is DependencyObject)foreach(var child in LogicalTreeHelper.GetChildren((DependencyObject)node))walk(child);
+                        };
+                        walk(Field(orders[0],"body"));
+                        return "|"+String.Join("|",found)+"|";
+                    };
+                    Func<string,string,bool> says=(de,en)=>all().Contains("|"+de+"|") || all().Contains("|"+en+"|");
+                    send(version("ask",null,back));
+                    Expect(shown(0) && (title(0)==(back?"Pinbase-Stand wiederherstellen?":"Stand von "+Environment.MachineName+" übernehmen?") || title(0)==(back?"Restore the Pinbase version?":"Keep the version on "+Environment.MachineName+"?")),"asks which version counts");
+                    Expect(says("60 Sekunden","60 seconds") && says("10 Sekunden","10 seconds") && says("Zeitlimit","Time limit"),"names both time limits");
+                    string listed=all();
+                    int gone=Math.Max(listed.IndexOf("|Nicht mehr geschützt|"),listed.IndexOf("|No longer protected|")),now=Math.Max(listed.IndexOf("|Geschützt|"),listed.IndexOf("|Protected|"));
+                    Expect(gone>=0 && now>gone && listed.IndexOf(back?"*.pem":".env",gone)<now,"the rule that is lost stands above the list");
+                    Expect(says("Fällt weg","No longer there")==back && says("Bleibt als eigener Eintrag:","Stays as an entry of its own:")==back,"names what goes and what stays");
+                    Expect(says("Der Eintrag bekommt in Codex einen neuen Platz. Er startet dort erst, wenn du ihn wieder erlaubst.","The entry gets a new place in Codex. It only starts there once you allow it again.")==back,"a new place needs a new permission");
+                    read();
+                    press(0,0);
+                    Expect(sent.Count==4 && (string)sent[3]["action"]=="hookAllow" && (string)sent[3]["hash"]=="v1","yes to "+action);
+                    sent.RemoveAt(3);
+                    send(version("done",null,back));
+                    Expect(says("Wiederhergestellt","Restored")==back && says("Übernommen","Kept")!=back,"the result of "+action);
+                    // At its old place Codex may ask as well. Only for restoring: keeping writes nothing.
+                    Func<bool> conditional=()=>all().Contains("Eine frühere Erlaubnis für genau diesen Hook gilt weiter.") || all().Contains("An earlier permission for exactly this hook still applies.");
+                    Expect(!conditional(),"a new place says enough about the permission");
+                    window(0).Close();
+                    settle();
+                    send(version("ask",null,false));
+                    Expect(conditional()==back,"the permission is named before the yes to "+action);
+                    send(version("done",null,false));
+                    Expect(conditional()==back && all().Contains("/hooks")==back,"and with the result of "+action);
+                    window(0).Close();
+                    settle();
+                    send(version("failed","edited",back));
+                    send(new {type="hookEnd",id="version"});
+                    settle();
+                    Expect(orders.Count==0,"gone after "+action);
+                }
+
+                // Kept hooks need no connection: the menu leads to their window, and each click there asks once more.
+                var keep=(Button)menu.FindName("Hooks");
+                send(new {type="hooksKept",items=new object[0]});
+                Expect(keep.Visibility==Visibility.Visible,"always there with a connection");
+                type.GetField("hooks",Private).SetValue(app,null);
+                send(new {type="hooksKept",items=new object[0]});
+                Expect(keep.Visibility!=Visibility.Visible,"nothing to show without a connection");
+                send(new {type="hooksKept",items=new object[]{
+                    new {id="k1",name="check.mjs",tool="claude",off=true,until=(string)null,readable=true},
+                    new {id="k2",name=(string)null,tool="codex",off=false,until="2026-10-28T10:00:00.000Z",readable=false}}});
+                Expect(keep.Visibility==Visibility.Visible,"kept hooks have their own way in");
+                Func<List<Button>> choices=()=>((StackPanel)Field(Field(app,"hooks"),"kept")).Children.OfType<StackPanel>().SelectMany(row=>((WrapPanel)row.Children[2]).Children.OfType<Button>()).ToList();
+                Expect(choices().Count==3,"an entry that does not open can only be deleted");
+                Func<string,string,string,string,string,object> own=(key,action,state,hash,reason)=>new {
+                    type="hook",id=key,action=action,local=true,foreign=true,recipe=(string)null,change=false,name="check.mjs",rules=(object)null,moments=new string[0],filter="any",state=state,stale=false,hash=hash,before=(object)null,
+                    targets=new[]{new {tool="codex",file=@"C:\Test\hooks.json",before=(string)null,after=(string)null,ok=state=="done"?(object)true:null,reason=reason,on=false,off=false,forget=false,entry="{}",moved=true}}};
+                choices()[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expect(sent.Count==4 && (string)sent[3]["action"]=="keptBack" && (string)sent[3]["id"]=="k1","bring back");
+                // An order that is open already makes room for the answer to the click.
+                send(hook("open","ask","x1",false));
+                send(own("back","undo","ask","x2",null));
+                Expect(shown(1) && !shown(0),"the question of the click comes first");
+                Expect(((DockPanel)Field(orders[1],"buttons")).Children.Count==2,"nobody else can have asked for it");
+                read();
+                press(1,0);
+                Expect(sent.Count==5 && (string)sent[4]["action"]=="hookAllow" && (string)sent[4]["id"]=="back" && (string)sent[4]["hash"]=="x2","yes to bringing back");
+                send(own("back","undo","done","x2",null));
+                Expect(shown(1) && text(1).Contains("/hooks"),"says that Codex asks again");
+                window(1).Close();
+                settle();
+                Expect(orders.Count==1 && !shown(0) && buttons.Count==1,"the order keeps its row");
+                choices()[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expect(sent.Count==6 && (string)sent[5]["action"]=="keptDrop" && (string)sent[5]["id"]=="k2","delete for good");
+                send(own("drop","drop","ask","x3",null));
+                Expect(shown(1),"in front of the order as well");
+                window(1).Close();
+                settle();
+                Expect(sent.Count==7 && (string)sent[6]["action"]=="hookDeny" && (string)sent[6]["id"]=="drop" && buttons.Count==1,"closing takes the click back");
+                send(new {type="hookEnd",id="drop"});
+                settle();
+                Expect(orders.Count==1,"and nothing of it stays");
+                send(own("no","undo","failed","x4","exists"));
+                Expect(orders.Count==2 && shown(1),"says at once why it does not work");
+                window(1).Close();
+                settle();
+                send(new {type="hookEnd",id="open"});
+                settle();
+                Expect(orders.Count==0 && buttons.Count==0,"no question left");
+                send(new {type="hooksKept",items=new object[0]});
+                Expect(keep.Visibility!=Visibility.Visible,"nothing kept, nothing to open");
+                sent.RemoveRange(3,sent.Count-3);
+                send(new {type="hooks",show=true,accept=false});
+
                 // Before the switch is turned on, its window names everything that is sent.
                 var told=String.Join(" ",((StackPanel)((ScrollViewer)((DockPanel)((Window)Field(Field(app,"hooks"),"win")).Content).Children[1]).Content).Children.OfType<TextBlock>().Select(b=>b.Text));
                 Expect(told.Contains("wann Hooks aus Pinbase gelaufen sind und mit welchem Ergebnis") || told.Contains("when hooks from Pinbase ran and with which result"),"the note names runs and results");
+                Expect(told.Contains("sieht Pinbase auch das neue Zeitlimit und die neue Liste") || told.Contains("Pinbase also sees the new time limit and the new list"),"the note names what an edit here sends");
 
                 // Notices never take the balloon from a folder approval. The worker hears only of those that were shown.
                 var balloons=type.GetField("balloon",Private);

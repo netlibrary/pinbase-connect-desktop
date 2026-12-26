@@ -4,6 +4,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { commit, edit, locate, readTarget, reasonOf } from './hook-file.mjs'
+import { atomic } from './mcp-bridge.mjs'
 
 const group = (command, matcher) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 60 }] })
 const mine = group('node "C:\\a b\\ü.mjs"', 'Bash')
@@ -164,4 +165,21 @@ test('An own group is found where it moved to, but not when it is there twice or
   assert.equal(locate({ Stop: [mine, x, mine] }, entry), -1)
   assert.equal(locate({ Stop: [{ ...mine, extra: 1 }] }, entry), -1)
   assert.equal(locate({}, entry), -1)
+})
+
+test('The new text is on the disk before the last look, and a change until then stops the writing', async t => {
+  const p = profile(t)
+  writeFileSync(p.files.claude, '{"old":1}')
+  const seen = []
+  await assert.rejects(atomic(p.files.claude, '{"new":1}', async () => {
+    const [temp] = readdirSync(join(p.home, 'c')).filter(n => n.endsWith('.tmp'))
+    seen.push(readFileSync(join(p.home, 'c', temp), 'utf8'), readFileSync(p.files.claude, 'utf8'))
+    throw Error('changed')
+  }), /changed/)
+  assert.deepEqual(seen, ['{"new":1}', '{"old":1}'])
+  const target = await p.read('claude')
+  writeFileSync(p.files.claude, '{"other":1}')
+  await assert.rejects(commit(target, '{"new":1}'), e => e.message === 'changed' && !e.written)
+  assert.equal(readFileSync(p.files.claude, 'utf8'), '{"other":1}')
+  assert.deepEqual(readdirSync(join(p.home, 'c')), ['settings.json'])
 })

@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commandAllowed, groupsFor, hookOrders, noticeServer, pipeName, programPath } from './hook-orders.mjs'
-import { hookView, shorten } from './hooks.mjs'
+import { keptHooks } from './hook-kept.mjs'
+import { describe, hookView, shorten } from './hooks.mjs'
 
 const windows = { skip: process.platform !== 'win32' && 'Windows only' }
 const node = process.execPath
@@ -264,6 +265,8 @@ test('Without a listener the message ends silently', windows, async t => {
 
 // ---- Orders against a small server with the rules of Pinbase
 
+/** Stands for the encryption of Windows, without its half second */
+const seal = async (value, open) => (open ? Buffer.from(value, 'base64').toString() : Buffer.from(value).toString('base64'))
 function desk(t, more = {}) {
   const home = folder(t)
   const files = { claude: join(home, 'c', 'settings.json'), codex: join(home, 'x', 'hooks.json') }
@@ -274,7 +277,8 @@ function desk(t, more = {}) {
   const server = { orders: [], online: true, status: 0 }
   const state = { accept: true, lists: 0, log: [] }
   const io = {
-    env, home, file: join(home, 'own-hooks.json'), pairing: 'a', shorten,
+    env, home, file: join(home, 'own-hooks.json'), pairing: 'a', shorten, describe,
+    kept: keptHooks({ file: join(home, 'kept-hooks.json'), protect: seal, now: () => state.now ?? Date.now() }), now: () => state.now ?? Date.now(),
     places: () => [],
     accept: () => state.accept,
     refuse: async () => { state.accept = false },
@@ -344,8 +348,9 @@ test('Nothing is written before a yes with the shown content', async t => {
   await p.beat()
   const ask = p.ask(o.id)
   assert.deepEqual([ask.state, ask.change, ask.stale, ask.name, ask.moments, ask.filter, ask.before], ['ask', false, false, 'check.mjs', ['activity'], 'any', null])
-  assert.deepEqual(Object.keys(ask).sort(), ['action', 'always', 'before', 'change', 'dropped', 'everywhere', 'filter', 'forget', 'hash', 'id', 'moments', 'name', 'recipe', 'renews', 'replaces', 'rules',
-    'stale', 'state', 'targets', 'type', 'unread'])
+  assert.deepEqual(Object.keys(ask).sort(), ['action', 'always', 'before', 'change', 'dropped', 'everywhere', 'filter', 'foreign', 'forget', 'hash', 'id', 'local', 'moments', 'name', 'recipe', 'renews',
+    'replaces', 'rules', 'stale', 'state', 'targets', 'type', 'unread'])
+  assert.deepEqual([ask.foreign, ask.local], [false, false])
   assert.deepEqual(ask.targets.map(x => [x.tool, x.file, x.before, x.ok, x.reason]), [['claude', p.files.claude, null, null, null], ['codex', p.files.codex, null, null, null]])
   // The command, and the entry that only notes its start
   assert.ok(ask.targets.every(x => /^"?[A-Z]:\\[^\n]*node[^\n]* C:\\w\\check\.mjs\n"?[A-Z]:\\[^\n]*'pinbase run 1';[^\n]*$/i.test(x.after)))
@@ -710,12 +715,19 @@ test('An entry changed by hand keeps its owner only where its place is certain',
     assert.deepEqual(await owners(s.p, tool), [[null], [null, null]])
 
     // Removed: the next one moved to its place.
-    for (const list of [x => [x.a, x.b], x => [x.a, x.b, foreign('node c.mjs')], x => [x.b, x.edited, x.a]]) {
+    for (const list of [x => [x.a, x.b], x => [x.a, x.b, foreign('node c.mjs')]]) {
       s = await start()
       s.put(list(s))
       assert.deepEqual(await states(s.p), [tool + ' changed'])
       assert.ok((await owners(s.p, tool)).flat().every(o => o === null))
     }
+    // Moved and changed at the same time: the note in the same group still names its hook.
+    s = await start()
+    s.put([s.b, s.edited, s.a])
+    assert.deepEqual(await owners(s.p, tool), [[null], [{ hook: s.hook }], [null]])
+    s.put([s.b, { ...s.edited, hooks: s.edited.hooks.slice(0, 1) }, s.a])
+    await s.p.restart()
+    assert.ok((await owners(s.p, tool)).flat().every(o => o === null))
 
     // Two own hooks, both changed at the same time, and one that takes the place of the other
     s = await start()

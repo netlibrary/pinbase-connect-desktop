@@ -15,7 +15,7 @@ export const reasonOf = (e) =>
   ['EPERM', 'EACCES', 'EBUSY'].includes(e?.code) ? 'locked' : reasons.includes(e?.message) ? e.message : 'failed'
 
 /** Spans of all values. The text is valid JSON already, so only the structure is of interest. */
-function scan(text) {
+export function scan(text) {
   let at = 0
   const space = () => {
     while (' \t\r\n'.includes(text[at] || 'x')) at++
@@ -70,7 +70,7 @@ export function skipsAll(hooks) {
     hooks[event].some((g) => !isObject(g) || (g.matcher !== undefined && !text(g.matcher)) || !Array.isArray(g.hooks) || g.hooks.some(wrong))))
 }
 /** The hooks part of a file, or an error if a part this module relies on has another shape */
-function hooksOf(text, tool) {
+export function hooksOf(text, tool) {
   let data
   try {
     data = JSON.parse(text)
@@ -84,13 +84,13 @@ function hooksOf(text, tool) {
   if (!isObject(hooks) || (tool === 'claude' && skipsAll(hooks))) throw Error('damaged')
   return { data, hooks }
 }
-const groupsOf = (hooks, event) => {
+export const groupsOf = (hooks, event) => {
   const groups = Object.hasOwn(hooks, event) ? hooks[event] : []
   if (!Array.isArray(groups) || groups.some((g) => !isObject(g) || !Array.isArray(g.hooks))) throw Error('damaged')
   return groups
 }
 /** One key of an object. Which of two equal keys counts is not certain. */
-function member(node, key) {
+export function member(node, key) {
   const found = node.items.filter((i) => i.key === key)
   if (found.length > 1) throw Error('damaged')
   return found[0]?.value
@@ -199,14 +199,17 @@ const same = (a, b) => (a === null || b === null ? a === b : a.equals(b))
 
 /**
  * Writes the new text if the file still has the bytes the user saw. Neither app offers a lock.
+ * The new text is on the disk before the last look, so only the renaming lies between both.
  * An error with `written` came after the writing: the new text is probably there, but was not seen.
  */
 export async function commit(target, text) {
   if (text === target.text && target.bytes) return
-  if (!same(await bytesOf(target.file), target.bytes)) throw Error('changed')
   const body = Buffer.from((target.bom ? '\uFEFF' : '') + text)
   if (body.length > maxBytes) throw Error('failed')
-  if (target.bytes) await atomic(target.file, body)
+  if (target.bytes)
+    await atomic(target.file, body, async () => {
+      if (!same(await bytesOf(target.file), target.bytes)) throw Error('changed')
+    })
   else
     await writeFile(target.file, body, { flag: 'wx', mode: 0o600, flush: true }).catch((e) => {
       throw e.code === 'EEXIST' ? Error('changed') : e

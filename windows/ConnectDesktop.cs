@@ -19,7 +19,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs"};
+        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs","task-channel.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs","hook-foreign.mjs","hook-kept.mjs","hook-compare.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -30,16 +30,28 @@ namespace Pinbase {
         HooksDialog hooks;
         // Open orders for hooks, oldest first. One dialog is shown at a time.
         readonly List<HookDialog> orders=new List<HookDialog>();
+        // A click on a kept hook waits for its question.
+        bool clicked;
+        // The window is there as soon as somebody is connected or something is kept.
+        HooksDialog HookWindow(){
+            return hooks??(hooks=new HooksDialog(T,ProductIcon,(show,accept)=>Send(new {action="hooksSave",show=show,accept=accept}),
+                (actionName,id)=>{clicked=true;Send(new {action=actionName,id=id});}));
+        }
         void HookMessage(Dictionary<string,object> msg){
             string id=(string)msg["id"];
             var order=orders.FirstOrDefault(o=>o.Id==id);
-            if(order==null){
-                if((string)msg["state"]!="ask")return;
+            object value;
+            bool local=msg.TryGetValue("local",out value) && (bool)value,first=order==null;
+            if(first){
+                // For a click there can be an answer without a question: why it does not work.
+                if((string)msg["state"]!="ask" && !local)return;
                 order=new HookDialog(id,T,ProductIcon,(actionName,hash)=>Send(hash==null
                     ? (object)new {action=actionName,id=id} : new {action=actionName,id=id,hash=hash}),SyncHooks);
                 orders.Add(order);
             }
             order.Render(msg);
+            // The answer to a click comes to the front. Everything else waits for its turn.
+            if(local && (first || clicked)){clicked=false;OpenHook(order);}
             SyncHooks();
         }
         // Every order that waits for an answer has a row. Closing a dialog brings up the next one not seen yet.
@@ -100,7 +112,7 @@ namespace Pinbase {
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
                         sample.Render(test.json.Deserialize<Dictionary<string,object>>("{\"title\":\"Pinbase\",\"folder\":\"C:\\\\Test\",\"expires\":1999999999000,\"project\":\"demo\",\"targets\":[{\"tool\":\"codex\",\"state\":\"ready\",\"permissions\":[{\"server\":\"Context7\",\"host\":\"mcp.context7.com\",\"read\":true,\"probe\":\"query-docs\",\"name\":\"tools\"}]}]}"));
                     }
-                    using(var sample=new HooksDialog(T,ProductIcon,(show,accept)=>{})) if(!sample.Check()) return 13;
+                    using(var sample=new HooksDialog(T,ProductIcon,(show,accept)=>{},(name,id)=>{})) if(!sample.Check()) return 13;
                     using(var sample=new HookDialog("order",T,ProductIcon,(name,hash)=>{},delegate{})) if(!sample.Check()) return 14;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.menu.GrantCount!=1) return 3;
@@ -365,10 +377,14 @@ namespace Pinbase {
                     break;
                 case "mcp": SetupMessage(m);break;
                 case "hooks":
-                    if(hooks==null) hooks=new HooksDialog(T,ProductIcon,(show,accept)=>Send(new {action="hooksSave",show=show,accept=accept}));
-                    hooks.SetSaved((bool)m["show"],(bool)m["accept"]);
+                    HookWindow().SetSaved((bool)m["show"],(bool)m["accept"]);
                     menu.SetHooks((bool)m["show"],hooks.Open);
                     if(!(bool)m["accept"]) foreach(var order in orders) order.Refused(true);
+                    break;
+                case "hooksKept":
+                    clicked=false;
+                    HookWindow().SetKept((System.Collections.IEnumerable)m["items"]);
+                    if(!hooks.Connected) menu.SetHooks(null,hooks.HasKept ? hooks.Open : (Action)null);
                     break;
                 case "refuseError":
                     if(hooks!=null) hooks.Refused();

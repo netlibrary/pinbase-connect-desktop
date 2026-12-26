@@ -42,10 +42,12 @@ export async function protect(value, open = false) {
   if (!result) throw Error('storage')
   return open ? Buffer.from(result, 'base64').toString('utf8') : result
 }
-export async function atomic(file, body) {
+/** `check` runs right before the new file takes the place of the old one. If it throws, the old one stays. */
+export async function atomic(file, body, check) {
   const temp = file + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(temp, body, { mode: 0o600, flag: 'wx', flush: true })
+    await check?.()
     await rename(temp, file)
   } finally {
     await unlink(temp).catch(() => {})

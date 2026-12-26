@@ -136,10 +136,11 @@ namespace Pinbase {
             Get<Button>("Mcp").Content=rows;
         }
         Action openHooks;
-        public void SetHooks(bool shown,Action open) {
+        // shown: whether Pinbase sees the hooks. Without a connection there is only the window with the kept ones, if any.
+        public void SetHooks(bool? shown,Action open) {
             openHooks=open;
-            ShowPart("Hooks",true);
-            Get<Button>("Hooks").Content=shown ? T("Hooks anzeigen: an","Show hooks: on") : T("Hooks anzeigen: aus","Show hooks: off");
+            ShowPart("Hooks",open!=null);
+            Get<Button>("Hooks").Content=shown==null ? T("Aufbewahrte Hooks","Kept hooks") : shown==true ? T("Hooks anzeigen: an","Show hooks: on") : T("Hooks anzeigen: aus","Show hooks: off");
         }
         public void SetUpdate(string version, string state) {
             ShowPart("UpdateGroup",version!=null);
@@ -226,7 +227,7 @@ namespace Pinbase {
             if(Shown("Hooks")) return false;
             SetHooks(true,delegate {});
             if(!Shown("Hooks")) return false;
-            ShowPart("Hooks",false);
+            SetHooks(null,null);
             return !Shown("AdminGroup") && !Visible;
         }
         bool Shown(string name) { return Get<FrameworkElement>(name).Visibility==Visibility.Visible; }

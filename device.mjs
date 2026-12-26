@@ -152,7 +152,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
           ...(desktop?.admin ? {adminMenu:true} : {}),
           // Switches that cannot be read right now are not reported as off: Pinbase would drop the list
           // and end waiting orders. Without hookOrders it leaves both as they are.
-          ...(desktop?.hooks ? showHooks === undefined ? {hooks:true} : {hooks:showHooks,hookOrders:takeOrders,hookGuards:true} : {}),
+          ...(desktop?.hooks ? showHooks === undefined ? {hooks:true} : {hooks:showHooks,hookOrders:takeOrders,hookGuards:true,hookForeign:true} : {}),
           problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
       })
       if (response.status===401) {
@@ -160,14 +160,14 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
         return false
       }
       if (!response.ok) throw Error('offline')
-      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks,hookOrders,hookGuards} = await response.json()
+      const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks,hookOrders,hookGuards,hookForeign} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
       if (desktop?.stopping) return true
       desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
       desktop?.sync(enabled,declined)
       await desktop?.installer?.sync(mcpSetup,token)
       // Orders wait in a queue of their own. Only a server that knows them sends this array.
-      desktop?.hooks?.offer?.(hookOrders,takeOrders,hookGuards===true)
+      desktop?.hooks?.offer?.(hookOrders,takeOrders,hookGuards===true,hookForeign===true)
       // Only a server that knows hook lists offers this, and it takes them only after a heartbeat
       // that said yes. Reading never delays the heartbeat.
       if (hooks === true && showHooks) void desktop?.hooks?.sync()

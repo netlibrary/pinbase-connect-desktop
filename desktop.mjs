@@ -1,7 +1,8 @@
 import { installer } from './mcp-setup.mjs'
-import { noticeServer } from './hook-orders.mjs'
+import { keptHooks } from './hook-kept.mjs'
+import { hookOrders, noticeServer } from './hook-orders.mjs'
 import { dropRuns, runsDir } from './hook-runs.mjs'
-import { hookView } from './hooks.mjs'
+import { describe, hookView, shorten } from './hooks.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
 import { browserRequest, discover, pairingToken, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
@@ -173,6 +174,13 @@ async function main() {
   const admin=target ? adminAccess(target,notify) : null
   const input=createInterface({input:process.stdin})
   const notices=noticeServer(notify)
+  // Kept hooks do not belong to a pairing: they can be brought back and deleted without one, and their
+  // time runs out then as well.
+  const kept=keptHooks({file:join(root,'kept-hooks.json')})
+  const alone=hookOrders(notify,{env:process.env,home:homedir(),pairing:null,kept,describe,shorten,places:()=>[],
+    accept:()=>false,refuse:async()=>{},post:async()=>false,refresh:async()=>{}})
+  void alone.tend()
+  const tending=setInterval(()=>{if(!desktop?.hooks)void alone.tend()},60000)
   let desktop,wake,request,stopping=false,clicked=false
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
@@ -190,8 +198,8 @@ async function main() {
         void desktop?.hooks?.set(msg).then(()=>wake?.(),()=>notify({type:'saveError'}))
         return
       }
-      if(['hookAllow','hookDeny','hookNotMe'].includes(msg.action)){
-        void desktop?.hooks?.answer(msg)
+      if(['hookAllow','hookDeny','hookNotMe','keptBack','keptDrop'].includes(msg.action)){
+        void (desktop?.hooks ? desktop.hooks.answer(msg) : alone.handle(msg))
         // Pinbase hears at once that this computer takes no more orders.
         if(msg.action==='hookNotMe')wake?.()
         return
@@ -243,16 +251,18 @@ async function main() {
     }
     if(!config || stopping) return
     saveSetup(file,config)
+    await alone.leave()
+    if(stopping) return
     desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
     desktop.installer=installer(config,notify)
-    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify,{lang:process.argv[2]==='de'?'de':'en'})
+    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify,{kept,lang:process.argv[2]==='de'?'de':'en'})
     await desktop.hooks.load()
     desktop.admin=admin
     desktop.wait=wait
     desktop.wake=()=>wake?.()
     desktop.display()
     await runDevice(config,'--remember',desktop)
-  } finally {admin?.authorize(false);request?.close();notices.close();input.close();process.stdin.pause()}
+  } finally {clearInterval(tending);admin?.authorize(false);request?.close();notices.close();input.close();process.stdin.pause()}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{process.exitCode=1})

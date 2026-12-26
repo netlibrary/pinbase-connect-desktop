@@ -131,7 +131,7 @@ test('The list of an old check is read from its text, and only if the line is ou
   const read = (code) => listOf({ command: 'node.exe', args: ['-e', code] })
   assert.deepEqual(read(code), ['.env', '*.key'])
   for (const [a, b] of [["'pinbase protect 1';", "'pinbase block 1';"], ["'pinbase protect 1';", ''], ["['.env'", "[1,'.env'"], ["'*.key'", "'*.key'+x"], ["'*.key'", "'**'"], ["'*.key'", "'.ENV'"],
-    ["'*.key'", "'\\n'"], ["'*.key'", "'\\u002'"], ["'*.key'", "'\\u0027'"], ["'.env','*.key',", ''], ['/own-hooks.json', '/other.json'], ['/hook-runs/', '/x'], ["tool:'claude'", "tool:'other'"], ["],say:'", '],x:1,say:\'']]) {
+    ["'*.key'", "'\\n'"], ["'*.key'", "'\\u002'"], ["'*.key'", "'\\u0027'"], ["'.env','*.key',", ''], ['/own-hooks.json', '/other.json'], ['/hook-runs/', '/x'], ["tool:'claude'", "tool:'other'"], ["],say:'", '],x:1,say:\''], ['process.exit(code)', 'process.exit(0)'], ["],say:'", "],say:'x"]]) {
     assert.ok(code.includes(a), a)
     assert.equal(read(code.replace(a, b)), null, b)
   }

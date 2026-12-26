@@ -130,7 +130,7 @@ export const runCode = ({ tool, hook, moment }) =>
   checked(`'pinbase run 1';(${lineOf(noteStart)})(' ${[hook, tool, moment, 'started'].join(' ')}\\n')`)
 
 /** The code behind node -e, or an empty text */
-const inlineOf = (handler) => {
+export const inlineOf = (handler) => {
   const code = Array.isArray(handler?.args)
     ? handler.args[0] === '-e' && handler.args[1]
     : / -e "(.*)"$/s.exec(handler?.command ?? '')?.[1]
@@ -143,17 +143,25 @@ export function markOf(handler) {
 }
 
 /**
- * The list in a check that Pinbase wrote, read from its text and never run. Null if anything differs
- * from what guardCode writes. Without the two paths that every list of "Dateien schützen" gets, see `also`.
+ * What differs from hook to hook in a check, read from its text and never run: { tool, hook, recipe, rules, also }.
+ * Null for anything else. This does not say that the check itself is still the one from Pinbase.
  */
-export function listOf(handler) {
-  const [, recipe, list] = /^'pinbase (protect|block) \d{1,4}';\(function guard\(.*?\}\)\(\{tool:'(?:claude|codex)',hook:'[\w-]{36}',recipe:'\1',rules:\[('(?:[^'\\]|\\u[0-9a-f]{4})*'(?:,'(?:[^'\\]|\\u[0-9a-f]{4})*')*)\],say:'/s
+export function partsOf(handler) {
+  const [, recipe, tool, hook, list] = /^'pinbase (protect|block) \d{1,4}';\(function guard\(.*?\}\)\(\{tool:'(claude|codex)',hook:'([\w-]{36})',recipe:'\1',rules:\[('(?:[^'\\]|\\u[0-9a-f]{4})*'(?:,'(?:[^'\\]|\\u[0-9a-f]{4})*')*)\],say:'/s
     .exec(inlineOf(handler)) ?? []
   if (!recipe) return null
   const rules = list.slice(1, -1).split("','").map((rule) => rule.replace(/\\u(.{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16))))
-  if (recipe === 'protect') {
-    const [record, journal] = rules.splice(-2)
-    if (!record?.endsWith('/own-hooks.json') || !journal?.endsWith('/hook-runs/')) return null
-  }
-  return rulesAllowed(recipe, rules) ? rules : null
+  const also = recipe === 'protect' ? rules.splice(-2) : []
+  if (recipe === 'protect' && (!also[0].endsWith('/own-hooks.json') || !also[1]?.endsWith('/hook-runs/'))) return null
+  return { tool, hook, recipe, rules, also }
+}
+
+/**
+ * The list in a check that Pinbase wrote. Null if anything differs from what guardCode writes. Without the
+ * two paths that every list of "Dateien schützen" gets, see `also`.
+ */
+export function listOf(handler) {
+  const own = partsOf(handler)
+  const isOurs = () => Object.keys(texts).some((lang) => guardCode({ ...own, lang }) === inlineOf(handler))
+  return own && rulesAllowed(own.recipe, own.rules) && isOurs() ? own.rules : null
 }

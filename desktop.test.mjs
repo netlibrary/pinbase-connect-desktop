@@ -12,6 +12,8 @@ import { request as httpRequest } from 'node:http'
 import { browserRequest, restorePairing, rememberPairing } from './pairing.mjs'
 import { connectionEvents, syncedSetup, importSetup, localDecisions, saveSetup } from './desktop.mjs'
 import { receiver } from './device.mjs'
+import { entriesOf, proofOf, take } from './hook-foreign.mjs'
+import { keptHooks } from './hook-kept.mjs'
 
 const place = name => ({id:randomUUID(),projectId:randomUUID(), folder:join(process.cwd(),name)})
 test('Only a fresh pairing announces the first successful check, even after an initial retry',()=>{
@@ -236,6 +238,69 @@ test('A computer disconnected in Pinbase leaves no journal behind', {timeout:140
   assert.equal((await done)[0],0)
   assert.ok(shown)
   assert.ok(!existsSync(runs))
+})
+
+for(const paired of [false,true])test('Kept hooks come back and go for good '+(paired?'with':'without')+' a pairing', {timeout:20000}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connect-kept-'))
+  const stub=join(dir,'stub.mjs'),claude=join(dir,'claude'),root=join(dir,'Pinbase','Connect Desktop')
+  const slot={...place('kept'),folder:dir}
+  for(const folder of [claude,root])mkdirSync(folder,{recursive:true})
+  const settings=join(claude,'settings.json')
+  const text=JSON.stringify({model:'x',hooks:{Stop:[{hooks:[{type:'command',command:'node C:/w/a.mjs'}]},{hooks:[{type:'command',command:'node C:/w/b.mjs'}]}]}},null,2)
+  writeFileSync(settings,text)
+  // Two entries were taken out, each sealed by Windows itself.
+  const store=keptHooks({file:join(root,'kept-hooks.json')})
+  const [first,second]=[randomUUID(),randomUUID()]
+  let left=text
+  for(const [id,until] of [[second,store.inDays(30)],[first,null]]){
+    const entry=entriesOf({text:left,hooks:JSON.parse(left).hooks},'claude')[id===second?1:0]
+    const {text:next,gone}=take(left,entry,'claude')
+    await store.put({id,pairing:'another',tool:'claude',short:{program:'node',file:id===first?'a.mjs':'b.mjs'},known:proofOf(entry.content),beside:0,text:await store.seal(gone),until})
+    left=next
+  }
+  writeFileSync(settings,left)
+  if(paired)await rememberPairing({anchor:slot.id,token:'a'.repeat(64)},join(dir,'.pinbase','connect'))
+  writeFileSync(stub,[
+    "import { homedir } from 'node:os'",
+    "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
+    "globalThis.fetch=async(_,options)=>{",
+    "  const report=JSON.parse(options.body)",
+    "  if(report.hookOrder) process.exit(6)",
+    "  return Response.json(report.discover ? {places:["+JSON.stringify(slot)+"]} : {desktop:'windows',enabled:[]})",
+    "}"
+  ].join('\n'))
+  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
+    env:{HOME:dir,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,CLAUDE_CONFIG_DIR:claude,CODEX_HOME:join(dir,'codex'),SystemRoot:process.env.SystemRoot??''},
+    stdio:['pipe','pipe','ignore'],windowsHide:true
+  })
+  t.after(()=>{child.kill();rmSync(dir,{recursive:true,force:true})})
+  const done=once(child,'exit')
+  const send=message=>child.stdin.write(JSON.stringify(message)+'\n')
+  const windows=[],asked=[]
+  let started=false,back='',ready=false
+  for await(const line of createInterface({input:child.stdout})){
+    if(!line.startsWith('PBC '))continue
+    const event=JSON.parse(line.slice(4))
+    if(event.type==='hooksKept')windows.push(event.items.map(i=>[i.id,i.name,i.off,i.readable]))
+    if(event.type===(paired?'online':'welcome'))ready=true
+    if(ready && windows.length && !started){
+      started=true
+      send({action:'keptBack',id:first})
+    }
+    if(event.type!=='hook')continue
+    asked.push([event.action,event.state,event.local])
+    if(event.state==='ask')send({action:'hookAllow',id:event.id,hash:event.hash})
+    if(event.state==='done' && event.action==='undo'){
+      back=readFileSync(settings,'utf8')
+      send({action:'keptDrop',id:second})
+    }
+    if(event.state==='failed' || event.state==='done' && event.action==='drop')send({action:'stop'})
+  }
+  assert.equal((await done)[0],0)
+  assert.deepEqual(asked,['undo','drop'].flatMap(action=>['ask','writing','done'].map(state=>[action,state,true])))
+  assert.deepEqual(windows[0],[[first,'a.mjs',true,true],[second,'b.mjs',false,true]])
+  assert.deepEqual(JSON.parse(back).hooks.Stop.map(g=>g.hooks[0].command),['node C:/w/a.mjs'])
+  assert.deepEqual(JSON.parse(readFileSync(join(root,'kept-hooks.json'),'utf8')).items.map(i=>i.id),[first])
 })
 
 test('No change after timeout, revocation, project or path switch, replaced grant or refusal',()=>{

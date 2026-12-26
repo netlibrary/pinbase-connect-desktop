@@ -72,8 +72,11 @@ test('the heartbeat says whether this computer takes hook orders and never waits
   // Only a server that knows protection hooks says so.
   reply={hookOrders:[],hookGuards:true}
   await device.poll('test')
-  assert.deepEqual(bodies.map(b=>[b.hookOrders,b.hookGuards]),[[false,true],[true,true],[true,true]])
-  assert.deepEqual(offers,[[undefined,false,false],[[{id:'x'}],true,false],[[],true,true]])
+  // And only one that knows adopted and kept hooks says that.
+  reply={hookOrders:[],hookGuards:true,hookForeign:true}
+  await device.poll('test')
+  assert.deepEqual(bodies.map(b=>[b.hookOrders,b.hookGuards,b.hookForeign]),[[false,true,true],[true,true,true],[true,true,true],[true,true,true]])
+  assert.deepEqual(offers,[[undefined,false,false,false],[[{id:'x'}],true,false,false],[[],true,true,false],[[],true,true,true]])
   assert.equal(device.busy,false)
   hooks.writing=true
   assert.equal(device.busy,true)
@@ -81,7 +84,7 @@ test('the heartbeat says whether this computer takes hook orders and never waits
     bodies.push(JSON.parse(options.body))
     return Response.json({enabled:[]})
   },{...desktop,hooks:undefined}).poll('test')
-  assert.equal('hookOrders' in bodies.at(-1) || 'hookGuards' in bodies.at(-1),false)
+  assert.equal(['hookOrders','hookGuards','hookForeign'].some(k=>k in bodies.at(-1)),false)
 })
 test('switches that cannot be read yet are not reported as off',async ()=>{
   const bodies=[],offers=[]
@@ -93,10 +96,10 @@ test('switches that cannot be read yet are not reported as off',async ()=>{
     return Response.json({enabled:[],hooks:true,...(bodies.at(-1).hookOrders===undefined ? {} : {hookOrders:[]})})
   },{declined:()=>[],sync:()=>{},stopping:false,hooks})
   await device.poll('test')
-  assert.deepEqual([bodies[0].hooks,'hookOrders' in bodies[0],'hookGuards' in bodies[0],reads],[true,false,false,0])
+  assert.deepEqual([bodies[0].hooks,'hookOrders' in bodies[0],'hookGuards' in bodies[0],'hookForeign' in bodies[0],reads],[true,false,false,false,0])
   await device.poll('test')
   assert.deepEqual([bodies[1].hooks,bodies[1].hookOrders,reads],[true,true,1])
-  assert.deepEqual(offers,[[undefined,false,false],[[],true,false]])
+  assert.deepEqual(offers,[[undefined,false,false,false],[[],true,false,false]])
 })
 test('Windows uses an explicit CLI first and falls back to the registered app only', async () => {
   const cli = 'D:\\Program Files\\CLI\\codex.exe'
