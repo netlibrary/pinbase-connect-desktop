@@ -4,6 +4,11 @@ import { stat } from 'node:fs/promises'
 import { normalize, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
+import { born, stopTree } from './process-tree.mjs'
+
+/** Adresse, unter der Agenten das Gedächtnis von Pinbase erreichen */
+export const memoryUrl = 'https://api.pinbase.app/mcp'
+const uuid = value => typeof value === 'string' && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)
 
 // Die lokale Auswahl gilt nur für den laufenden Turn und die zugestellte Referenz.
 // Die Pinbase-API prüft zusätzlich Verbindung, Rolle, Version und Eigentümer.
@@ -28,32 +33,46 @@ export function permitsTaskCall(params, context) {
   if (meta.tool_name === 'memory_session_start') {
     return !context.started && only('project','role','client_session','session_id','machine','folder','os','goal','branch','role_chat') &&
       a.project === projectId && (a.role ?? null) === (input.roleId ?? null) &&
-      a.client_session === threadId && (a.session_id === undefined || /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(a.session_id)) &&
-      (a.machine === undefined || isThisMachine(a.machine)) && (a.folder === undefined || a.folder === cwd) &&
+      a.client_session === threadId && (a.session_id === undefined || uuid(a.session_id)) &&
+      // Mit dem Zugang von Pinbase Desktop sind Rechner und Ordner Pflicht.
+      (a.machine === undefined ? !context.ownAccess : isThisMachine(a.machine)) &&
+      (a.folder === undefined ? !context.ownAccess : a.folder === cwd) &&
       (a.role_chat === undefined || a.role_chat === false)
   }
-  if (meta.tool_name !== 'memory_task' || a.id !== input.id) return false
+  if (meta.tool_name !== 'memory_task') return false
+  // Eine Aufgabe für ein anderes System startet erst, wenn der Nutzer sie in Pinbase sendet.
+  // Ob ein Vorschlag zu diesem Chat gehört, prüft der Server.
+  if (a.action === 'suggest') return only('action','id','question','subject','reason','tool','computer') &&
+    (a.id === undefined || (uuid(a.id) && a.id !== input.id)) &&
+    [a.tool, a.computer].some(target => typeof target === 'string' && target.trim())
+  if (a.action === 'read' && a.id !== input.id) return uuid(a.id) && (a.session_id === undefined || uuid(a.session_id)) &&
+    Object.keys(a).every(k => ['action','id','session_id'].includes(k))
+  if (a.id !== input.id || (a.delivery !== undefined && a.delivery !== input.version)) return false
   switch (a.action) {
     case 'claim': return !input.reply && only('action','id','version') && a.version === input.version
-    case 'read': return only('action','id')
+    case 'read': return only('action','id','delivery')
     case 'continued': return input.reply === true && only('action','id','version') && a.version === input.version
-    case 'ask': return only('action','id','question','options','subject')
-    case 'finish': return only('action','id','result')
+    case 'ask': return only('action','id','delivery','question','options','subject')
+    case 'finish': return only('action','id','delivery','result')
     default: return false
   }
 }
 
-export function taskPrompt(input,threadId,cwd) {
+/** Mit memoryOnly nennt der Text den einen Pinbase-Server, dessen Aufrufe hier beantwortet werden. */
+export function taskPrompt(input,threadId,cwd,memoryOnly = false) {
   const task = input.id
   const ticket = input.free === true ? 'this Pinbase task' : input.repo + '#' + input.number
   const start = {project:input.projectId, ...(input.roleId ? {role:input.roleId} : {}),
     client_session:threadId, ...(cwd ? {machine:hostname(), folder:cwd} : {})}
-  const command = { action:input.reply ? 'read' : 'claim', id:task, ...(!input.reply ? {version:input.version} : {}) }
+  // Lesen, Fragen und Abschließen gelten nur für die Zustellung, mit der dieser Lauf gestartet wurde.
+  const run = { id:task, ...(input.delivery ? {delivery:input.version} : {}) }
+  const command = input.reply ? { action:'read', ...run } : { action:'claim', id:task, version:input.version }
   const calls = [
     'Follow project and approval rules. No deploy. Do not grant permissions. Use only the confirmed local project folder. Stop on any mismatch.',
     'Start or continue memory_session_start with ' + JSON.stringify(start) +
       '. Add session_id only if the startup hook supplied it for this chat. Leave role_chat unset.'
   ]
+  if (memoryOnly) calls.push('For Pinbase use only the MCP server pinbase-memory (tools mcp__pinbase_memory).')
   if (input.delivery) {
     calls.push(
       'Then immediately call memory_task action ' + command.action + ' with ' + JSON.stringify(command) +
@@ -63,9 +82,14 @@ export function taskPrompt(input,threadId,cwd) {
           JSON.stringify({action:'continued',id:task,version:input.version}) + '.'
         : input.free ? 'Use only the explicit user request. Do not infer a task from prior activity.'
           : 'Verify ' + ticket + ' is still ready, unassigned and authorized before working on it.',
-      'If a goal, permission or decision is missing, call memory_task with action ask, this id and a specific question. End the turn while waiting.',
-      'When done, call memory_task with action finish, this id and a short verified user-facing result.',
-      'This delivery is noninteractive. For Pinbase use only memory_session_start and memory_task. Do not send suggestions or additional messages.',
+      'If a goal or decision is missing, call memory_task with ' + JSON.stringify({action:'ask',...run}) +
+        ' and a specific question. End the turn while waiting.',
+      'If a permission is missing, do not ask for it. A reply in Pinbase cannot grant it. Use finish and say what the user has to do on this computer.',
+      'When done, call memory_task with ' + JSON.stringify({action:'finish',...run}) + ' and a verified user-facing result.',
+      'This delivery is noninteractive. For Pinbase use only memory_session_start and memory_task. Do not send additional messages.',
+      'Only if the user asks you to pass a task to a different tool or computer, call memory_task with action suggest, the complete task as question, ' +
+        'subject, reason and the target as tool or computer. The user sends it in Pinbase, nothing starts before that. ' +
+        'To see its state use action read with the returned id. To correct it use suggest with that id and the target.',
       'Local tools remain subject to existing sandbox permissions and project rules. Never inspect secrets or output keys.'
     )
   } else {
@@ -159,14 +183,15 @@ export function toolInventory(probe, now = () => performance.now()) {
   }
 }
 
-// Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts.
-export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject, signal) {
+// Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts. env enthält den Zugang von Pinbase Desktop und geht
+// ausschließlich an diesen Prozess.
+export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject, signal, env) {
   if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
-  let child
+  let child, run
   try {
     // Every request for approval is answered here. The variable keeps the hook "Let me know" from asking the user for a yes.
-    child = spawn(executable, args, { cwd, windowsHide: true, signal, stdio: ['pipe', 'pipe', 'ignore'],
-      env: { ...process.env, PINBASE_REMOTE: '1' } })
+    ({ child, run } = born(() => spawn(executable, args, { cwd, windowsHide: true, signal, stdio: ['pipe', 'pipe', 'ignore'],
+      env: { ...process.env, ...env, PINBASE_REMOTE: '1' } })))
   } catch { throw Error('codex_start') }
   const pending = new Map()
   const turns = new Map()
@@ -174,11 +199,18 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   const ended = []
   // Nur eine unverändert unbestätigte Zustellung kann der Server als fehlgeschlagen markieren.
   let settled
+  // Zustellversion, die gerade startet, und der angeforderte Stopp. Danach nimmt dieser Prozess nichts mehr an.
+  let starting, halt
   const finish = (id, status) => {
+    // Gemeldet wird das Ende erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
+    if (halt && !halt.over && !offline && turns.get(id)?.version === halt.version) {
+      endProcess()
+      return true
+    }
     const denied = permissions.get(id)?.denied
     if (denied || status !== 'completed') inventory.clear()
     permissions.delete(id)
-    const version = turns.get(id)
+    const version = turns.get(id)?.version
     if (version) ended.push({version, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
     if (!turns.delete(id)) return false
     settled?.()
@@ -215,19 +247,29 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     return !!status.data?.some(s => (!approvedProject || s.name === 'pinbase-memory') &&
       ['memory_session_start', 'memory_task'].every(k => Object.hasOwn(s.tools || {}, k)))
   })
+  function endProcess() {
+    if (halt.over) return
+    clearTimeout(halt.timer)
+    halt.over = stopTree(run).catch(() => {}).then(() => { child.kill() })
+  }
+  const interrupt = () => {
+    const [turnId, turn] = [...turns].find(([, t]) => t.version === halt.version) ?? []
+    if (turnId) call('turn/interrupt', { threadId: turn.threadId, turnId }).catch(() => {})
+  }
   const disconnected = () => {
     offline = true
+    clearTimeout(halt?.timer)
     inventory.clear()
     for (const id of turns.keys()) finish(id)
     for (const handle of pending.values()) handle({ error: true })
     pending.clear()
   }
-  let startFailure
+  let startFailure, conflict = false
   child.once('error', error => {
     startFailure = error.code === 'ENOENT' ? 'codex_missing' : 'codex_start'
     disconnected()
   })
-  child.once('exit', disconnected)
+  child.once('exit', () => halt?.over ? halt.over.then(disconnected) : disconnected())
   child.stdin.on('error', disconnected)
   createInterface({ input: child.stdout }).on('line', line => {
     let msg
@@ -236,6 +278,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
       if (!finish(msg.params.turn.id,msg.params.turn.status) && busy) completed.set(msg.params.turn.id,msg.params.turn.status)
       console.log('Codex · ' + msg.params.turn.status)
     }
+    // Ein anderer Server trägt denselben Namen. Codex meldet das nur hier, danach scheitert jeder Aufruf.
+    if (msg.method === 'configWarning' && JSON.stringify(msg.params ?? '').includes('mcp_servers.pinbase-memory')) conflict = true
     if (msg.id === undefined) return
     if (msg.method) {
       const scope = permissions.get(msg.params?.turnId)
@@ -247,10 +291,13 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         send({ id:msg.id, result:{action:'accept',content:{},_meta:null} })
         return
       }
-      // Für sonstige Rückfragen ist eine eigene Entscheidung erforderlich.
-      if (scope) scope.denied = true
-      console.error('Codex · ' + (msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
-      send({ id: msg.id, error: { code: -32601, message: 'Interactive approval required. Ask the user in Pinbase.' } })
+      // Einen abgelehnten Aufruf von Pinbase kann der Nutzer am Rechner nicht freigeben. Er gilt nicht als fehlendes Recht.
+      const own = msg.method === 'mcpServer/elicitation/request' && msg.params?.serverName === 'pinbase-memory'
+      if (scope && !own) scope.denied = true
+      console.error('Codex · ' + (own ? 'Pinbase call declined' : msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
+      send({ id: msg.id, error: { code: -32601, message: own
+        ? 'This call is not available in this delivery. Use only the calls named in the task.'
+        : 'This permission can only be given on the computer. Do not ask for it. If you cannot continue without it, use memory_task action finish and say what the user has to do there.' } })
     } else {
       pending.get(msg.id)?.(msg)
       pending.delete(msg.id)
@@ -261,7 +308,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     send({ method: 'initialized' })
   } catch (e) {
     child.kill()
-    throw Error(startFailure ?? (e.message === 'timeout' ? 'codex_timeout' : 'codex_start'))
+    throw Error(conflict ? 'memory_conflict' : startFailure ?? (e.message === 'timeout' ? 'codex_timeout' : 'codex_start'))
   }
   return {
     async signedIn() {
@@ -283,19 +330,35 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
     memoryReady: () => inventory.ready(),
+    get conflict() { return conflict },
+    /** Andere eingeschaltete Einträge des Nutzers für dieselbe Adresse */
+    async otherMemory() {
+      const { config } = await call('config/read', { cwd, includeLayers: false })
+      return Object.entries(config?.mcp_servers ?? {}).filter(([name, server]) => name !== 'pinbase-memory' &&
+        /^[A-Za-z0-9_-]{1,64}$/.test(name) && server?.enabled !== false &&
+        typeof server?.url === 'string' && server.url.replace(/\/$/, '') === memoryUrl).map(([name]) => name)
+    },
+    /** Beendet nur den Lauf dieser Zustellversion, mit allem, was er gestartet hat. */
+    stop(version) {
+      if (offline || halt || !version || ![starting, ...[...turns.values()].map(t => t.version)].includes(version)) return false
+      halt = { version, timer: setTimeout(endProcess, 10_000) }
+      interrupt()
+      return true
+    },
     hooks: async cwds => (await call('hooks/list', { cwds })).data,
     close: () => child.kill(),
-    get busy() { return busy || turns.size > 0 },
+    get busy() { return busy || turns.size > 0 || (!!halt && !offline) },
     get offline() { return offline },
     get receiving() { return [...sessions.keys()].slice(-40) },
     async dispatch(input, route) {
       if (offline) throw new Error('offline')
-      if (busy || turns.size) throw new Error('busy')
+      if (busy || turns.size || halt) throw new Error('busy')
       const previous = sessions.get(input.id)
       if (previous?.versions.has(input.version) || (!input.reply && previous && !input.delivery)) throw new Error('duplicate')
       const threadId = route ? route.threadId : previous?.threadId
       if (input.reply && !threadId) throw new Error('unknown')
       busy = true
+      starting = input.delivery ? input.version : undefined
       try {
         const { thread } = input.reply
           ? await call('thread/resume', { threadId, excludeTurns: true, cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' })
@@ -307,17 +370,21 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         sessions.set(input.id, session)
         // Auch bei verlorener Antwort keinen zweiten Start auslösen.
         session.versions.add(input.version)
-        const text = taskPrompt(input,thread.id,cwd)
+        if (halt) throw new Error('stopped')
+        const text = taskPrompt(input,thread.id,cwd,!!approvedProject)
         const { turn } = await call('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
         if (approvedProject && input.delivery) {
-          permissions.set(turn.id, {active:true, threadId:thread.id, turnId:turn.id, input, cwd, projectId:approvedProject})
+          permissions.set(turn.id, {active:true, threadId:thread.id, turnId:turn.id, input, cwd, projectId:approvedProject, ownAccess:!!env})
         }
-        turns.set(turn.id, input.delivery ? input.version : null)
+        turns.set(turn.id, {version:input.delivery ? input.version : null, threadId:thread.id})
+        if (halt) interrupt()
         const early = completed.get(turn.id)
         if (completed.delete(turn.id) || ['completed','failed','interrupted'].includes(turn.status)) finish(turn.id,early || turn.status)
         return thread.id
       } finally {
         busy = false
+        starting = undefined
+        if (halt && !turns.size) endProcess()
       }
     }
   }

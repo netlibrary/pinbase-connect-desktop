@@ -4,6 +4,7 @@ import { hookOrders, noticeServer } from './hook-orders.mjs'
 import { dropRuns, runsDir } from './hook-runs.mjs'
 import { describe, hookView, shorten } from './hooks.mjs'
 import { adminAccess, adminTarget } from './admin.mjs'
+import { agentAccess } from './agent-access.mjs'
 import { browserRequest, discover, pairingToken, rememberPairing, restorePairing } from './pairing.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -255,7 +256,9 @@ async function main() {
     if(stopping) return
     desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
     desktop.installer=installer(config,notify)
-    desktop.hooks=hookView(config,join(root,'hooks.json'),await pairingToken(config.anchor),notify,{kept,lang:process.argv[2]==='de'?'de':'en'})
+    const token=await pairingToken(config.anchor)
+    desktop.access=agentAccess(join(root,'access'),config.anchor,token)
+    desktop.hooks=hookView(config,join(root,'hooks.json'),token,notify,{kept,lang:process.argv[2]==='de'?'de':'en'})
     await desktop.hooks.load()
     desktop.admin=admin
     desktop.wait=wait

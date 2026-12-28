@@ -3,7 +3,9 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { spawn } from 'node:child_process'
 import { windowsClaude, claudeClient, delivery, pairing, receive } from './connect.mjs'
+import { processes } from './process-tree.mjs'
 import { taskPrompt } from './codex-client.mjs'
 
 const projectId = randomUUID()
@@ -87,4 +89,55 @@ test('Claude for Windows uses stable CLI locations, never the project or a versi
   }), 'C:\\bin\\claude.exe')
   assert.deepEqual(tried,['C:\\Users\\Me\\.local\\bin\\claude.exe','C:\\bin\\claude.exe'])
   assert.throws(()=>windowsClaude('C:\\Users\\Me','.',()=>false),/claude/)
+})
+
+test('Stoppen beendet Claude Code samt seinen Befehlen, und derselbe Chat geht weiter', {timeout:60_000}, async t => {
+  const calls = [], book = {rows:[], add(run){ this.rows.push(run) }, drop(run){ this.rows = this.rows.filter(r => r !== run) }}
+  const code = "const k=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{windowsHide:true});console.log(k.pid);process.stdin.resume();setTimeout(()=>{},60000)"
+  const start = () => claudeClient(process.cwd(), (_cmd, args, options) => {
+    const child = spawn(process.execPath, ['-e', code], {...options, stdio:['pipe','pipe','ignore']})
+    calls.push({args, child, kid:new Promise(ok => child.stdout.once('data', data => ok(Number(String(data)))))})
+    return child
+  }, {runs:book})
+  const client = start(), other = start()
+  t.after(() => { for (const {child} of calls) child.kill() })
+  const job = {...task, delivery:true}
+  await client.dispatch(job)
+  await other.dispatch({...job, id:randomUUID()})
+  const kids = await Promise.all(calls.map(c => c.kid))
+  const running = async () => (await processes()).map(p => p.pid).filter(pid => kids.includes(pid))
+  assert.equal(book.rows.length, 2)
+  for (const wrong of [randomUUID(), undefined]) assert.equal(client.stop(wrong), false)
+  const over = new Promise(resolve => client.onSettled(resolve))
+  assert.equal(client.stop(job.version), true)
+  assert.equal(client.stop(job.version), false)
+  assert.equal(client.busy, true)
+  await over
+  // Gemeldet wird das Ende erst, wenn auch der Befehl beendet ist. Der andere Ordner arbeitet weiter.
+  assert.deepEqual(await running(), [kids[1]])
+  assert.deepEqual([client.busy, client.endedVersion, client.endedFailure], [false, job.version, 'AGENT'])
+  assert.equal(other.busy, true)
+  assert.equal(book.rows.length, 1)
+  client.acknowledgeEnd(job.version)
+  const next = {...job, version:randomUUID(), reply:true}
+  await client.dispatch(next)
+  assert.deepEqual(calls[2].args.slice(-2), ['--resume', calls[0].args.at(-1)])
+  assert.equal(client.stop(job.version), false)
+  for (const [c, version] of [[client, next.version], [other, job.version]]) {
+    const ended = new Promise(resolve => c.onSettled(resolve))
+    assert.equal(c.stop(version), true)
+    await ended
+  }
+  assert.equal(book.rows.length, 0)
+})
+
+test('Pinbase nennt die Zustellung, die enden soll, und ein beendeter Prozess bekommt keinen Auftrag', async () => {
+  const stopped = [], bodies = []
+  const client = {busy:true, stop:version => stopped.push(version)}
+  const answer = body => async (_,options) => { bodies.push(JSON.parse(options.body)); return Response.json(body) }
+  await receive(client, {...local}, token, answer({task:null, stop:task.version}))
+  for (const stop of [true, null, 'x']) await receive(client, {...local}, token, answer({task:null, stop}))
+  assert.deepEqual(stopped, [task.version])
+  await receive({busy:false, offline:true, endedVersion:task.version, endedFailure:'AGENT', acknowledgeEnd(){}}, {...local}, token, answer({task:null, stop:task.version}))
+  assert.deepEqual([bodies.at(-1).busy, bodies.at(-1).failed], [true, task.version])
 })

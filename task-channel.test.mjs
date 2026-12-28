@@ -11,6 +11,9 @@ import { connectCodex, sameFolder, taskPrompt, toolInventory } from './codex-cli
 import { claudeClient, receive } from './connect.mjs'
 import { receiver } from './device.mjs'
 
+// Die Variable des Rechners, auf dem die Tests laufen, spielt keine Rolle.
+delete process.env.PINBASE_MEMORY_KEY_CODEX
+
 const token = randomBytes(32).toString('hex')
 const grant = randomUUID()
 const projectId = randomUUID()
@@ -170,7 +173,7 @@ test('one locally scoped startup and one task action, with no inferred work', ()
   assert.ok(!prompt.includes(first.binding))
   assert.match(prompt,/Do not infer a task/)
   const follow = taskPrompt({...reply,delivery:true},thread,place.folder)
-  assert.ok(follow.includes(JSON.stringify({action:'read',id:first.id})))
+  assert.ok(follow.includes(JSON.stringify({action:'read',id:first.id,delivery:reply.version})))
   assert.ok(follow.includes(JSON.stringify({action:'continued',id:first.id,version:reply.version})))
   assert.ok(!follow.includes('action claim'))
   assert.equal(sameFolder(place.folder,join(place.folder,'child')),false)

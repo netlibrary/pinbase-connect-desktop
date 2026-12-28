@@ -1,12 +1,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
-import { join, win32 } from 'node:path'
-import { statSync } from 'node:fs'
+import { delimiter, isAbsolute, join, win32 } from 'node:path'
+import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { connectCodex, taskPrompt } from './codex-client.mjs'
+import { born, runBook, stopTree } from './process-tree.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export const pairing = (connectionId, token) =>
@@ -33,9 +34,26 @@ export function windowsClaude(home, path, isFile = file => statSync(file, { thro
   throw Error('claude')
 }
 
-export function claudeClient(cwd, launch = spawn) {
-  let child, settled
+/** Programm für Claude Code. Wirft „claude“, solange es fehlt. */
+function findClaude() {
+  const path = process.env.PATH || ''
+  if (process.platform === 'win32') return windowsClaude(homedir(), path)
+  for (const dir of path.split(delimiter)) {
+    if (!isAbsolute(dir)) continue
+    try {
+      accessSync(join(dir,'claude'), constants.X_OK)
+      if (statSync(join(dir,'claude')).isFile()) return 'claude'
+    } catch { /* Try the next absolute directory. */ }
+  }
+  throw Error('claude')
+}
+
+/** runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten. */
+export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree } = {}) {
+  let child, settled, run, current, halt
   const ended = []
+  // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
+  const end = () => halt ??= stop(run).catch(() => {}).then(() => { child?.kill() })
   const sessions = new Map()
   return {
     get receiving() { return [...sessions.keys()].slice(-40) },
@@ -44,24 +62,37 @@ export function claudeClient(cwd, launch = spawn) {
     get endedFailure() { return ended[0]?.failure },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
-    close() { child?.kill() },
+    available() { try { return !!find() } catch { return false } },
+    /** Beendet nur den Lauf dieser Zustellversion, mit allem, was er gestartet hat. */
+    stop(version) {
+      if (!child || halt || !version || current !== version) return false
+      void end()
+      return true
+    },
+    close() { if (child) void end() },
     async dispatch(input, route) {
       if (sessions.get(input.id)?.version === input.version) throw new Error('duplicate')
       const session = input.reply ? (route ? route.threadId : sessions.get(input.id)?.session) : randomUUID()
       if (!session || child) throw new Error('unavailable')
       route?.remember(session)
       const args = ['-p', '--permission-mode', 'default', input.reply ? '--resume' : '--session-id', session]
-      const executable = process.platform === 'win32' && launch === spawn
-        ? windowsClaude(homedir(), process.env.PATH || '') : 'claude'
-      child = launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']})
+      const executable = launch === spawn ? find() : 'claude'
+      const started = born(() => launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']}))
+      child = started.child
+      run = started.run
+      current = input.delivery ? input.version : undefined
+      halt = undefined
+      runs?.add(run)
       await new Promise((resolve, reject) => {
-        child.once('error', () => { child = null; reject(new Error('claude')) })
-        child.once('exit', status => {
+        child.once('error', () => { child = null; runs?.drop(run); reject(new Error('claude')) })
+        const finished = status => {
           child = null
+          runs?.drop(run)
           if (input.delivery) ended.push({version:input.version, failure:status ? 'AGENT' : 'UNCONFIRMED'})
           if (status) console.error('Claude Code · check the task in Pinbase')
           settled?.()
-        })
+        }
+        child.once('exit', status => halt ? halt.then(() => finished(status)) : finished(status))
         child.stdin.on('error', reject)
         child.stdin.end(taskPrompt(input, session, cwd), error => {
           if (error) return reject(error)
@@ -80,13 +111,16 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
   const response = await fetcher('https://api.pinbase.app/mcp/computer', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-    body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant, busy: client.busy,
+    body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant,
+      // Ein beendeter Prozess meldet noch sein letztes Ergebnis, bekommt aber keinen Auftrag mehr.
+      busy: client.busy || (client.offline ?? false),
       receiving: client.receiving, bindings:routes?.bindings, failed, failure })
   })
   if (response.status === 401) return false
   if (!response.ok) throw new Error('offline')
-  const { task, keep } = await response.json()
+  const { task, keep, stop } = await response.json()
   if (failed) client.acknowledgeEnd?.(failed)
+  if (uuid(stop)) client.stop?.(stop)
   delete local.failed
   delete local.failure
   if (!task && routes && keep !== undefined) routes.keep(keep)
@@ -122,15 +156,18 @@ async function main() {
   const local = { projectId, connectionId, machine: hostname(), folder, tool }
   const home = join(homedir(), '.pinbase', 'connect')
   const file = join(home, connectionId + '.device')
+  const runsFile = join(home, connectionId + '.runs')
   if (option === '--forget') {
-    await unlink(file).catch(e => { if (e.code !== 'ENOENT') throw e })
+    for (const path of [file, runsFile]) await unlink(path).catch(e => { if (e.code !== 'ENOENT') throw e })
     console.log('Local pairing removed. Disconnect this folder in Pinbase Agents too.')
     return
   }
   const stored = await readFile(file, 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e })
   const token = stored || randomBytes(32).toString('hex')
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('device')
-  const client = tool === 'codex' ? await connectCodex(folder) : claudeClient(folder)
+  const runs = tool === 'claude' ? runBook(runsFile) : undefined
+  await runs?.sweep()
+  const client = tool === 'codex' ? await connectCodex(folder) : claudeClient(folder, undefined, {runs})
   const deadline = Date.now() + 600000
   let paired = !!stored
   console.log('Pinbase Agent Connector ·', local.machine, '·', folder, '·', tool)

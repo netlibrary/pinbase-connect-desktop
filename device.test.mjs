@@ -7,6 +7,10 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { finishTasks, receiver, readyCodex,validate } from './device.mjs'
 import { connectCodex, windowsCodex } from './codex-client.mjs'
+import { claudeClient } from './connect.mjs'
+
+// Die Variable des Rechners, auf dem die Tests laufen, spielt keine Rolle.
+delete process.env.PINBASE_MEMORY_KEY_CODEX
 
 const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
 const a=place('a'),b=place('b')
@@ -125,7 +129,7 @@ test('missing executable and early exit preserve a safe startup diagnostic', asy
   await assert.rejects(connectCodex(process.cwd(), process.execPath,['-e','process.exit(1)']),/codex_start/)
 })
 
-test('Codex and its hooks can tell that Pinbase Remote started them', async t => {
+test('Codex and its hooks can tell that Pinbase started them', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'pinbase-remote-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const out = join(dir, 'env.txt')
@@ -328,4 +332,286 @@ test('only diagnostic codes travel, and recovery clears the previous problem', a
   assert.ok(reports.every(r => r.desktopVersion === version))
   assert.ok(!JSON.stringify(reports).includes('sensitive text'))
   device.close()
+})
+
+const key = 'pbd_' + 'x'.repeat(43)
+const variable = (t, value = 'pbm_' + 'v'.repeat(43)) => {
+  process.env.PINBASE_MEMORY_KEY_CODEX = value
+  t.after(() => { delete process.env.PINBASE_MEMORY_KEY_CODEX })
+  return value
+}
+const windowsApp = extra => ({declined:()=>[],sync:()=>{},stopping:false,...extra})
+/** Codex, das alles kann. change ändert einzelne Aufrufe je Start. */
+const codex = change => {
+  const starts = []
+  const connect = async (folder, _cmd, args, project, signal, env) => {
+    const n = starts.push({args, env, project}) - 1
+    const client = {signedIn:async()=>true,checkWorkspace:async()=>{},memoryReady:async()=>true,otherMemory:async()=>[],
+      close(){ starts[n].closed = true }}
+    return Object.assign(client, change?.(n, args) ?? {})
+  }
+  return {starts, connect}
+}
+
+test('mit Variable bleiben die Argumente gleich und der eigene Zugang ungenutzt', async t => {
+  variable(t)
+  const {starts, connect} = codex(() => ({otherMemory:() => assert.fail('nicht gefragt')}))
+  await readyCodex(a.folder, connect, 'win32', a.projectId, key)
+  assert.deepEqual(starts.map(s => [s.args, s.env]), [[['-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
+    '-c','mcp_servers.pinbase-memory.bearer_token_env_var="PINBASE_MEMORY_KEY_CODEX"','app-server','--listen','stdio://'], undefined]])
+  const bodies = []
+  const desktop = windowsApp({access:{read:() => assert.fail('nicht gelesen')}})
+  await receiver(config, async()=>({busy:false,close(){}}), async (url,options) => {
+    if (url.endsWith('/mcp')) return new Response('{}')
+    bodies.push(JSON.parse(options.body))
+    return Response.json({enabled:[]})
+  }, desktop).poll('test')
+  assert.equal('agentAccess' in bodies[0], false)
+})
+
+test('der eigene Zugang geht nur an den Prozess, unter immer neuem Namen und in Befehlen leer', async t => {
+  variable(t, ' ')
+  const {starts, connect} = codex()
+  await readyCodex(a.folder, connect, 'win32', a.projectId, key)
+  await readyCodex(a.folder, connect, 'win32', a.projectId, key)
+  const names = starts.map(({args, env}) => {
+    const [[name, value], ...more] = Object.entries(env)
+    assert.equal(more.length, 0)
+    assert.equal(value, key)
+    assert.match(name, /^PINBASE_ACCESS_[a-f0-9]{16}$/)
+    assert.deepEqual(args, ['-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
+      '-c','mcp_servers.pinbase-memory.bearer_token_env_var="'+name+'"','-c','mcp_servers.pinbase-memory.enabled=true',
+      '-c','shell_environment_policy.set.'+name+'=""','app-server','--listen','stdio://'])
+    assert.equal(process.env[name], undefined)
+    return name
+  })
+  assert.notEqual(names[0], names[1])
+  await assert.rejects(readyCodex(a.folder, connect, 'win32', a.projectId), /approval/)
+  assert.equal(starts.length, 2)
+})
+
+const off = ['-c','mcp_servers.Pinbase.enabled=false','-c','mcp_servers.zwei_2.enabled=false']
+const mxc = ['-c','windows.sandbox=mxc']
+const flags = ({args}) => args.slice(0, args.indexOf('mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"') - 1)
+const noIdentity = args => ({checkWorkspace:async()=>{ if (!args.includes('windows.sandbox=mxc')) throw Error('windows-identity') }})
+
+test('ein zweiter Pinbase-Server ist für diesen Prozess aus, zusammen mit der Windows-Isolation', async () => {
+  const {starts, connect} = codex((n, args) => ({otherMemory:async()=>['Pinbase','zwei_2'], ...noIdentity(args)}))
+  await readyCodex(a.folder, connect, 'win32', a.projectId, key)
+  assert.deepEqual(starts.map(flags), [[], off, [...mxc, ...off]])
+  assert.deepEqual(starts.map(s => !!s.closed), [true, true, false])
+  assert.equal(new Set(starts.map(s => JSON.stringify(s.env))).size, 1)
+})
+
+test('startet Codex ohne den zweiten Server nicht, bleiben Zugang und Isolation erhalten', async () => {
+  const setup = failing => codex((n, args) => {
+    if (failing(args)) throw Error('codex_start')
+    return {otherMemory:async()=>['Pinbase','zwei_2'], ...noIdentity(args)}
+  })
+  const early = setup(args => args.includes(off[1]))
+  await readyCodex(a.folder, early.connect, 'win32', a.projectId, key)
+  assert.deepEqual(early.starts.map(flags), [[], off, [], mxc])
+  const late = setup(args => args.includes(off[1]) && args.includes(mxc[1]))
+  await readyCodex(a.folder, late.connect, 'win32', a.projectId, key)
+  assert.deepEqual(late.starts.map(flags), [[], off, [...mxc, ...off], mxc])
+  for (const {starts} of [early, late]) assert.equal(new Set(starts.map(s => JSON.stringify(s.env))).size, 1)
+  const never = codex(n => { if (n) throw Error('codex_start'); return {otherMemory:async()=>['Pinbase','zwei_2']} })
+  await assert.rejects(readyCodex(a.folder, never.connect, 'win32', a.projectId, key), /codex_start/)
+  assert.equal(never.starts.length, 3)
+})
+
+test('ein fremder Server mit demselben Namen ergibt eine eigene Meldung ohne zweiten Versuch', async t => {
+  const conflict = {conflict:true, otherMemory:async()=>{ throw Error('codex') }, checkWorkspace:async()=>{ throw Error('codex') }}
+  const own = codex(() => conflict)
+  await assert.rejects(readyCodex(a.folder, own.connect, 'win32', a.projectId, key), /^Error: memory_conflict$/)
+  assert.deepEqual(own.starts.map(s => s.closed), [true])
+  const failed = codex(n => { if (n) throw Error('memory_conflict'); return {otherMemory:async()=>['Pinbase']} })
+  await assert.rejects(readyCodex(a.folder, failed.connect, 'win32', a.projectId, key), /memory_conflict/)
+  assert.equal(failed.starts.length, 2)
+  // Eine Codex-Fassung ohne diese Abfrage startet wie sonst.
+  const plain = codex(() => ({otherMemory:async()=>{ throw Error('codex') }}))
+  await readyCodex(a.folder, plain.connect, 'win32', a.projectId, key)
+  assert.equal(plain.starts.length, 1)
+  variable(t)
+  await assert.rejects(readyCodex(a.folder, codex(() => conflict).connect, 'win32', a.projectId), /memory_conflict/)
+})
+
+/** Pinbase Desktop mit eigenem Zugang. state ist die Antwort des Servers zum Zugang. */
+function withAccess({state = 'active', read = async () => ({key, hash:'f'.repeat(64)}), client, enabled = [slot(a)]} = {}) {
+  const io = {state, task:null, heartbeats:[], reports:[], started:0, closed:0, enabled}
+  const device = receiver(config, async () => {
+    io.started++
+    return Object.assign(client ?? {busy:false}, {close(){ io.closed++ }})
+  }, async (_,options) => {
+    const data = JSON.parse(options.body)
+    if (data.device) {
+      io.heartbeats.push(data)
+      return Response.json({enabled:io.enabled, ...(io.state ? {agentAccess:io.state} : {})})
+    }
+    io.reports.push(data)
+    return Response.json({task:io.task})
+  }, windowsApp({access:{read}}), io.live = {})
+  return Object.assign(io, {device})
+}
+
+test('jeder Zustand des Zugangs startet Codex oder nennt den passenden Grund', async () => {
+  for (const [state, code] of [['active'], ['waiting'], ['expired','approval'], ['locked','access_locked'],
+    ['mismatch','access_changed'], [undefined,'approval'], ['neu','approval']]) {
+    const io = withAccess()
+    io.state = state
+    await io.device.poll('test')
+    await io.device.poll('test')
+    await io.device.poll('test')
+    assert.equal(io.started, state === 'active' ? 1 : 0, state)
+    // Der Grund steht in jedem Lebenszeichen, nicht nur im ersten.
+    assert.deepEqual(io.heartbeats.map(h => h.diagnostics), [{}, ...Array(2).fill(code ? {[a.id]:code} : {})], state)
+    assert.deepEqual(io.heartbeats[0].agentAccess, {hash:'f'.repeat(64)})
+    assert.ok(!JSON.stringify([io.heartbeats, io.reports]).includes(key))
+  }
+})
+
+test('ohne lesbaren Zugang startet nichts, und der Grund bleibt der Speicher', async () => {
+  let broken = true
+  const io = withAccess({read:async () => { if (broken) throw Error('access_store'); return {key, hash:'e'.repeat(64)} }})
+  await io.device.poll('test')
+  io.state = undefined
+  await io.device.poll('test')
+  assert.equal(io.started, 0)
+  assert.ok(io.heartbeats.every(h => !('agentAccess' in h)))
+  assert.deepEqual(io.heartbeats[1].diagnostics, {[a.id]:'access_store'})
+  broken = false
+  io.state = 'active'
+  await io.device.poll('test')
+  assert.equal(io.started, 1)
+})
+
+test('fehlt der Zugang in der Antwort, schließt der ruhende Prozess und der arbeitende läuft zu Ende', async () => {
+  const idle = withAccess()
+  await idle.device.poll('test')
+  idle.state = undefined
+  await idle.device.poll('test')
+  assert.deepEqual([idle.started, idle.closed, idle.reports.length], [1, 1, 1])
+  idle.state = 'active'
+  await idle.device.poll('test')
+  assert.deepEqual([idle.started, idle.closed], [2, 1])
+
+  const client = {busy:true, dispatch:() => assert.fail('kein neuer Auftrag')}
+  const io = withAccess({client})
+  await io.device.poll('test')
+  io.state = 'expired'
+  await io.device.poll('test')
+  assert.deepEqual([io.closed, io.reports.length, io.reports[1].busy], [0, 2, true])
+  // Der Lauf endet, und schon wartet der nächste Auftrag.
+  const version = randomUUID()
+  Object.assign(client, {busy:false, endedVersion:version, endedFailure:'UNCONFIRMED'})
+  io.task = {id:randomUUID(), version:randomUUID(), projectId:a.projectId, roleId:null, free:true, reply:false}
+  await io.device.pull('test', new Set([io.enabled[0].grant]))
+  assert.deepEqual([io.closed, io.reports.length], [1, 2])
+  await io.device.poll('test')
+  assert.deepEqual(io.heartbeats.at(-1).diagnostics, {[a.id]:'approval'})
+  // Sobald der Zugang wieder gilt, erfährt Pinbase vom Ende und seinem Grund.
+  Object.assign(client, {endedVersion:undefined, endedFailure:undefined})
+  io.task = null
+  io.state = 'active'
+  await io.device.poll('test')
+  assert.deepEqual([io.reports.at(-1).failed, io.reports.at(-1).failure], [version, 'UNCONFIRMED'])
+})
+
+test('stürzt Codex ab, bleibt der Grund bis zur nächsten Meldung erhalten', async () => {
+  for (const pulled of [false, true]) {
+    const client = {busy:true}
+    const io = withAccess({client})
+    await io.device.poll('test')
+    const version = randomUUID()
+    let acknowledged = 0
+    Object.assign(client, {busy:false, offline:true, endedVersion:version, endedFailure:'APPROVAL',
+      acknowledgeEnd(){ acknowledged++; client.endedVersion = undefined }})
+    if (pulled) {
+      // Das Ergebnis geht sofort hinaus. Ein beendeter Prozess bekommt keinen Auftrag mehr.
+      await io.device.pull('test', new Set([io.enabled[0].grant]))
+      assert.equal(io.reports.at(-1).busy, true)
+      assert.equal(acknowledged, 1)
+    } else await io.device.poll('test')
+    const last = io.reports.at(-1)
+    assert.deepEqual([last.failed, last.failure], [version, 'APPROVAL'])
+    const count = io.reports.length
+    await io.device.pull('test', new Set([io.enabled[0].grant]))
+    if (pulled) assert.equal(io.reports.length, count)
+  }
+})
+
+test('eine Abfrage prüft die Variable für alle Ordner, und nur 401 heißt ungültig', async t => {
+  const value = variable(t)
+  for (const [answer, code] of [[401,'access_env'], [429], [500], [503], ['offline'], [200]]) {
+    let time = 1_000_000, probes = 0, starts = 0
+    const heartbeats = []
+    const device = receiver(config, async () => { starts++; return {busy:false, close(){}} }, async (url, options) => {
+      const data = JSON.parse(options.body)
+      if (url === 'https://api.pinbase.app/mcp') {
+        probes++
+        assert.deepEqual([options.headers.authorization, options.redirect, data.method], ['Bearer '+value, 'error', 'tools/list'])
+        if (answer === 'offline') throw Error('timeout')
+        return new Response('{}', {status:answer})
+      }
+      if (!data.device) return Response.json({task:null})
+      heartbeats.push(data)
+      return Response.json({enabled:[slot(a), slot(b)]})
+    }, undefined, {now:() => time})
+    await device.poll('test')
+    await device.poll('test')
+    await device.poll('test')
+    assert.equal(probes, 1, String(answer))
+    assert.equal(starts > 0, !code, String(answer))
+    const problems = code ? {[a.id]:code,[b.id]:code} : {}
+    assert.deepEqual(heartbeats.slice(1).map(h => h.diagnostics), [problems, problems], String(answer))
+    assert.ok(!JSON.stringify(heartbeats).includes(value))
+    if (!code) continue
+    time += 30 * 60_000 - 1
+    await device.poll('test')
+    assert.equal(probes, 1)
+    time++
+    await device.poll('test')
+    assert.equal(probes, 2)
+  }
+})
+
+test('erreicht Codex Pinbase mit der Variable nicht, fragt Pinbase Desktop vor dem nächsten Start selbst nach', async t => {
+  variable(t)
+  let status = 500, probes = 0, starts = 0
+  const heartbeats = []
+  const device = receiver(config, async () => { starts++; throw Error('memory') }, async (url, options) => {
+    if (url.endsWith('/mcp')) { probes++; return new Response('{}', {status}) }
+    heartbeats.push(JSON.parse(options.body))
+    return Response.json({enabled:[slot(a)]})
+  })
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual([probes, starts, heartbeats[1].diagnostics], [2, 2, {[a.id]:'memory'}])
+  status = 401
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual([probes, starts, heartbeats[3].diagnostics], [3, 2, {[a.id]:'access_env'}])
+})
+
+test('Claude Code wird im Ruhezustand jedes Mal gesucht und darf später dazukommen', async () => {
+  let installed = false
+  const reports = [], heartbeats = []
+  const own = {...config, tool:'claude', taskApprovals:undefined}
+  const device = receiver(own, async () => claudeClient(a.folder, () => assert.fail('kein Start'),
+    {find(){ if (!installed) throw Error('claude'); return 'claude' }}), async (_,options) => {
+    const data = JSON.parse(options.body)
+    if (data.device) { heartbeats.push(data); return Response.json({enabled:[slot(a)]}) }
+    reports.push(data)
+    return Response.json({task:null})
+  })
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual([reports.length, heartbeats[1].diagnostics], [0, {[a.id]:'claude'}])
+  installed = true
+  await device.poll('test')
+  assert.equal(reports.length, 1)
+  installed = false
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual([reports.length, heartbeats[4].diagnostics], [1, {[a.id]:'claude'}])
 })

@@ -10,6 +10,18 @@ The Windows build exercises the notification click and tray buttons on the compi
 
 The paired worker receives time-limited requests through the regular device poll. After local confirmation it creates a per-system profile in `%LOCALAPPDATA%\Pinbase\Connect Desktop\mcp`, encrypted for the Windows user. The server receives a digest. The stable stdio bridge checks the working directory and uses the profile to contact the fixed Pinbase MCP endpoint. Configuration tools and tray events carry no bearer token. A successful check confirms MCP access through that bridge. Already running chats may need to reopen the project.
 
+## Agent access
+
+Without `PINBASE_MEMORY_KEY_CODEX`, `agent-access.mjs` creates an access for Codex in `%LOCALAPPDATA%\Pinbase\Connect Desktop\access`, encrypted for the Windows user and bound to the pairing. Heartbeats carry its SHA-256 only, and only after the file was read back. The server answers with `active`, `waiting`, `expired`, `locked` or `mismatch`. Codex runs only with `active`. Without an answer to this field, idle processes close and a running task finishes. The file is never deleted, only replaced after a new pairing.
+
+Codex gets the access through a variable with a random name for each start. It never appears in arguments or output, and commands of the agent see an empty value.
+
+With the variable set, the worker asks Pinbase itself before the first start and whenever Codex cannot reach it. Only HTTP 401 counts as an invalid key, and then no folder starts for 30 minutes.
+
+## Stopping a run
+
+The server names the delivery to stop. `process-tree.mjs` ends the process of exactly that delivery and everything it started, checked by process ID and start time. The end is reported once all of them are gone. Codex is asked to interrupt the turn first and has ten seconds. For Claude Code, running processes are noted next to the pairing in `<id>.runs`. The next start ends those whose Pinbase Desktop is gone. If Claude Code itself is gone by then, it ends the commands Claude Code started up to the last time it was seen running, noted every two seconds. Later ones are left alone, because Windows may have given the process ID to another program.
+
 ## Hook lists
 
 `hooks.mjs` reads the lists only while **Show hooks** is on. Both switches of the dialog are stored in the app's data folder and belong to one pairing. A new pairing starts with them off. Every heartbeat carries their state, and the server drops the last list when **Show hooks** is off. Only a clearly recognised program and its script are named; an unclear command is sent without either. A list is sent only if the server answered with `hooks: true`. Codex reports its hooks through the `hooks/list` request of its app server, so registered and trusted stay separate. It answers for each folder on its own, and where hooks are switched off it lists nothing and says nothing about it. The worker therefore also asks for the Codex folder itself, outside the projects. If own entries are in the file but not listed there, all hooks are off (`off`). If they are only missing for a connected project, its `.codex/config.toml` switches them off (`offIn`). IDs are keyed with a random value that never leaves the PC, which means the server cannot test guesses about a command. While the file with the switches is in use by another program, nothing is saved and the heartbeat does not say that they are off, because the server would drop the list and end waiting orders. The file is read again before every heartbeat.

@@ -1,9 +1,12 @@
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { hostname } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
+import { processes } from './process-tree.mjs'
 import { listen } from './pinbase-codex.mjs'
-import { connectCodex, permitsTaskCall } from './codex-client.mjs'
+import { connectCodex, permitsTaskCall, taskPrompt } from './codex-client.mjs'
 
 const projectId = randomUUID()
 const task = {
@@ -141,6 +144,12 @@ test('Start nur für den gewählten Ordner, das Projekt, die Rolle und den laufe
     {_meta:{...start._meta,codex_sensitive_action:true}},{_meta:{...start._meta,codex_requires_user_input:true}}]){
     assert.equal(permitsTaskCall({...start,...patch},active),false)
   }
+  // Mit dem Zugang von Pinbase Desktop sind Rechner und Ordner Pflicht.
+  const own = {...active,ownAccess:true}, place = {machine:hostname(),folder:active.cwd}
+  assert.ok(permitsTaskCall(approval('memory_session_start',{...args,...place}),own))
+  for (const missing of ['machine','folder']) {
+    assert.equal(permitsTaskCall(approval('memory_session_start',{...args,...place,[missing]:undefined}),own),false)
+  }
   assert.equal(permitsTaskCall(start,undefined),false)
   assert.equal(permitsTaskCall(start,{...active,started:true}),false)
   assert.equal(permitsTaskCall(start,{...active,projectId:randomUUID()}),false)
@@ -156,8 +165,12 @@ test('nur die aktuelle Zustellung und keine fremden Aufgaben oder zusätzlichen 
   assert.ok(call('continued',{version:task.version},{...active,input:{...active.input,reply:true}}))
   assert.equal(call('claim',{version:randomUUID()}),false)
   assert.equal(call('claim'),false)
-  assert.equal(call('suggest'),false)
-  assert.equal(call('read',{id:randomUUID()}),false)
+  for (const [action,extra] of [['read',{}],['finish',{result:'ok'}],['ask',{question:'continue?'}]]) {
+    assert.ok(call(action,{...extra,delivery:task.version}))
+    assert.equal(call(action,{...extra,delivery:randomUUID()}),false)
+    assert.equal(call(action,{...extra,delivery:null}),false)
+  }
+  assert.equal(call('read',{id:'x'}),false)
   assert.equal(call('finish',{session_id:randomUUID()}),false)
   assert.equal(call('ask',{take_over:'x'}),false)
 })
@@ -192,4 +205,179 @@ test('lokale Freigabe gilt pro Aufruf, endet mit dem Turn und gibt keine Shell f
   assert.equal(client.endedVersion,task.version)
   await client.memoryReady()
   assert.equal(client.offline,false)
+})
+
+test('eine Aufgabe für einen anderen Rechner nur mit Ziel und ohne fremde Felder, ihr Stand nur über die Kennung',()=>{
+  const call = args => permitsTaskCall(approval('memory_task',args),active)
+  const suggest = {action:'suggest',question:'Build the app',subject:'Build',reason:'Needs that computer',computer:'laptop 2'}
+  assert.ok(call(suggest))
+  assert.ok(call({...suggest,computer:undefined,tool:'codex'}))
+  assert.ok(call({...suggest,id:randomUUID()}))
+  for (const patch of [{computer:undefined},{computer:' '},{computer:1},{id:task.id},{id:'x'},{options:['a']},{version:task.version},
+    {delivery:task.version},{session_id:randomUUID()},{project:projectId}]) {
+    const args = Object.fromEntries(Object.entries({...suggest,...patch}).filter(([,v])=>v!==undefined))
+    assert.equal(call(args),false,JSON.stringify(patch))
+  }
+  const read = {action:'read',id:randomUUID()}
+  assert.ok(call(read))
+  assert.ok(call({...read,session_id:randomUUID()}))
+  for (const patch of [{session_id:'x'},{delivery:task.version},{question:'x'},{action:'finish'},{action:'ask'}]) {
+    assert.equal(call({...read,...patch}),false,JSON.stringify(patch))
+  }
+})
+
+test('der Auftragstext nennt die Zustellung, trennt Fragen von Rechten und nennt nur Codex den Server',()=>{
+  const prompt = taskPrompt(active.input,active.threadId,active.cwd)
+  const run = {id:task.id,delivery:task.version}
+  assert.ok(prompt.includes(JSON.stringify({action:'claim',id:task.id,version:task.version})))
+  for (const action of ['ask','finish']) assert.ok(prompt.includes(JSON.stringify({action,...run})))
+  assert.match(prompt,/permission is missing, do not ask/)
+  assert.match(prompt,/action suggest/)
+  assert.doesNotMatch(prompt,/short verified|Do not send suggestions|mcp__pinbase_memory/)
+  assert.match(taskPrompt(active.input,active.threadId,active.cwd,true),/only the MCP server pinbase-memory \(tools mcp__pinbase_memory\)\./)
+  const reply = taskPrompt({...active.input,reply:true},active.threadId,active.cwd)
+  assert.ok(reply.includes(JSON.stringify({action:'read',...run})))
+  // Ein Start aus dem Browser kennt keine Zustellung.
+  assert.ok(!taskPrompt(task,active.threadId,active.cwd).includes('"delivery"'))
+})
+
+/** Gestelltes Codex: Der Auftrag startet einen eigenen Prozess, der weiterläuft. interrupt legt fest, was ein Abbruch bewirkt. */
+const working = interrupt => `
+  const send = x => console.log(JSON.stringify(x))
+  const thread = {id:'thread',status:{type:'idle'}}, turn = {id:'turn',status:'inProgress'}
+  require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+    const {id,method,params}=JSON.parse(line)
+    if(method==='initialize')send({id,result:{}})
+    if(method==='thread/start')send({id,result:{thread}})
+    if(method==='turn/start'){
+      const kid=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore',windowsHide:true})
+      require('node:fs').writeFileSync('kid.txt',String(kid.pid))
+      send({id,result:{turn}})
+    }
+    if(method==='turn/interrupt'){
+      require('node:fs').writeFileSync('interrupt.txt',JSON.stringify(params))
+      ${interrupt}
+    }
+  })
+  setTimeout(()=>{},60000)`
+const ends = "send({id,result:{}});send({method:'turn/completed',params:{turn:{...turn,status:'interrupted'}}})"
+async function startWorking(t, interrupt) {
+  const dir = mkdtempSync(join(tmpdir(),'pinbase-stop-'))
+  const client = await connectCodex(dir,process.execPath,['-e',working(interrupt)],projectId)
+  t.after(async () => { client.close(); await new Promise(r=>setTimeout(r,200)); rmSync(dir,{recursive:true,force:true,maxRetries:5}) })
+  await client.dispatch(active.input)
+  const kid = Number(readFileSync(join(dir,'kid.txt'),'utf8'))
+  return {client, dir, runs:async () => (await processes()).some(p => p.pid === kid)}
+}
+
+test('Stoppen beendet nur den Lauf mit dieser Zustellung, samt allem, was er gestartet hat',{timeout:60_000},async t=>{
+  const one = await startWorking(t,ends), two = await startWorking(t,ends)
+  const {client, dir} = one
+  for (const wrong of [randomUUID(),undefined,null,'']) assert.equal(client.stop(wrong),false)
+  assert.ok(await one.runs())
+  const over = new Promise(resolve => client.onSettled(resolve))
+  assert.equal(client.stop(task.version),true)
+  assert.equal(client.stop(task.version),false)
+  assert.equal(client.busy,true)
+  assert.equal(client.endedVersion,undefined)
+  await assert.rejects(client.dispatch({...active.input,id:randomUUID(),version:randomUUID()}),/busy/)
+  await over
+  assert.equal(await one.runs(),false)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'interrupt.txt'),'utf8')),{threadId:'thread',turnId:'turn'})
+  assert.deepEqual([client.endedVersion,client.endedFailure,client.busy,client.offline],[task.version,'AGENT',false,true])
+  assert.equal(client.stop(task.version),false)
+  // Der zweite Ordner arbeitet weiter.
+  assert.ok(two.client.busy && await two.runs())
+  two.client.stop(task.version)
+  await new Promise(resolve => two.client.onSettled(resolve))
+})
+
+test('reagiert Codex nicht auf das Stoppen, endet der Prozess nach zehn Sekunden',{timeout:60_000},async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const real = await startWorking({after:fn => t.after(() => { t.mock.timers.reset(); return fn() })},'')
+  const over = new Promise(resolve => real.client.onSettled(resolve))
+  real.client.stop(task.version)
+  t.mock.timers.tick(9_999)
+  assert.equal(real.client.offline,false)
+  assert.ok(await real.runs())
+  t.mock.timers.tick(1)
+  await over
+  assert.equal(await real.runs(),false)
+  assert.equal(real.client.endedVersion,task.version)
+})
+
+test('ein Stopp während des Starts verhindert den Lauf',{timeout:60_000},async t=>{
+  const mock=`
+    const send = x => console.log(JSON.stringify(x))
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method}=JSON.parse(line)
+      if(method==='initialize')send({id,result:{}})
+      if(method==='thread/start')setTimeout(()=>send({id,result:{thread:{id:'thread',status:{type:'idle'}}}}),300)
+      if(method==='turn/start')process.exit(3)
+    })`
+  const client=await connectCodex(process.cwd(),process.execPath,['-e',mock],projectId)
+  t.after(()=>client.close())
+  const start=client.dispatch(active.input)
+  assert.equal(client.stop(randomUUID()),false)
+  assert.equal(client.stop(task.version),true)
+  await assert.rejects(start,/stopped/)
+  for(let i=0;i<300 && client.busy;i++) await new Promise(resolve=>setTimeout(resolve,50))
+  assert.equal(client.offline,true)
+})
+
+test('abgelehnte Aufrufe von Pinbase gelten nicht als fehlendes Recht am Rechner',async t=>{
+  const run = async request => {
+    const mock=`
+      const send = x => console.log(JSON.stringify(x))
+      const turn = {id:${JSON.stringify(active.turnId)},status:'completed'}
+      require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+        const {id,method,error}=JSON.parse(line)
+        if(method==='initialize')send({id,result:{}})
+        if(method==='thread/start')send({id,result:{thread:{id:${JSON.stringify(active.threadId)},status:{type:'idle'}}}})
+        if(method==='turn/start'){
+          send({id,result:{turn:{...turn,status:'inProgress'}}})
+          send({id:'ask',...${JSON.stringify(request)}})
+        }
+        if(id==='ask' && error?.message.includes(${JSON.stringify(request.expect)}))send({method:'turn/completed',params:{turn}})
+      })`
+    const client=await connectCodex(process.cwd(),process.execPath,['-e',mock],projectId)
+    t.after(()=>client.close())
+    await client.dispatch(active.input)
+    for(let i=0;i<100 && client.busy;i++) await new Promise(resolve=>setTimeout(resolve,10))
+    return client.endedFailure
+  }
+  const params = approval('memory_note',{text:'x'})
+  assert.equal(await run({method:'mcpServer/elicitation/request',params,expect:'not available in this delivery'}),'UNCONFIRMED')
+  assert.equal(await run({method:'item/commandExecution/requestApproval',params,expect:'Do not ask for it'}),'APPROVAL')
+  assert.equal(await run({method:'mcpServer/elicitation/request',params:{...params,serverName:'github'},expect:'action finish'}),'APPROVAL')
+})
+
+test('der Zugang geht nur an den Codex-Prozess, ein Namenskonflikt und andere Pinbase-Server werden erkannt',async t=>{
+  const servers = {
+    'pinbase-memory':{url:'https://api.pinbase.app/mcp'}, Pinbase:{url:'https://api.pinbase.app/mcp/'}, zwei:{url:'https://api.pinbase.app/mcp',enabled:true},
+    aus:{url:'https://api.pinbase.app/mcp',enabled:false}, fremd:{url:'https://example.org/mcp'}, lokal:{command:'node'}, 'mit.punkt':{url:'https://api.pinbase.app/mcp'}
+  }
+  const mock = warning => `
+    const send = x => console.log(JSON.stringify(x))
+    ${warning ? `send({method:'configWarning',params:{summary:${JSON.stringify(warning)}}})` : ''}
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {id,method,params}=JSON.parse(line)
+      if(method==='initialize')send({id,result:{}})
+      if(method==='config/read')send(params.cwd===process.cwd() ? {id,result:{config:{mcp_servers:${JSON.stringify(servers)}}}} : {id,error:{}})
+      if(method==='command/exec')send({id,result:{exitCode:process.env.TEST_ACCESS==='geheim' && process.env.PINBASE_REMOTE==='1' ? 0 : 1,stdout:process.cwd()}})
+    })`
+  const client=await connectCodex(process.cwd(),process.execPath,['-e',mock()],projectId,undefined,{TEST_ACCESS:'geheim'})
+  t.after(()=>client.close())
+  assert.deepEqual(await client.otherMemory(),['Pinbase','zwei'])
+  await client.checkWorkspace()
+  assert.equal(client.conflict,false)
+  assert.equal(process.env.TEST_ACCESS,undefined)
+  const warning = 'url is not supported for stdio in mcp_servers.pinbase-memory'
+  const clash=await connectCodex(process.cwd(),process.execPath,['-e',mock(warning)],projectId)
+  t.after(()=>clash.close())
+  assert.equal(clash.conflict,true)
+  const other=await connectCodex(process.cwd(),process.execPath,['-e',mock('unknown key in mcp_servers.other')],projectId)
+  t.after(()=>other.close())
+  assert.equal(other.conflict,false)
+  await assert.rejects(connectCodex(process.cwd(),process.execPath,['-e',`console.log(JSON.stringify({method:'configWarning',params:{summary:'${warning}'}}));process.stdout.write('',()=>setTimeout(()=>process.exit(1),200))`]),/memory_conflict/)
 })

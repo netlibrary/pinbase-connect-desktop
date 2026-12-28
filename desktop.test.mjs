@@ -15,6 +15,9 @@ import { receiver } from './device.mjs'
 import { entriesOf, proofOf, take } from './hook-foreign.mjs'
 import { keptHooks } from './hook-kept.mjs'
 
+// Die Variable des Rechners, auf dem die Tests laufen, spielt keine Rolle.
+delete process.env.PINBASE_MEMORY_KEY_CODEX
+
 const place = name => ({id:randomUUID(),projectId:randomUUID(), folder:join(process.cwd(),name)})
 test('Only a fresh pairing announces the first successful check, even after an initial retry',()=>{
   const events=[]
@@ -152,6 +155,8 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     "  const report=JSON.parse(options.body)",
     "  if(!report.device || report.desktop!=='windows') process.exit(6)",
     "  if(report.discover) return Response.json({places:["+JSON.stringify(slot)+"]})",
+    // Nur der Fingerabdruck des eigenen Zugangs verlässt den Rechner.
+    "  if(process.platform==='win32' && (options.body.includes('pbd_') || (report.approved && !/^[a-f0-9]{64}$/.test(report.agentAccess?.hash)))) process.exit(9)",
     "  if(report.hooks) console.log('PBC '+JSON.stringify({type:'hooksReport'}))",
     "  if('hookOrders' in report) console.log('PBC '+JSON.stringify({type:'orders',taken:report.hookOrders}))",
     "  if(report.approved.length){",
@@ -198,6 +203,9 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
   }
   assert.equal((await done)[0],0)
   assert.ok(!code && approved && reported && revoked && shown)
+  const app=join(dir,'Pinbase','Connect Desktop')
+  assert.ok(!readFileSync(join(app,'machine.json'),'utf8').includes('pbd_'))
+  if(process.platform==='win32') assert.equal(JSON.parse(readFileSync(join(app,'access',slot.id+'.bin'),'utf8')).v,1)
   assert.ok(took<3000,String(took))
   const saved=JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','hooks.json'),'utf8'))
   assert.deepEqual([saved.show,saved.accept],[true,false])

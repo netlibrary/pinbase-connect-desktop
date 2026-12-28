@@ -23,6 +23,8 @@ Codex braucht ein vertrauenswürdiges Projekt und verwendet `.codex/config.toml`
 
 Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Pinbase Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
 
+Unter Windows richtet Pinbase Desktop ab 1.9.2 den Zugang von Codex zu Pinbase selbst ein, sobald du einen Ordner aktivierst. Die Variable `PINBASE_MEMORY_KEY_CODEX` brauchst du dort nicht mehr. Ist sie gesetzt, gilt sie weiter und hat Vorrang.
+
 Richte Pinbase Agents unter **Agents → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort in Pinbase Agents.
 
 Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ändern. Welche Ressourcen auch außerhalb des Arbeitsordners erreichbar sind, hängt von den Rechten der CLI ab.
@@ -38,6 +40,8 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 Nach einer neuen Kopplung bekommst du eine Bestätigung. Beim Neustart und nach kurzen Unterbrechungen siehst du den Status am Pinbase-Symbol im Infobereich. Hast du Ordner freigegeben und bleibt Pinbase mindestens fünf Minuten unerreichbar, warnt der Connector einmal pro Ausfall. Er versucht weiter, die Verbindung herzustellen. Offene Ordnerfreigaben haben Vorrang.
 
 **Fenster nicht sichtbar?** Klicke ab Version 1.6.2 auf die Windows-Meldung oder wähle beim Pinbase-Symbol im Infobereich **Ordnerfreigabe öffnen** für dein Projekt. Prüfe den Pfad im Fenster und bestätige ihn dort. Bei älteren Versionen findest du das Fenster über **Alt + Tab**. Nach Ablauf der zwei Minuten kannst du in Pinbase erneut **Freigeben** wählen.
+
+**Stoppen** im Chat beendet ab Version 1.9.2 die laufende Antwort samt den Befehlen, die der Agent gestartet hat. Schon gemachte Änderungen bleiben. Danach kannst du im selben Chat weiterschreiben.
 
 **Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du den Zugriff auf einen Ordner widerrufen. Die App muss laufen, damit Aufträge ankommen.
 
@@ -75,6 +79,8 @@ Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale
 
 Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
 
+Ab Version 1.9.2 kannst du einen Chat bitten, eine Aufgabe an ein anderes Werkzeug oder einen anderen Rechner im selben Projekt abzugeben. Der Agent schlägt sie in Pinbase vor. Sie startet erst, wenn du sie dort sendest.
+
 ## Hooks anzeigen und verwalten (Windows)
 
 Pinbase zeigt unter **Agents → Bibliothek → Hooks**, was auf deinem PC von selbst startet. Wähle dafür beim Pinbase-Symbol im Infobereich **Hooks anzeigen**, schalte es ein und speichere. Vorher liest Pinbase Desktop keine Hooks. Schaltest du es wieder aus, entfernt Pinbase die Liste und den Verlauf. Für das Anzeigen ändert Pinbase Desktop keine Einstellungen der beiden Apps und keinen Zeitplan.
@@ -103,7 +109,9 @@ Mit **Hooks aus Pinbase annehmen** im selben Fenster kannst du in Pinbase eigene
 ## Freigaben und Daten
 
 - Der Agent fragt über ausgehende HTTPS-Verbindungen bei `https://api.pinbase.app/mcp/computer` an. Er übermittelt Arbeitsort und Verfügbarkeit und vergleicht zurückgegebene Kennungen mit der lokalen Liste. Die CLI erhält zunächst eine Referenz. Den Auftragstext erhält sie nach der Übernahme über Pinbase Agents. Der jeweilige KI-Anbieter verarbeitet die Eingaben.
-- Nur aktivierte Ordner empfangen Aufträge. Die lokale Codex-Liste `taskApprovals` enthält Arbeitsort-IDs. Damit darf der Agent im laufenden Chat den passenden Pinbase-Sitzungsstart und Aufrufe zum zugestellten Auftrag bestätigen. Dazu braucht der Prozess den vorhandenen Zugang über `PINBASE_MEMORY_KEY_CODEX`. Keine Schlüssel in Konfiguration, Chat oder Dienstdatei eintragen. Weitere Freigaben und die Sandbox bleiben bestehen. Claude Code nutzt die bestehenden Rechte.
+- Nur aktivierte Ordner empfangen Aufträge. Die lokale Codex-Liste `taskApprovals` enthält Arbeitsort-IDs. Damit darf der Agent im laufenden Chat den passenden Pinbase-Sitzungsstart und Aufrufe zum zugestellten Auftrag bestätigen. Dazu braucht der Prozess einen Zugang zu Pinbase. Die Windows-App hat ab 1.9.2 einen eigenen, im Terminal kommt er aus `PINBASE_MEMORY_KEY_CODEX`. Keine Schlüssel in Konfiguration, Chat oder Dienstdatei eintragen. Weitere Freigaben und die Sandbox bleiben bestehen. Claude Code nutzt die bestehenden Rechte.
+- Der eigene Zugang der Windows-App liegt mit Windows-Datenschutz (DPAPI) verschlüsselt in deinem Benutzerprofil. Pinbase speichert nur einen Prüfwert. Er gilt nur für die Ordner, die du freigegeben hast, und nur für Sitzungsstart und Aufträge. Befehle des Agenten und erlaubte Hooks laufen mit deinen Rechten und könnten ihn trotzdem lesen. Trennst du den Rechner in Pinbase, endet er sofort.
+- Hast du Pinbase in Codex zusätzlich selbst eingerichtet, schaltet die App diesen Eintrag nur für ihre eigenen Aufträge aus. Deine Einstellungen bleiben, wie sie sind. Heißt in Codex ein anderer Server `pinbase-memory`, benenne ihn um.
 - Zum Stoppen neuer Aufträge deaktiviere den Ordner in Pinbase Agents. Laufende Arbeit kann weitergehen. Im Terminalbetrieb entferne zum lokalen Widerruf die IDs aus `taskApprovals` und starte den Agenten neu. Fehlen neue Ordner in der lokalen Liste, prüfe die aktualisierte Konfiguration und kopple den Rechner erneut.
 - Mit `--remember` liegt die Geräteanmeldung im Benutzerprofil unter `~/.pinbase/connect`. Ohne diese Option bleibt eine neue Kopplung nur während der Laufzeit erhalten. Kopiere keine Zugangsdaten zwischen Rechnern. Im normalen Betrieb ist kein eingehender Port nötig. `pinbase-codex.mjs` ist eine separate, temporäre Verbindung über localhost für den Direktstart im Browser.
 

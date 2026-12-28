@@ -22,6 +22,7 @@ Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses lo
 ## Before you begin
 
 - Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Pinbase Desktop after installing Codex. The Windows app does not require any changes to PATH.
+- On Windows, Pinbase Desktop 1.9.2 and later set up Codex's access to Pinbase themselves once you enable a folder. You no longer need the variable `PINBASE_MEMORY_KEY_CODEX` there. If it is set, it still applies and takes precedence.
 - Connect the CLI to Pinbase Agents using **Agents → Agent access**. Start a session in the project folder on the target machine and confirm the workspace in Pinbase Agents.
 - Use only machines and folders you trust. Tasks may edit files under the CLI's existing permissions. The CLI can access resources outside the working folder if its permissions allow this.
 
@@ -36,6 +37,8 @@ Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses lo
 You'll get a confirmation when you pair a new computer. On restart and after brief interruptions, check the Pinbase icon in the system tray for the connection status. If you have approved folders and Pinbase remains unreachable for at least five minutes, the connector warns you once per outage and keeps trying to reconnect. Pending folder requests take priority.
 
 **Can’t see the window?** In version 1.6.2 or later, click the Windows notification or select **Open folder approval** for your project from the Pinbase icon in the system tray. Check the path and confirm it in the window. On earlier versions, use **Alt + Tab** to find the window. If the two minutes have passed, select **Allow** again in Pinbase.
+
+**Stop** in the chat ends the current reply in version 1.9.2 and later, along with the commands the agent started. Changes already made remain. You can then continue in the same chat.
 
 **Disable** stops new deliveries. To revoke access to a folder, select it under **Local approvals** in the system tray. Keep the app running to receive tasks.
 
@@ -73,6 +76,8 @@ For new tasks, the Windows app remembers the local Codex or Claude Code chat in 
 
 After a restart, a reply can reach the same chat once Pinbase Desktop is running again and the original chat is still available to the same user in the approved folder. If the association is missing, for instance on a task from an older version, you decide whether to hand it over to a new chat in Pinbase Agents.
 
+In version 1.9.2 and later you can ask a chat to pass a task to another tool or computer in the same project. The agent suggests it in Pinbase. It only starts once you send it there.
+
 ## Show and manage hooks (Windows)
 
 Under **Agents → Library → Hooks**, Pinbase shows what starts on its own on your PC. Choose **Show hooks** from the Pinbase icon in the system tray, turn it on and save. Until then, Pinbase Desktop reads no hooks. If you turn it off again, Pinbase removes the list and the history. To show them, Pinbase Desktop changes no settings of either app and no schedule.
@@ -101,7 +106,9 @@ With **Accept hooks from Pinbase** in the same window, you can create, change, t
 ## Permissions and data
 
 - The agent polls `https://api.pinbase.app/mcp/computer` over outbound HTTPS. It sends workspace and availability information. It matches returned IDs against the local list. The connected CLI receives a reference and retrieves the task through Pinbase Agents after claiming it. The CLI's own provider processes its inputs.
-- Only enabled workspaces can receive tasks. The local Codex `taskApprovals` list contains workspace IDs. It allows matching Pinbase session and task calls for the active turn. It requires the existing `PINBASE_MEMORY_KEY_CODEX` in the agent process environment. Never put secrets in the manifest, a prompt or a service file. Other approvals and sandbox limits still apply. Claude Code uses its existing permissions.
+- Only enabled workspaces can receive tasks. The local Codex `taskApprovals` list contains workspace IDs. It allows matching Pinbase session and task calls for the active turn. The process needs access to Pinbase for this. The Windows app has its own in 1.9.2 and later. In the terminal it comes from `PINBASE_MEMORY_KEY_CODEX`. Never put secrets in the manifest, a prompt or a service file. Other approvals and sandbox limits still apply. Claude Code uses its existing permissions.
+- The Windows app's own access is stored in your user profile, encrypted with Windows DPAPI. Pinbase only stores a digest. It only covers the folders you approved, and only starting sessions and handling tasks. Commands run by the agent and approved hooks have your permissions and could still read it. It ends as soon as you disconnect the computer in Pinbase.
+- If you also set up Pinbase in Codex yourself, the app turns that entry off for its own tasks only. Your settings stay as they are. If another server in Codex is named `pinbase-memory`, rename it.
 - To stop new tasks, disable the folder in Pinbase Agents. A running task may continue. In terminal mode, to revoke local approvals, remove the corresponding IDs from `taskApprovals` and restart. For newly discovered folders missing from the file, review a fresh configuration and pair again.
 - `--remember` stores a device credential in the current user's `~/.pinbase/connect`. Without it, a new pairing ends with the process. Do not copy credentials between computers. Normal device mode needs no inbound port. The optional `pinbase-codex.mjs` is a separate, temporary localhost bridge for the browser's direct-start option.
 
