@@ -70,6 +70,7 @@ test('Both apps get their own events, filters and forms', windows, async t => {
     ['Stop', undefined, { type: 'command', command: node, args: ['-e', js('claude', 'done')], timeout: 5 }]])
   const codex = await of('codex', notify)
   assert.deepEqual(codex.map(c => c.slice(0, 2)), [['PermissionRequest', undefined], ['Stop', undefined]])
+  assert.ok(codex[0][2].command.endsWith(` -e "process.env.PINBASE_REMOTE||${js('codex', 'permission')}"`))
   assert.ok(codex[1][2].command.endsWith(` -e "${js('codex', 'done')}"`))
   assert.match(codex[1][2].command, /^[A-Z]:\\/i)
   for (const word of ['gibt-es-nicht', '.\\lint.cmd', 'sub\\lint', 'check.mjs', '\\\\srv\\x\\a.exe', 'C:lint.cmd', join(home, 'a b')])
@@ -170,6 +171,7 @@ test('Written lines run the real program in every shell, also beside a planted n
   writeFileSync(join(dir, 'lint.cmd'), `@echo off\r\nnode "${script}" "${out}" %*\r\n`)
   const env = { ...process.env, PATH: dir + ';' + process.env.PATH }
   delete env.NoDefaultCurrentDirectoryInExePath
+  delete env.PINBASE_REMOTE
   const words = '"a b" "(x86)" -foo.bar --x=y a,b @x #x C:\\x\\ "C:\\a b"\\ ü'
   const expected = ['a b', '(x86)', '-foo.bar', '--x=y', 'a,b', '@x', '#x', 'C:\\x\\', 'C:\\a b\\', 'ü']
   const run = async (name, line) => {
@@ -203,15 +205,20 @@ test('Written lines run the real program in every shell, also beside a planted n
         await run(name, await line('lint "a b" x', tool))
         assert.deepEqual(JSON.parse(said()), ['a b', 'x'], name)
       }
-      const [, done] = await groupsFor('codex', { recipe: 'notify', moments: ['permission', 'done'], filter: 'any', command: null }, io)
+      const [asks, done] = await groupsFor('codex', { recipe: 'notify', moments: ['permission', 'done'], filter: 'any', command: null }, io)
       const before = heard.length
       const [, , args, raw] = shells.find(s => s[0] === name)
-      const text = done.group.hooks[0].command
-      const child = spawn(exe, args(raw ? `"${text}"` : text), { cwd: project, env, windowsHide: true, windowsVerbatimArguments: raw, stdio: 'ignore' })
-      assert.equal((await once(child, 'exit'))[0], 0)
-      for (let i = 0; heard.length === before && i < 50; i++) await delay(20)
-      assert.equal(heard.at(-1), 'codex done', name)
-      assert.equal(heard.length, before + 1)
+      const tell = async ({ group }, more = {}) => {
+        const text = group.hooks[0].command
+        const child = spawn(exe, args(raw ? `"${text}"` : text), { cwd: project, env: { ...env, ...more }, windowsHide: true, windowsVerbatimArguments: raw, stdio: 'ignore' })
+        assert.equal((await once(child, 'exit'))[0], 0)
+      }
+      // In Pinbase Remote nobody waits for a yes. The answer is still told.
+      await tell(asks, { PINBASE_REMOTE: '1' })
+      await tell(done, { PINBASE_REMOTE: '1' })
+      await tell(asks)
+      for (let i = 0; heard.length < before + 2 && i < 50; i++) await delay(20)
+      assert.deepEqual(heard.slice(before), ['codex done', 'codex permission'], name)
     }
   }
   assert.ok(!existsSync(planted), existsSync(planted) ? readFileSync(planted, 'utf8') : '')

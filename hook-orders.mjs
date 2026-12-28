@@ -186,7 +186,9 @@ export async function groupsFor(tool, definition, { env, home, file, lang, node 
   }
   const { recipe, rules } = definition
   const handler = async (moment) => {
-    if (recipe === 'notify') return inline(`require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`, usual.notify)
+    // Codex reports a request before it is clear who answers it. In Pinbase Remote that is never the user, see connectCodex.
+    const quiet = tool === 'codex' && moment === 'permission' ? 'process.env.PINBASE_REMOTE||' : ''
+    if (recipe === 'notify') return inline(`${quiet}require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`, usual.notify)
     if (isGuard(recipe)) return inline(guardCode({ tool, hook, recipe, rules, lang, also: recipe === 'protect' ? await alwaysFor({ file, home }) : [] }), usual[recipe])
     const [first, ...args] = wordsOf(definition.command)
     const path = await programPath(first, env)

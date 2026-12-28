@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { finishTasks, receiver, readyCodex,validate } from './device.mjs'
@@ -121,6 +123,17 @@ test('Windows uses an explicit CLI first and falls back to the registered app on
 test('missing executable and early exit preserve a safe startup diagnostic', async () => {
   await assert.rejects(connectCodex(process.cwd(), join(process.cwd(),randomUUID())),/codex_missing/)
   await assert.rejects(connectCodex(process.cwd(), process.execPath,['-e','process.exit(1)']),/codex_start/)
+})
+
+test('Codex and its hooks can tell that Pinbase Remote started them', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pinbase-remote-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const out = join(dir, 'env.txt')
+  const before = process.env.PINBASE_REMOTE
+  const code = "require('fs').writeFileSync(process.argv[1],String(process.env.PINBASE_REMOTE)+!!process.env.PATH)"
+  await assert.rejects(connectCodex(dir, process.execPath, ['-e', code, out]), /codex_start/)
+  assert.equal(readFileSync(out, 'utf8'), '1true')
+  assert.equal(process.env.PINBASE_REMOTE, before)
 })
 
 test('two failed launches report only the expected codes and keep folder errors distinct', async () => {
