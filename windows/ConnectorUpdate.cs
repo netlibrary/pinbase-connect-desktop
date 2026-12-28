@@ -16,12 +16,14 @@ namespace Pinbase {
     sealed class ConnectorUpdate {
         public static readonly Version Installed=Assembly.GetExecutingAssembly().GetName().Version;
         const string Manifest="https://pinbase.app/agent-connector.json";
-        const string Releases="https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v";
+        const string Repository="https://github.com/netlibrary/pinbase-connect-desktop";
+        const string RenamedRepository="https://github.com/netlibrary/pinbase-desktop";
         const int Limit=16*1024*1024;
         static ConnectorUpdate() { ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
         public readonly Version Version;
         readonly string hash;
-        internal string Download { get { return Releases+Version.ToString(3)+"/Pinbase-Connect-Desktop.exe"; } }
+        string Installer { get { return "/releases/download/v"+Version.ToString(3)+"/Pinbase-Connect-Desktop.exe"; } }
+        internal string Download { get { return Repository+Installer; } }
         ConnectorUpdate(Version version,string sha) { Version=version; hash=sha; }
 
         sealed class Release {
@@ -45,21 +47,37 @@ namespace Pinbase {
                 (target.Host=="release-assets.githubusercontent.com" || target.Host=="objects.githubusercontent.com");
         }
 
-        static async Task<byte[]> Read(string address,int limit,bool github) {
-            using(var client=new HttpClient(new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false}))
-            using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(github?90:15))) {
+        Uri Redirect(Uri source,HttpResponseMessage response) {
+            var target=response.Headers.Location;
+            if(target==null || !target.IsAbsoluteUri) return null;
+            // A repository move may change only the name. Keep the exact tag and filename.
+            string renamed=RenamedRepository+Installer;
+            bool original=source.OriginalString==Download;
+            if(original && response.StatusCode==HttpStatusCode.MovedPermanently && target.OriginalString==renamed)
+                return new Uri(renamed);
+            if((original || source.OriginalString==renamed) &&
+                (response.StatusCode==HttpStatusCode.Redirect || response.StatusCode==HttpStatusCode.SeeOther) &&
+                Asset(target)) return target;
+            return null;
+        }
+
+        internal static async Task<byte[]> Read(ConnectorUpdate release=null,HttpMessageHandler handler=null) {
+            int limit=release==null?2048:Limit;
+            using(var client=new HttpClient(handler ?? new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false}))
+            using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(release==null?15:90))) {
                 var token=deadline.Token;
-                var url=new Uri(address);
+                var url=new Uri(release==null?Manifest:release.Download);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Pinbase-Agent-Connector/"+Installed.ToString(3));
-                for(int hop=0;hop<=1;hop++) {
+                for(int hop=0;hop<=2;hop++) {
                     using(var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false)) {
-                        if(github && hop==0 && (response.StatusCode==HttpStatusCode.Redirect ||
-                            response.StatusCode==HttpStatusCode.SeeOther) && Asset(response.Headers.Location)) {
-                            url=response.Headers.Location;
+                        if(response.StatusCode!=HttpStatusCode.OK) {
+                            // Never redirect the manifest or follow a redirect from an asset server.
+                            var next=release==null?null:release.Redirect(url,response);
+                            if(next==null) throw new InvalidDataException();
+                            url=next;
                             continue;
                         }
-                        if(response.StatusCode!=HttpStatusCode.OK || response.Content.Headers.ContentLength>limit)
-                            throw new InvalidDataException();
+                        if(response.Content.Headers.ContentLength>limit) throw new InvalidDataException();
                         using(var source=await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                         using(var cancel=token.Register(source.Dispose))
                         using(var result=new MemoryStream()) {
@@ -78,14 +96,14 @@ namespace Pinbase {
         }
 
         public static async Task<ConnectorUpdate> Latest() {
-            return Parse(Encoding.UTF8.GetString(await Read(Manifest,2048,false).ConfigureAwait(false)),Installed);
+            return Parse(Encoding.UTF8.GetString(await Read().ConfigureAwait(false)),Installed);
         }
 
         public async Task<Package> Fetch(string folder) {
             // Recheck the published version and digest after the user clicks.
             var latest=await Latest().ConfigureAwait(false);
             if(latest==null || latest.Version!=Version || latest.hash!=hash) throw new InvalidDataException();
-            return Stage(folder,await Read(Download,Limit,true).ConfigureAwait(false));
+            return Stage(folder,await Read(this).ConfigureAwait(false));
         }
 
         internal Package Stage(string folder,byte[] content) {

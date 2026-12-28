@@ -10,7 +10,7 @@ Starting with 1.5.0, the agent reports its version to Pinbase during connection 
 
 ## Set up project tools on Windows
 
-Pinbase Desktop replaces Pinbase Agent Connector. Existing pairings and folder approvals are retained. The installer filename stays the same for older clients.
+Pinbase Desktop replaces Pinbase Agent Connector. Existing pairings and folder approvals are retained. The installer filename remains `Pinbase-Connect-Desktop.exe`.
 
 1. Connect the MCP service in **Pinbase Connect** and grant Pinbase Agents access.
 2. In **Agents → Project → Tools**, select the tools for each system, check the project path and start setup on the paired computer. You have 30 minutes to confirm locally. No task approval is required.
@@ -125,7 +125,7 @@ For operation after logout, check with your administrator whether [user lingerin
 
 Open the Pinbase icon in the system tray. Your installed version appears next to the computer name. When a new release is available, choose **Update now** above **Quit**. The app checks the download, waits for running tasks to finish and restarts. Your connection and folder approvals stay in the same Windows account. If the download fails, retry from the menu.
 
-For versions up to and including 1.6.0, choose **Quit** once and run the new installer from [Downloads](https://pinbase.app/en/downloads). You can then remove the downloaded file.
+**Running 1.8.1 or earlier?** If the download keeps failing from the menu, install the update once from [Downloads](https://pinbase.app/en/downloads). For 1.6.0 and earlier, use this method directly. Wait for active tasks to finish, choose **Quit** in the system tray and run the installer in the same Windows account. Your connection and folder approvals stay in place.
 
 To remove the app, first delete the hooks you created in Pinbase, and turn on or bring back other hooks that you still need. Then disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Desktop** under **Apps** in Windows Settings. This removes the application and Start menu shortcut. Local connection data is stored separately.
 

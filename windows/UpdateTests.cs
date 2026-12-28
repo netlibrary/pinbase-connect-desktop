@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Pinbase {
     static class UpdateTests {
@@ -16,7 +21,61 @@ namespace Pinbase {
         }
         static void Reject(Action action) {
             try { action(); } catch(InvalidDataException) { return; }
-            throw new Exception("Staging should have failed");
+            throw new Exception("Invalid update was accepted");
+        }
+
+        // Every expected request must be made exactly once, in order, without network access.
+        sealed class Route : HttpMessageHandler {
+            readonly Queue<KeyValuePair<string,HttpResponseMessage>> steps=new Queue<KeyValuePair<string,HttpResponseMessage>>();
+            internal Route Reply(string url,int status,string location=null,byte[] body=null) {
+                var response=new HttpResponseMessage((HttpStatusCode)status);
+                if(location!=null) response.Headers.Location=new Uri(location,UriKind.RelativeOrAbsolute);
+                if(body!=null) response.Content=new ByteArrayContent(body);
+                steps.Enqueue(new KeyValuePair<string,HttpResponseMessage>(url,response));
+                return this;
+            }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) {
+                Expect(steps.Count!=0,"unexpected extra request");
+                var step=steps.Dequeue();
+                Expect(request.Method==HttpMethod.Get && request.RequestUri.OriginalString==step.Key,"unexpected URL");
+                return Task.FromResult(step.Value);
+            }
+            internal void Check(ConnectorUpdate release,byte[] expected=null) {
+                if(expected==null) Reject(()=>ConnectorUpdate.Read(release,this).GetAwaiter().GetResult());
+                else Expect(Hash(ConnectorUpdate.Read(release,this).GetAwaiter().GetResult())==Hash(expected),"downloaded bytes");
+                Expect(steps.Count==0,"missing request");
+            }
+        }
+
+        static void CheckDownloads(ConnectorUpdate release,byte[] bytes) {
+            const string manifest="https://pinbase.app/agent-connector.json";
+            const string asset="https://release-assets.githubusercontent.com/download?name=test";
+            const string mirror="https://objects.githubusercontent.com/download";
+            string original=release.Download;
+            string moved="https://github.com/netlibrary/pinbase-desktop/releases/download/v"+
+                release.Version.ToString(3)+"/Pinbase-Connect-Desktop.exe";
+            new Route().Reply(original,200,body:bytes).Check(release,bytes);
+            new Route().Reply(original,302,asset).Reply(asset,200,body:bytes).Check(release,bytes);
+            new Route().Reply(original,303,mirror).Reply(mirror,200,body:bytes).Check(release,bytes);
+            new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,200,body:bytes).Check(release,bytes);
+            new Route().Reply(original,301,moved).Reply(moved,303,mirror).Reply(mirror,200,body:bytes).Check(release,bytes);
+            new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,200,body:new byte[16*1024*1024+1]).Check(release);
+            new Route().Reply(manifest,200,body:new byte[2048]).Check(null,new byte[2048]);
+            new Route().Reply(manifest,200,body:new byte[2049]).Check(null);
+            new Route().Reply(manifest,301,moved).Check(null);
+            new Route().Reply(manifest,302,asset).Check(null);
+            foreach(string target in new[]{null, original, asset, "/netlibrary/pinbase-desktop",
+                moved.Replace("https://","http://"),moved.Replace("github.com","github.com.example.org"),
+                moved.Replace("github.com","github.com:8443"),moved.Replace("github.com","user@github.com"),
+                moved.Replace("netlibrary","other"),moved.Replace("pinbase-desktop","other"),
+                moved.Replace("/v"+release.Version.ToString(3)+"/","/v0.0.1/"),
+                moved.Replace(".exe",".zip"),moved+"?file=other",moved+"#fragment"})
+                new Route().Reply(original,301,target).Check(release);
+            new Route().Reply(original,302,moved).Check(release);
+            new Route().Reply(original,301,moved).Reply(moved,301,moved).Check(release);
+            new Route().Reply(original,301,moved).Reply(moved,302,"https://example.org/download").Check(release);
+            new Route().Reply(original,302,asset).Reply(asset,302,mirror).Check(release);
+            new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,301,original).Check(release);
         }
         static void Main(string[] args) {
             if(args.Length==2 && args[0]=="--published") {
@@ -48,6 +107,7 @@ namespace Pinbase {
             Expect(ConnectorUpdate.Asset(new Uri("https://release-assets.githubusercontent.com/test")),"release redirect");
             var release=ConnectorUpdate.Parse(Manifest(version,digest),installed);
             Expect(release.Download=="https://github.com/netlibrary/pinbase-connect-desktop/releases/download/v"+version+"/Pinbase-Connect-Desktop.exe","fixed release");
+            CheckDownloads(release,bytes);
             var folder=Path.Combine(Path.GetTempPath(),"Pinbase-Test-"+Guid.NewGuid().ToString("N"));
             try {
                 var altered=(byte[])bytes.Clone();
@@ -65,7 +125,7 @@ namespace Pinbase {
                 ConnectorUpdate.Cleanup(folder);
                 if(Directory.Exists(folder)) Directory.Delete(folder);
             }
-            Console.WriteLine("Update manifest, version, host, digest, PE version, staging and file lock OK.");
+            Console.WriteLine("Update manifest, repository move, redirects, version, host, digest, PE version, staging and file lock OK.");
         }
     }
 }

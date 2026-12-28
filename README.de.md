@@ -10,7 +10,7 @@ Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnumm
 
 ## Projektwerkzeuge unter Windows einrichten
 
-Pinbase Desktop ersetzt den Pinbase Agent Connector. Kopplung und Ordnerfreigaben bleiben beim Update erhalten. Ältere Versionen finden das Update unter dem bisherigen Dateinamen.
+Pinbase Desktop ersetzt den Pinbase Agent Connector. Kopplung und Ordnerfreigaben bleiben beim Update erhalten. Die Installationsdatei heißt weiterhin `Pinbase-Connect-Desktop.exe`.
 
 1. Verbinde den MCP-Dienst in **Pinbase Connect** und gib ihn für Pinbase Agents frei.
 2. Wähle in **Agents → Projekt → Werkzeuge** die Werkzeuge pro Agentensystem. Prüfe den Ordner und starte die Einrichtung auf dem gekoppelten Rechner. Die Anfrage gilt 30 Minuten. Eine Freigabe für Aufträge ist dafür nicht nötig.
@@ -129,7 +129,7 @@ Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](ht
 
 Öffne das Pinbase-Symbol im Infobereich. Neben dem Rechnernamen steht die installierte Version. Sobald eine neue Version verfügbar ist, erscheint **Jetzt aktualisieren** über **Beenden**. Die App prüft den Download, wartet auf laufende Aufträge und startet neu. Die Ordnerfreigaben und die Verbindung bleiben im selben Windows-Konto erhalten. Bei einem fehlgeschlagenen Download kannst du es im Menü erneut versuchen.
 
-Bei Versionen bis einschließlich 1.6.0 beendest du die bisherige App einmal über **Beenden** und startest die neue Installation über die [Downloadseite](https://pinbase.app/downloads). Danach brauchst du die Datei im Downloadordner nicht mehr.
+**Version 1.8.1 oder älter?** Falls der Download im Menü wiederholt fehlschlägt, installiere das Update einmal über die [Downloadseite](https://pinbase.app/downloads). Bis einschließlich 1.6.0 nimmst du direkt diesen Weg. Warte, bis laufende Aufträge fertig sind, wähle im Infobereich **Beenden** und starte die heruntergeladene Datei im selben Windows-Konto. Die Verbindung und die Ordnerfreigaben bleiben erhalten.
 
 Zum Entfernen löschst du zuerst die Hooks, die du in Pinbase angelegt hast. Andere Hooks, die du noch brauchst, schaltest du ein oder holst sie zurück. Dann trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
 
