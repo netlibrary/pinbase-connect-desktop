@@ -1,7 +1,10 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
@@ -14,15 +17,13 @@ namespace Pinbase {
     sealed class TrayMenu : IDisposable {
         readonly Window window;
         readonly Func<string,string,string> T;
-        readonly ContextMenu grants = new ContextMenu();
         readonly Action<string> request;
         bool online;
         System.Drawing.Point anchor;
         public bool Online { get { return online; } }
         public bool Visible { get { return window.IsVisible; } }
-        public int GrantCount { get { return grants.Items.Count; } }
 
-        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action connect, Action quit, Action update, Action autostart) {
+        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action agents, Action folders, Action connect, Action quit, Action update, Action autostart) {
             T = translate;
             request = send;
             var assembly = Assembly.GetExecutingAssembly();
@@ -44,15 +45,13 @@ namespace Pinbase {
             Get<TextBlock>("Checking").Text = T("Admin-Verbindung wird geprüft …","Checking Admin connection…");
             Get<TextBlock>("Connected").Text = T("Admin-Verbindung steht","Admin connected");
             Get<TextBlock>("ErrorTitle").Text = T("Pinbase Admin nicht erreichbar","Pinbase Admin unavailable");
-            Bind("Connect",T("Rechner verwalten","Manage computers"),delegate { window.Hide(); connect(); });
+            Bind("Codex","",delegate { window.Hide(); agents(); });
+            Bind("Claude","",delegate { window.Hide(); agents(); });
+            Bind("Connect",T("Rechner in Pinbase öffnen","Open computers in Pinbase"),delegate { window.Hide(); connect(); });
             Bind("Mcp","",delegate {window.Hide(); if(openSetup!=null)openSetup();});
-            Bind("Folders",T("Lokale Freigaben","Local approvals"),delegate {
-                grants.PlacementTarget = Get<Button>("Folders");
-                grants.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
-                grants.IsOpen = true;
-            });
+            Bind("Folders","",delegate { window.Hide(); folders(); });
             Bind("Hooks","",delegate {window.Hide(); if(openHooks!=null)openHooks();});
-            Bind("Autostart","",autostart);
+            Bind("Autostart",T("Mit Windows starten","Start with Windows"),autostart);
             SetAutostart(false);
             Bind("OpenAdmin",T("Pinbase Admin öffnen","Open Pinbase Admin"),StartAdmin);
             Bind("Retry",T("Erneut versuchen","Try again"),StartAdmin);
@@ -66,12 +65,13 @@ namespace Pinbase {
                     e.Handled = true;
                 }
             };
-            window.Deactivated += (_,e) => { if (!grants.IsOpen) window.Hide(); };
+            window.Deactivated += (_,e) => window.Hide();
             window.Closing += (_,e) => { if (!disposing) { e.Cancel = true; window.Hide(); } };
             window.SizeChanged += (_,e) => Position();
             SetStatus(false, T("Verbindung wird geprüft …","Checking connection…"));
             SetAdmin("hidden",null);
-            SetGrants(new System.Collections.ArrayList(),delegate {});
+            SetAgents(new Agent[0]);
+            SetFolders(0);
         }
         TElement Get<TElement>(string name) where TElement : FrameworkElement {
             return (TElement)window.FindName(name);
@@ -105,16 +105,52 @@ namespace Pinbase {
             list.Insert(0,button);
             return () => list.Remove(button);
         }
-        public void SetGrants(System.Collections.IEnumerable entries, Action<string,string> revoke) {
-            grants.Items.Clear();
-            foreach (System.Collections.Generic.Dictionary<string,object> entry in entries) {
-                string id = (string)entry["id"], folder = (string)entry["folder"];
-                var item = new MenuItem {Header = new TextBlock {Text = folder, MaxWidth=520, TextTrimming=TextTrimming.CharacterEllipsis}, ToolTip=folder};
-                item.Click += (_,e) => { window.Hide(); revoke(id,folder); };
-                grants.Items.Add(item);
+        // A label with something at the end of the row. A row says it as one name.
+        void Fill(string name, string label, FrameworkElement end, string says) {
+            var row=new DockPanel();
+            if(end!=null) {
+                end.Margin=new Thickness(10,0,10,0);
+                DockPanel.SetDock(end,Dock.Right);
+                row.Children.Add(end);
             }
-            if (grants.Items.Count==0)
-                grants.Items.Add(new MenuItem {Header=T("Keine Freigaben","No approvals"), IsEnabled=false});
+            row.Children.Add(new TextBlock {Text=label, TextTrimming=TextTrimming.CharacterEllipsis});
+            var button=Get<Button>(name);
+            button.Content=row;
+            AutomationProperties.SetName(button,says==null ? label : label+": "+says);
+        }
+        public void SetAgents(IEnumerable<Agent> agents) {
+            ShowPart("Codex",false);
+            ShowPart("Claude",false);
+            ShowPart("AgentGroup",agents.Any());
+            foreach(var agent in agents) {
+                string name=agent.Tool=="codex" ? "Codex" : "Claude";
+                bool warns=agent.State=="login" || agent.State=="old";
+                string says=agent.Ready ? T("Bereit","Ready") : agent.State=="login" ? T("Nicht angemeldet","Not signed in") : agent.State=="old" ? T("Version zu alt","Version too old") :
+                    agent.State=="missing" ? T("Nicht gefunden","Not found") : agent.State=="failed" ? T("Nicht geprüft","Not checked") : T("Wird geprüft …","Checking…");
+                Fill(name,agent.Name,agent.Ready || warns ? (FrameworkElement)Ui.Status(agent.Ready ? Ui.Done : Ui.Warning,says,agent.Ready ? Ui.Green : Ui.Amber) : HooksDialog.Text(says,13,"#54637B"),says);
+                ShowPart(name,true);
+            }
+        }
+        public void SetFolders(int count) {
+            Fill("Folders",T("Ordner","Folders"),count>0 ? HooksDialog.Text(count.ToString(),13,"#54637B") : null,count>0 ? count.ToString() : null);
+        }
+        // Quitting waits for running tasks. Nothing can be changed in the meantime.
+        public void Finish() {
+            foreach(string name in new[]{"Codex","Claude","Folders","Hooks","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
+        }
+        string finishing;
+        // What the worker still waits for: the agent and the title of its folder
+        public void SetFinishing(System.Collections.IEnumerable items) {
+            var names=items.Cast<Dictionary<string,object>>().Select(item=>{
+                object title;
+                string tool=HookDialog.ToolName((string)item["tool"]);
+                return item.TryGetValue("title",out title) && !string.IsNullOrEmpty(title as string) ? string.Format(T("{0} in „{1}“","{0} in “{1}”"),tool,title) : tool;
+            }).Distinct().ToList();
+            finishing=names.Count==0 ? null : Agents.And(T,names)+(names.Count==1 ? T(" fertig ist"," finishes") : T(" fertig sind"," finish"));
+            bool update=Shown("UpdateGroup") && !Get<Button>("Update").IsEnabled;
+            if(update) SetUpdate("","waiting");
+            ShowPart("Finishing",finishing!=null && !update);
+            Get<TextBlock>("Finishing").Text=string.Format(T("Wird beendet, sobald {0}.","Quits when {0}."),finishing);
         }
         static Brush ColorOf(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
         public void SetStatus(bool connected, string text) {
@@ -142,12 +178,14 @@ namespace Pinbase {
         public void SetHooks(bool? shown,Action open) {
             openHooks=open;
             ShowPart("Hooks",open!=null);
-            Get<Button>("Hooks").Content=shown==null ? T("Aufbewahrte Hooks","Kept hooks") : shown==true ? T("Hooks anzeigen: an","Show hooks: on") : T("Hooks anzeigen: aus","Show hooks: off");
+            Get<Button>("Hooks").Content=shown==null ? T("Aufbewahrte Hooks","Kept hooks") : "Hooks";
         }
         // null: Windows does not tell, for example because of a policy.
         public void SetAutostart(bool? on) {
             ShowPart("Autostart",on!=null);
-            Get<Button>("Autostart").Content=on==true ? T("Mit Windows starten: an","Start with Windows: on") : T("Mit Windows starten: aus","Start with Windows: off");
+            var row=Get<Button>("Autostart");
+            row.CommandParameter=on==true ? "M5,12.5L10,17.5 19.500,7" : null;
+            AutomationProperties.SetName(row,on==true ? T("Mit Windows starten: an","Start with Windows: on") : T("Mit Windows starten: aus","Start with Windows: off"));
         }
         public void Hide() { window.Hide(); }
         public void SetUpdate(string version, string state) {
@@ -159,7 +197,8 @@ namespace Pinbase {
             hint.Foreground=ColorOf(failed ? "#973812" : "#42516D");
             hint.Text=failed ? T("Update fehlgeschlagen. Die bisherige Version läuft weiter.",
                                  "Update failed. The current version is still running.") :
-                waiting ? T("Neustart, sobald laufende Aufträge fertig sind.","Restarting when active tasks finish.") :
+                waiting ? (finishing==null ? T("Neustart, sobald laufende Aufträge fertig sind.","Restarting when active tasks finish.") :
+                    string.Format(T("Neustart, sobald {0}.","Restarting when {0}."),finishing)) :
                 string.Format(T("Version {0} ist verfügbar.","Version {0} is available."),version);
             var button=Get<Button>("Update");
             button.IsEnabled=!loading && !waiting;
@@ -209,7 +248,6 @@ namespace Pinbase {
         }
         public void Dispose() {
             disposing = true;
-            grants.IsOpen = false;
             window.Close();
         }
         public bool Check() {
@@ -236,10 +274,13 @@ namespace Pinbase {
             SetHooks(true,delegate {});
             if(!Shown("Hooks")) return false;
             SetHooks(null,null);
-            string off=(string)Get<Button>("Autostart").Content;
             SetAutostart(true);
-            if((string)Get<Button>("Autostart").Content==off) return false;
+            if(Get<Button>("Autostart").CommandParameter==null) return false;
             SetAutostart(false);
+            if(Get<Button>("Autostart").CommandParameter!=null || Shown("AgentGroup")) return false;
+            SetAgents(new[]{new Agent("claude","Claude Code",null,null,null,null)});
+            if(!Shown("AgentGroup") || !Shown("Claude") || Shown("Codex")) return false;
+            SetAgents(new Agent[0]);
             return !Shown("AdminGroup") && !Visible;
         }
         bool Shown(string name) { return Get<FrameworkElement>(name).Visibility==Visibility.Visible; }

@@ -108,7 +108,8 @@ namespace Pinbase {
                         bool on=is_("On");
                         for(int i=0;i<2;i++) {
                             press(row);
-                            Expect(is_("On")==(on=!on) && (((string)row.Content).EndsWith(": an") || ((string)row.Content).EndsWith(": on"))==on,"menu");
+                            string says=System.Windows.Automation.AutomationProperties.GetName(row);
+                            Expect(is_("On")==(on=!on) && (says.EndsWith(": an") || says.EndsWith(": on"))==on && (row.CommandParameter!=null)==on,"menu");
                         }
                     }
                     using(var again=open(autostart)) {

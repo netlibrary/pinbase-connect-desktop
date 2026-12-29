@@ -65,15 +65,17 @@ namespace Pinbase {
                 Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Top,
                 Child=new System.Windows.Shapes.Path{Data=Geometry.Parse(glyph),Fill=ColorOf(Blue),Stretch=Stretch.Uniform}});
             var lines=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
-            lines.Children.Add(Text(context,13,Muted));
+            if(context!=null)lines.Children.Add(Text(context,13,Muted));
             lines.Children.Add(title);
             heading.Children.Add(lines);
             return heading;
         }
         internal static Window WindowOf(System.Drawing.Icon icon,double width,UIElement body,UIElement buttons){
             var layout=new DockPanel();
-            var footer=new Border{Child=buttons,Padding=new Thickness(24,15,22,15),Background=ColorOf("#F8FAFF"),BorderThickness=new Thickness(0,1,0,0),BorderBrush=ColorOf("#E1E6F4")};
-            DockPanel.SetDock(footer,Dock.Bottom);layout.Children.Add(footer);
+            if(buttons!=null) {
+                var footer=new Border{Child=buttons,Padding=new Thickness(24,15,22,15),Background=ColorOf("#F8FAFF"),BorderThickness=new Thickness(0,1,0,0),BorderBrush=ColorOf("#E1E6F4")};
+                DockPanel.SetDock(footer,Dock.Bottom);layout.Children.Add(footer);
+            }
             layout.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Focusable=false});
             return new Window{Title="Pinbase Desktop",Width=width,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterScreen,
                 MaxHeight=Math.Min(780,SystemParameters.WorkArea.Height-32),ResizeMode=ResizeMode.NoResize,Background=Brushes.White,
