@@ -304,6 +304,19 @@ test('beim Beenden wirkt Stoppen weiter, das letzte Ergebnis kommt an, und Neues
   assert.equal(io.device.unfinished, false)
 })
 
+test('beim Beenden geht ein Ende noch einmal hinaus, auch wenn der Agent schon weg ist', async t => {
+  t.mock.timers.enable({apis:['Date']})
+  const {io, a, task, finish} = await quitting()
+  let lost = 0
+  io.answer = data => { if (data.failed && !lost++) throw Error('offline') }
+  io.agents[a.grant].finish('AGENT')
+  io.agents[a.grant].offline = true
+  io.paused = ms => { t.mock.timers.tick(ms); io.awake() }
+  assert.equal(await finish(), true)
+  assert.deepEqual(io.asks.map(r => [r.failed, r.failure, r.busy]), Array(2).fill([task.version, 'AGENT', true]))
+  assert.equal(io.device.unfinished, false)
+})
+
 test('beim Beenden zählt auch Trennen, und ein Ergebnis, das niemand annimmt, hält nicht auf', async t => {
   t.mock.timers.enable({apis:['Date']})
   const gone = await quitting()

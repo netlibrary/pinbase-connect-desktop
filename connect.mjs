@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -120,14 +120,26 @@ export function pinbaseServers(claude, cwd, { signal } = {}) {
   })
 }
 
+/** The repository a further working tree belongs to, nothing for any other folder */
+async function mainRepository(folder) {
+  const read = async file => (await readFile(file, 'utf8')).trim()
+  try {
+    const own = resolve(folder, (await read(join(folder, '.git'))).replace(/^gitdir:\s*/, ''))
+    const shared = resolve(own, await read(join(own, 'commondir')))
+    return [basename(shared) === '.git' ? dirname(shared) : shared]
+  } catch { return [] }
+}
+
 /** Whether Claude Code has an entry for Pinbase that belongs to this project alone. Tasks cannot use it. */
 export async function projectEntry(folder, dir = process.env.CLAUDE_CONFIG_DIR || homedir()) {
   try {
     const projects = Object.entries(JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8')).projects)
-    // Inside a repository the entry is filed under its root.
+    // Inside a repository the entry is filed under its root, for a further working tree under the main one.
     for (let at = folder, below; at !== below; below = at, at = dirname(at)) {
-      const servers = projects.find(([path]) => sameFolder(path, at))?.[1]?.mcpServers ?? {}
-      if (Object.values(servers).some(s => String(s?.url).replace(/\/?(?:\?.*)?$/, '') === memoryUrl)) return true
+      for (const root of [at, ...await mainRepository(at)]) {
+        const servers = projects.find(([path]) => sameFolder(path, root))?.[1]?.mcpServers ?? {}
+        if (Object.values(servers).some(s => String(s?.url).replace(/\/?(?:\?.*)?$/, '') === memoryUrl)) return true
+      }
     }
   } catch { /* Without a readable file nothing is known. */ }
   return false
@@ -211,7 +223,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
   const closing = new AbortController()
   const ended = []
   // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
-  const end = () => halt ??= stop(run).catch(() => {}).then(() => { child?.kill() })
+  // Der Starter der Windows-App nimmt beim Beenden sofort alles mit. Sonst müssen die Prozesse erst gesucht werden.
+  const end = () => halt ??= app?.starter ? Promise.resolve(child.kill()) : stop(run).catch(() => {}).then(() => { child?.kill() })
   const sessions = new Map()
   async function lookUp(executable) {
     names = await servers(executable, cwd, {signal:closing.signal})
@@ -302,7 +315,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           if (status) console.error('Claude Code · check the task in Pinbase')
           settled?.()
         }
-        child.once('exit', status => {
+        child.once('exit', (code, signal) => {
+          const status = code ?? signal
           const waits = [halt, child.stdout && output.rest()].filter(Boolean)
           if (waits.length) void Promise.all(waits).then(() => finished(status))
           else finished(status)

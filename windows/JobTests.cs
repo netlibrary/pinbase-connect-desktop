@@ -15,11 +15,12 @@ namespace Pinbase {
             "if(depth>0)for(const detached of [false,true])spawn(process.execPath,[own,folder,String(depth-1)],{detached,stdio:'ignore',windowsHide:true}).unref()";
 
         // Stands in for Claude Code: starts a command in the background whose parent is gone at once. Ends with 7 after a line.
+        // With code page 65001, .NET sends a byte order mark ahead of it. trim() removes it.
         const string Agent="const {spawnSync}=require('child_process');const fs=require('fs');const [,own,file,...rest]=process.argv;"+
             "if(rest[0]==='late'){fs.writeFileSync(file,String(process.pid));setInterval(()=>{},1000)}"+
             "else if(rest[0]==='shell')require('child_process').spawn(process.execPath,[own,file,'late'],{detached:true,stdio:'ignore',windowsHide:true}).unref();"+
             "else{spawnSync(process.execPath,[own,file,'shell'],{windowsHide:true});"+
-            "process.stdin.once('data',d=>{process.stdout.write(JSON.stringify([rest,String(d).trim()]));process.exitCode=7;process.stdin.destroy()})}";
+            "let said='';process.stdin.on('data',d=>{said+=d;if(!said.includes('\\n'))return;process.stdout.write(JSON.stringify([rest,said.trim()]));process.exitCode=7;process.stdin.destroy()})}";
         static void Starter(string app,string node,string folder,bool kill) {
             string script=Path.Combine(folder,"agent ü.cjs"),file=Path.Combine(folder,"late"+kill);
             File.WriteAllText(script,Agent);

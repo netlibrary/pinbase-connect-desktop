@@ -135,6 +135,27 @@ test('in der Windows-App startet Claude Code über das Programm, das alles Gesta
   assert.deepEqual(held.starts[0].args.slice(0, -1), ['--run', 'claude', ...direct.starts[0].args.slice(0, -1)])
 })
 
+test('mit diesem Programm endet ein Lauf beim Stoppen, Entziehen und Schließen sofort, ohne erst Prozesse zu suchen', async t => {
+  let mode = 'edit'
+  const app = {mode:() => mode, access:'a', grant:randomUUID(), starter:'C:\\Pin base\\app.exe'}
+  for (const act of [(client, version) => client.stop(version), client => { mode = 'read'; client.enforce() }, client => client.close()]) {
+    mode = 'edit'
+    const {client, starts} = fake(project(t), {app, stop:() => assert.fail('Suche')}), input = task()
+    await client.dispatch(input)
+    const {child} = starts[0], over = new Promise(resolve => client.onSettled(resolve))
+    let kills = 0
+    child.kill = () => { kills++ }
+    act(client, input.version)
+    act(client, input.version)
+    assert.equal(kills, 1)
+    // So meldet Node.js einen Prozess, den es selbst beendet hat.
+    child.emit('exit', null, 'SIGTERM')
+    child.stdout.end()
+    await over
+    assert.deepEqual([client.endedVersion, client.endedFailure, client.busy], [input.version, 'AGENT', false])
+  }
+})
+
 test('das Terminal behält die Rechte des Nutzers und bekommt dieselben Regeln', async t => {
   const {client, starts, end} = fake(project(t, {'settings.json':{permissions:{deny:['Read(./x)']}}}))
   await client.dispatch(task())

@@ -139,7 +139,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     // Whatever keeps an agent from new work, the end of its last run still goes out.
     const ready = problem === undefined
     try {
-      if (owns(s) && (ready ? s.client || s.interrupted : unreported(s)) && !await ask(s, token, ready) && ready) problem = 'access'
+      if (owns(s) && (ready && s.client || unreported(s)) && !await ask(s, token, ready) && ready) problem = 'access'
     } catch (error) { if (ready) problem = reason(error, s.slot.agent) }
     s.problem = owns(s) && problem || undefined
     if (s.problem) onProblem?.(s.problem)

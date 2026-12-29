@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { windowsClaude, claudeClient, delivery, pairing, pinbaseNames, pinbaseServers, pinbaseTools, projectEntry, readRun, receive } from './connect.mjs'
 import { processes } from './process-tree.mjs'
 import { taskPrompt } from './codex-client.mjs'
@@ -119,6 +119,26 @@ test('ein Eintrag nur für das Projekt wird genannt, bevor ein Auftrag vergeblic
     save(path, url)
     assert.equal(await projectEntry(folder, dir), found, path + ' ' + url)
   }
+  // Für einen weiteren Arbeitsordner neben dem Repo liegt der Eintrag beim Repo, bei einem Repo ohne eigene Dateien bei dessen Ordner.
+  const tree = join(dir, 'Baum ü'), below = join(tree, 'unter')
+  mkdirSync(below, {recursive:true})
+  for (const [git, main] of [[join(dir, 'Repo ä', '.git'), join(dir, 'Repo ä')], [join(dir, 'nackt.git'), join(dir, 'nackt.git')]]) {
+    const own = join(git, 'worktrees', 'baum')
+    mkdirSync(own, {recursive:true})
+    writeFileSync(join(own, 'commondir'), '../..\n')
+    for (const link of [own.replaceAll('\\', '/'), relative(tree, own)]) {
+      writeFileSync(join(tree, '.git'), 'gitdir: ' + link + '\n')
+      for (const place of [tree, below]) for (const [path, found] of [[main, true], [join(dir, 'x'), false]]) {
+        save(path, address)
+        assert.equal(await projectEntry(place, dir), found, place + ' ' + path)
+      }
+    }
+  }
+  // Ein Untermodul ist sein eigenes Repo.
+  mkdirSync(join(dir, 'Repo ä', '.git', 'modules', 'm'), {recursive:true})
+  writeFileSync(join(tree, '.git'), 'gitdir: ../Repo ä/.git/modules/m\n')
+  save(join(dir, 'Repo ä'), address)
+  assert.equal(await projectEntry(below, dir), false)
   t.mock.method(console, 'error', () => {})
   // Nur eine gelesene Liste ohne Pinbase zählt. Ist sie nicht lesbar oder gibt es keinen solchen Eintrag, startet der Auftrag.
   for (const [listed, own, problem] of [[[], true, 'memory'], [undefined, true], [[], false], [['pinbase'], true]]) {
