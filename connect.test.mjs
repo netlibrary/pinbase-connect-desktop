@@ -4,7 +4,10 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
-import { windowsClaude, claudeClient, delivery, pairing, receive } from './connect.mjs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { windowsClaude, claudeClient, delivery, pairing, pinbaseServers, pinbaseTools, readRun, receive } from './connect.mjs'
 import { processes } from './process-tree.mjs'
 import { taskPrompt } from './codex-client.mjs'
 
@@ -68,7 +71,12 @@ test('Claude Code bleibt im lokalen Ordner und setzt nur eigene Chats einmal for
   await client.dispatch(task)
   assert.equal(calls[0].cmd,'claude')
   assert.equal(calls[0].opts.cwd,'/work/demo')
-  assert.deepEqual(calls[0].args.slice(0,4),['-p','--permission-mode','default','--session-id'])
+  assert.deepEqual(calls[0].args.slice(0,-3),['-p','--permission-mode','default','--output-format','stream-json','--verbose','--allowedTools'])
+  // Ohne ermittelten Namen gelten die üblichen. Frei sind nur die zwei Werkzeuge, die ein Auftrag braucht.
+  const free = calls[0].args.at(-3).split(',')
+  assert.ok(free.includes('mcp__claude_ai_Pinbase__memory_task'))
+  assert.ok(free.every(name => /^mcp__(?:claude_ai_Pinbase|pinbase|Pinbase|pinbase-memory)__memory_(?:task|session_start)$/.test(name)))
+  assert.equal(calls[0].args.at(-2),'--session-id')
   assert.match(calls[0].child.stdin.read().toString(), /action claim/)
   assert.equal(client.busy,true)
   await assert.rejects(client.dispatch(followUp), /unavailable/)
@@ -79,6 +87,92 @@ test('Claude Code bleibt im lokalen Ordner und setzt nur eigene Chats einmal for
   assert.match(calls[1].child.stdin.read().toString(), /action read/)
   calls[1].child.emit('exit',0)
   await assert.rejects(client.dispatch(followUp), /duplicate/)
+})
+
+const lines = (...events) => events.map(e => JSON.stringify(e) + '\n').join('')
+const use = (id, name, input) => ({type:'assistant', message:{content:[{type:'tool_use', id, name, input}]}})
+const answered = (id, is_error) => ({type:'user', message:{content:[{type:'tool_result', tool_use_id:id, content:'ok', ...(is_error ? {is_error} : {})}]}})
+const result = (text, denied = [], more) => ({type:'result', subtype:'success', is_error:false, result:text,
+  permission_denials:denied.map(tool_name => ({tool_name, tool_use_id:'x', tool_input:{command:'geheim'}})), ...more})
+
+test('Servernamen werden wie in Claude Code zu Werkzeugnamen', () => {
+  const ids = {'claude.ai Pinbase':'claude_ai_Pinbase', 'claude.ai Pinbase (2)':'claude_ai_Pinbase_2', 'Mein Pinbase.x':'Mein_Pinbase_x', 'a__b':'a__b'}
+  for (const [name, id] of Object.entries(ids)) assert.deepEqual(pinbaseTools([name]), [`mcp__${id}__memory_session_start`, `mcp__${id}__memory_task`])
+})
+
+test('Pinbase wird an der Adresse erkannt, nicht am Namen', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinbase-liste-'))
+  t.after(() => rm(dir, {recursive:true, force:true}))
+  // Das Programm bekommt „mcp list“ als Argumente. Node führt damit die Datei „mcp“ im Ordner aus.
+  await writeFile(join(dir, 'mcp'), `console.log(${JSON.stringify(['Checking MCP server health…', '',
+    'claude.ai Pinbase: https://api.pinbase.app/mcp - √ Connected', 'mein: https://api.pinbase.app/mcp/ (HTTP) - ! Needs authentication',
+    'pinbase: https://example.com/mcp (HTTP) - √ Connected', 'nah: https://api.pinbase.app/mcp/tools (HTTP) - √ Connected',
+    'fern: https://api.pinbase.app.example.com/mcp (HTTP) - √ Connected', 'umweg: node x.mjs https://api.pinbase.app/mcp - √ Connected'].join('\n'))})`)
+  assert.deepEqual(await pinbaseServers(process.execPath, dir), ['claude.ai Pinbase', 'mein'])
+  assert.deepEqual(await pinbaseServers(join(dir, 'fehlt'), dir), [])
+})
+
+test('aus der Ausgabe bleiben nur die letzte Antwort und die Namen abgelehnter Werkzeuge', async () => {
+  const read = async (...chunks) => {
+    const stream = new PassThrough(), run = readRun(stream)
+    for (const chunk of chunks) stream.write(chunk)
+    stream.end()
+    await run.rest()
+    return run.report
+  }
+  const task = 'mcp__claude_ai_Pinbase__memory_task'
+  const text = Buffer.from('kein JSON\n' + lines(result('Grüße', ['Bash','Edit','Bash'])))
+  const cut = text.indexOf(Buffer.from('ü')) + 1
+  assert.deepEqual(await read(text.subarray(0, cut), text.subarray(cut)), {denied:['Bash','Edit'], answer:'Grüße'})
+  for (const action of ['finish','ask']) {
+    assert.deepEqual(await read(lines(use('1',task,{action}), answered('1'), result('Gesendet'))), {denied:[]})
+    assert.deepEqual(await read(lines(use('1',task,{action}), answered('1',true), result('Antwort',[task]))), {denied:[task], answer:'Antwort'})
+  }
+  assert.deepEqual(await read(lines(use('1',task,{action:'claim'}), answered('1'), result('Antwort'))), {denied:[], answer:'Antwort'})
+  assert.deepEqual(await read(lines(result('Limit erreicht',[],{is_error:true}))), {denied:[]})
+  assert.deepEqual(await read('x'.repeat(17 * 1024 * 1024), '\n' + lines(result('Danach'))), {denied:[], answer:'Danach'})
+})
+
+test('eine Ablehnung wird gemeldet, Antworttext und Befehle verlassen den Rechner nicht', async () => {
+  const children = [], found = [['mein'], ['neu']], bodies = []
+  const client = claudeClient('/work/demo', (_cmd, args) => {
+    const child = Object.assign(new EventEmitter(), {stdin:new PassThrough(), stdout:new PassThrough()})
+    children.push({child, args})
+    return child
+  }, {servers:async () => found.shift()})
+  const run = async (...events) => {
+    const over = new Promise(resolve => client.onSettled(resolve)), job = {...task, id:randomUUID(), version:randomUUID(), delivery:true}
+    await client.dispatch(job)
+    const {child, args} = children.at(-1)
+    child.emit('exit', 0)
+    // Der Rest der Ausgabe kann erst nach dem Ende des Prozesses ankommen.
+    assert.equal(client.busy, true)
+    child.stdout.end(lines(...events))
+    await over
+    const {endedFailure, endedReport} = client
+    await receive(client, {...local}, token, async (_,options) => { bodies.push(options.body); return Response.json({task:null}) })
+    assert.equal(client.endedReport, undefined)
+    return {failure:endedFailure, report:endedReport, free:args.at(-3)}
+  }
+  const first = await run(result('Vertraulich',['Bash']))
+  assert.deepEqual(first, {failure:'APPROVAL', report:{denied:['Bash'], answer:'Vertraulich'}, free:pinbaseTools(['mein']).join(',')})
+  assert.equal(JSON.parse(bodies[0]).failure, 'APPROVAL')
+  assert.doesNotMatch(bodies[0], /Vertraulich|geheim|Bash/)
+  // Wird Pinbase selbst abgelehnt, ermittelt der nächste Lauf den Namen neu.
+  assert.equal((await run(result('',['mcp__mein__memory_task']))).free, first.free)
+  assert.deepEqual(await run(result('')), {failure:'UNCONFIRMED', report:{denied:[]}, free:pinbaseTools(['neu']).join(',')})
+})
+
+test('wird Pinbase Desktop beendet, während es den Namen ermittelt, startet kein Lauf mehr', async () => {
+  let give
+  const client = claudeClient('/work/demo', () => assert.fail('kein Start'), {servers:() => new Promise(resolve => { give = resolve })})
+  const start = client.dispatch(task)
+  assert.equal(client.busy, true)
+  await assert.rejects(client.dispatch({...task, id:randomUUID()}), /unavailable/)
+  client.close()
+  give(['pinbase'])
+  await assert.rejects(start, /unavailable/)
+  assert.equal(client.busy, false)
 })
 
 test('Claude for Windows uses stable CLI locations, never the project or a versioned app search', () => {

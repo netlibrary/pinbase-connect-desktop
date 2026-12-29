@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join, win32 } from 'node:path'
 import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { connectCodex, taskPrompt } from './codex-client.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
 
@@ -48,18 +48,101 @@ function findClaude() {
   throw Error('claude')
 }
 
+const pinbaseUrl = 'https://api.pinbase.app/mcp'
+// So heißt Pinbase in Claude Code nach der üblichen Einrichtung: als Connector aus claude.ai oder als eigener Eintrag.
+const usualServers = ['claude.ai Pinbase', 'pinbase', 'Pinbase', 'pinbase-memory']
+
+/** Namen der Server, die Claude Code in diesem Ordner unter der Adresse von Pinbase kennt. Leer, wenn sie sich nicht ermitteln lassen. */
+export function pinbaseServers(claude, cwd, { address = pinbaseUrl, signal } = {}) {
+  return new Promise(resolve => {
+    // Die Liste kann Zugänge fremder Server enthalten. Sie bleibt im Speicher, weiter geht nur der Name.
+    execFile(claude, ['mcp', 'list'], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal }, (_error, out) => {
+      resolve(String(out ?? '').split(/\r?\n/).flatMap(line => {
+        const at = line.indexOf(': ' + address)
+        return at > 0 && /^\/?(?:\?\S*)?(?: \(HTTP\))? - /.test(line.slice(at + 2 + address.length)) ? [line.slice(0, at)] : []
+      }))
+    })
+  })
+}
+
+/** Nur diese beiden Werkzeuge braucht ein Auftrag für Pinbase. Alles andere bleibt bei den Regeln des Nutzers. */
+export function pinbaseTools(servers) {
+  return servers.flatMap(name => {
+    // Dieselbe Umschreibung wie in Claude Code. Bei Connectoren aus claude.ai fasst es Unterstriche zusammen.
+    let id = name.replace(/[^a-zA-Z0-9_-]/g, '_')
+    if (name.startsWith('claude.ai ')) id = id.replace(/_+/g, '_').replace(/^_|_$/g, '')
+    return ['memory_session_start', 'memory_task'].map(tool => `mcp__${id}__${tool}`)
+  })
+}
+
+const LONGEST_LINE = 16 * 1024 * 1024
+/**
+ * Liest die Ausgabe von Claude Code mit. Behalten werden nur die letzte Antwort und die Namen abgelehnter Werkzeuge,
+ * nie Befehle, Dateiinhalte oder andere Eingaben. Hat Claude in Pinbase geantwortet oder gefragt, entfällt die Antwort.
+ */
+export function readRun(stream) {
+  let rest = '', skip = false, answer, denied = [], replied = false
+  const calls = new Set()
+  const read = line => {
+    let event
+    try { event = JSON.parse(line) } catch { return }
+    const content = Array.isArray(event?.message?.content) ? event.message.content : []
+    if (event?.type === 'assistant') {
+      for (const c of content) {
+        if (c?.type === 'tool_use' && /^mcp__.+__memory_task$/.test(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
+      }
+    } else if (event?.type === 'user') {
+      if (content.some(c => c?.type === 'tool_result' && !c.is_error && calls.has(c.tool_use_id))) replied = true
+    } else if (event?.type === 'result') {
+      answer = !event.is_error && typeof event.result === 'string' ? event.result.trim() : undefined
+      const names = Array.isArray(event.permission_denials) ? event.permission_denials.map(d => d?.tool_name) : []
+      denied = [...new Set([...denied, ...names.filter(name => typeof name === 'string')])]
+    }
+  }
+  stream?.setEncoding('utf8')
+  stream?.on('data', chunk => {
+    const lines = chunk.split('\n')
+    for (const [i, part] of lines.entries()) {
+      if (!skip) rest += part
+      if (rest.length > LONGEST_LINE) { skip = true; rest = '' }
+      if (i === lines.length - 1) break
+      if (!skip) read(rest)
+      rest = ''
+      skip = false
+    }
+  })
+  stream?.on('error', () => {})
+  return {
+    get report() { return { denied, ...(answer && !replied ? { answer } : {}) } },
+    /** Wartet auf den Rest der Ausgabe. Ein Programm, das der Lauf offen lässt, hält das Ende nicht auf. */
+    async rest() {
+      if (!stream.readableEnded && !stream.destroyed) {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 2000)
+          for (const event of ['end', 'close']) stream.once(event, () => { clearTimeout(timer); resolve() })
+        })
+      }
+      stream.destroy()
+    }
+  }
+}
+
 /** runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten. */
-export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree } = {}) {
-  let child, settled, run, current, halt
+export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree,
+  servers = launch === spawn ? pinbaseServers : () => [] } = {}) {
+  let child, settled, run, current, halt, names, starting
+  const closing = new AbortController()
   const ended = []
   // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
   const end = () => halt ??= stop(run).catch(() => {}).then(() => { child?.kill() })
   const sessions = new Map()
   return {
     get receiving() { return [...sessions.keys()].slice(-40) },
-    get busy() { return !!child },
+    get busy() { return !!child || !!starting },
     get endedVersion() { return ended[0]?.version },
     get endedFailure() { return ended[0]?.failure },
+    /** Was Claude am Ende sagte, falls in Pinbase nichts ankam, und welche Werkzeuge abgelehnt wurden. Verlässt den Rechner nicht. */
+    get endedReport() { return ended[0]?.report },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
     available() { try { return !!find() } catch { return false } },
@@ -69,16 +152,27 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       void end()
       return true
     },
-    close() { if (child) void end() },
+    close() {
+      closing.abort()
+      if (child) void end()
+    },
     async dispatch(input, route) {
       if (sessions.get(input.id)?.version === input.version) throw new Error('duplicate')
       const session = input.reply ? (route ? route.threadId : sessions.get(input.id)?.session) : randomUUID()
-      if (!session || child) throw new Error('unavailable')
+      if (!session || child || starting) throw new Error('unavailable')
       route?.remember(session)
-      const args = ['-p', '--permission-mode', 'default', input.reply ? '--resume' : '--session-id', session]
       const executable = launch === spawn ? find() : 'claude'
-      const started = born(() => launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore']}))
+      if (!names?.length) {
+        starting = true
+        try { names = await servers(executable, cwd, {signal:closing.signal}) } finally { starting = false }
+        if (closing.signal.aborted) throw new Error('unavailable')
+      }
+      const args = ['-p', '--permission-mode', 'default', '--output-format', 'stream-json', '--verbose',
+        '--allowedTools', pinbaseTools(names.length ? names : usualServers).join(','),
+        input.reply ? '--resume' : '--session-id', session]
+      const started = born(() => launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']}))
       child = started.child
+      const output = readRun(child.stdout)
       run = started.run
       current = input.delivery ? input.version : undefined
       halt = undefined
@@ -88,11 +182,19 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
         const finished = status => {
           child = null
           runs?.drop(run)
-          if (input.delivery) ended.push({version:input.version, failure:status ? 'AGENT' : 'UNCONFIRMED'})
+          const {report} = output
+          // Heißt Pinbase inzwischen anders, fragt der nächste Lauf neu nach.
+          if (report.denied.some(name => /__memory_(?:session_start|task)$/.test(name))) names = undefined
+          if (input.delivery) ended.push({version:input.version, report,
+            failure:status ? 'AGENT' : report.denied.length ? 'APPROVAL' : 'UNCONFIRMED'})
           if (status) console.error('Claude Code · check the task in Pinbase')
           settled?.()
         }
-        child.once('exit', status => halt ? halt.then(() => finished(status)) : finished(status))
+        child.once('exit', status => {
+          const waits = [halt, child.stdout && output.rest()].filter(Boolean)
+          if (waits.length) void Promise.all(waits).then(() => finished(status))
+          else finished(status)
+        })
         child.stdin.on('error', reject)
         child.stdin.end(taskPrompt(input, session, cwd), error => {
           if (error) return reject(error)
