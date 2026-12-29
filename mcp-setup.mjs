@@ -77,7 +77,8 @@ async function folderCheck(folder) {
   ensure(relative(await realpath(folder), folder) === '' && (await stat(folder)).isDirectory(), 'folder')
 }
 
-export async function registerCodex(folder, name, config) {
+/** `dead`: command of an own entry whose Node.js is gone. The new entry takes its place. */
+export async function registerCodex(folder, name, config, dead) {
   ensure(/^pinbase-tools(?:-2)?$/.test(name))
   const dir = join(folder, '.codex')
   await mkdir(dir, { recursive: true })
@@ -91,20 +92,27 @@ export async function registerCodex(folder, name, config) {
     '^\\s*\\[\\s*["\\x27]?mcp_servers["\\x27]?\\s*\\.\\s*["\\x27]?' + name + '["\\x27]?\\s*[.\\]]',
     'm'
   )
-  const block =
+  const blockOf = (command) =>
     '[mcp_servers.' +
     name +
     ']\ncommand = ' +
-    JSON.stringify(config.command) +
+    JSON.stringify(command) +
     '\nargs = ' +
     JSON.stringify(config.args) +
     '\n'
+  const block = blockOf(config.command)
+  let data
   if (table.test(text)) {
-    ensure(text.replace(/\r/g, '').includes(block), 'conflict')
-    return
+    if (text.replace(/\r/g, '').includes(block)) return
+    const former = dead && [blockOf(dead), blockOf(dead).replace(/\n/g, '\r\n')].find((part) => text.split(part).length === 2)
+    ensure(former, 'conflict')
+    data = Buffer.from(text.split(former).join(former.includes('\r') ? block.replace(/\n/g, '\r\n') : block))
+    // The decoder drops a byte order mark.
+    if (old[0] === 0xef) data = Buffer.concat([old.subarray(0, 3), data])
+  } else {
+    ensure(!/^\s*mcp_servers\s*=/m.test(text), 'conflict')
+    data = Buffer.concat([old, Buffer.from('\n' + block)])
   }
-  ensure(!/^\s*mcp_servers\s*=/m.test(text), 'conflict')
-  const data = Buffer.concat([old, Buffer.from('\n' + block)])
   if (!info) {
     const { writeFile } = await import('node:fs/promises')
     await writeFile(file, data, { flag: 'wx' })
@@ -147,8 +155,8 @@ const nodes = () =>
     process.execPath,
     join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
     join(process.env.LOCALAPPDATA || homedir(), 'Pinbase', 'Node', 'node.exe')
-  ].filter((path) => existsSync(path))
-export const ownEntry = (row, config, commands = nodes()) => commands.some((command) => same(row, { ...config, command }))
+  ]
+export const ownNode = (row, config, commands = nodes()) => commands.find((command) => same(row, { ...config, command }))
 function same(row, config) {
   return (
     row &&
@@ -163,12 +171,16 @@ export async function configure(agent, folder, name, id) {
   const exe = await cliPath(agent)
   const config = { command: process.execPath, args: [bridge(), id] }
   const check = () => clientRead(agent, exe, folder, name)
-  const known = await check()
-  if (known) ensure(ownEntry(known, config), 'conflict')
+  let known = await check()
+  const node = known && ownNode(known, config)
+  if (known) ensure(node, 'conflict')
+  const dead = node && !existsSync(node) ? node : undefined
+  if (dead) known = null
   let undo
   if (!known) {
-    if (agent === 'codex') undo = await registerCodex(folder, name, config)
-    else
+    if (agent === 'codex') undo = await registerCodex(folder, name, config, dead)
+    else {
+      if (dead) await run(exe, ['mcp', 'remove', '-s', 'local', name], folder, '', 30000)
       await run(
         exe,
         ['mcp', 'add-json', '-s', 'local', name, '-'],
@@ -176,9 +188,10 @@ export async function configure(agent, folder, name, id) {
         JSON.stringify({ type: 'stdio', ...config }),
         30000
       )
+    }
   }
   try {
-    ensure(ownEntry(known ?? (await check()), config), 'restart')
+    ensure(ownNode(known ?? (await check()), config), 'restart')
   } catch (e) {
     if (undo && e.message !== 'restart') await undo()
     throw e

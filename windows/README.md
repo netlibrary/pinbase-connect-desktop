@@ -65,7 +65,7 @@ For each app, the list says what became of a managed hook:
 | --- | --- |
 | `on`, `off` | The confirmed entry is in the file, or it was taken out by `off` |
 | `changed` | The confirmed entry is no longer in the file as it was written. `delete` drops it from the record and leaves the file alone. `restore` and `keep` see below |
-| `old` | The last `set` worked for the other app but not for this one, which keeps the entry it had. `off`, `on` and `delete` work on that entry. The state stays, even while the entry is turned off, until a `set` works |
+| `old` | The last `set` worked for the other app but not for this one, which keeps the entry it had. `off`, `on` and `delete` work on that entry. The state stays, even while the entry is turned off, until a `set` works. An entry whose `node.exe` is gone has this state too |
 
 An entry changed by hand is sent with the ID of its hook as long as it is certain that it is ours. A check, a notice hook and the note of an own command carry a proof in their text. Without one, the place decides: the entry stands where the own entry was, and nothing else in that list changed since the last look. The record keeps hashes of the lists for this. From then on the entry is followed by its new content. Once the worker has seen that the entry is gone, a different one that comes to that place later is not taken for it. If other entries changed as well, it could be somebody else's, so it is sent without an ID and counts as new.
 
@@ -79,7 +79,7 @@ The ready-made notice hook runs `node` with a one-line script that writes two wo
 
 The installer places the [MIT license](../LICENSE) next to the executable as `LICENSE.txt`. The ZIP and npm archives include the same text as `LICENSE`. Keep the copyright and permission notice with redistributed copies.
 
-The public EXE contains the per-user MSI. It installs under `%LOCALAPPDATA%\Pinbase Agent Connector` and adds a Start menu shortcut. Keep the MSI UpgradeCode and component ID stable across releases. Pairing, local permissions and the admin configuration remain outside the program directory. A manual install asks the user to close an existing instance.
+The public EXE contains the per-user MSI. It installs under `%LOCALAPPDATA%\Pinbase Agent Connector` and adds a Start menu shortcut. Keep the MSI UpgradeCode and component ID stable across releases. Pairing, local permissions and the admin configuration remain outside the program directory. A manual install asks the user to close an existing instance. Running the installer of the version that is already in place brings back missing files.
 
 At startup, every four hours and on opening the menu after 15 minutes, the app checks `https://pinbase.app/agent-connector.json`. Only a newer stable version enables the button. On click the app checks the manifest again, verifies the GitHub download against the published SHA-256 and embedded version, waits for current tasks, then starts the installer. Windows Installer handles rollback. A failed download leaves the existing process running.
 
@@ -89,7 +89,7 @@ The former version is removed after the new files are in place (`afterInstallExe
 
 The installer puts `node.exe` and its license into `%LOCALAPPDATA%\Pinbase\Node`. Hooks and project tools name the full path of Node.js in the files of Claude Code and Codex, so this path must stay the same in every release. It has no blank of its own, because a line for Codex would need a short name then.
 
-An installed Node.js 22 or later in `Program Files` comes first. Only an administrator can change it, and entries written before keep matching. The included one can be changed by every program of the user, so **Protect files** also protects it when it runs the check. An entry for project tools counts as ours with either of the two. Lines that name an installed Node.js stop working when the user removes it. Set these hooks and tools up again then.
+An installed Node.js 22 or later in `Program Files` comes first. Only an administrator can change it, and entries written before keep matching. The included one can be changed by every program of the user, so **Protect files** also protects it when it runs the check. An entry for project tools counts as ours with either of the two. Lines that name an installed Node.js stop working when the user removes it. Pinbase marks such a hook as not up to date, and saving it again writes the path that is there now. Setting project tools up again replaces their entry.
 
 A chat can still run the included `node.exe` during an update. With the same Node.js version the file is not touched. With a new one, Windows moves the old file away, deletes it at the next restart and reports 3010. The setup starts the app then, because the new version is in place.
 
@@ -103,11 +103,11 @@ Versions up to 1.9.2 load at most 16 MB in 90 seconds. An installer with Node.js
 { "version": "<small>", "sha256": "<small>", "next": { "version": "<large>", "sha256": "<large>" } }
 ```
 
-The outer entry stays on the small release. `next` always names the newest one and needs a higher version.
+The outer entry stays on the small release. `next` always names the newest one and needs a higher version. On GitHub the large release must be the one marked as latest, because the README links to it. `UpdateTests.exe --published` checks both entries.
 
 ### Start with Windows
 
-After the first connection the app asks once whether it should start with Windows. Without a yes nothing is written. The menu changes it later. The entry is `Pinbase Desktop` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--autostart`. With it, the app opens no window by itself: without a connection the welcome window waits for a click on the icon. If the user turned the entry off in Windows (`StartupApproved\Run`), the app never changes that and opens the Windows settings instead. Uninstalling runs the app with `--forget-autostart`, an update does not. `AutostartTests.cs` uses a registry of its own in a temporary file.
+After the first connection the app asks once whether it should start with Windows. Without a yes nothing is written. The menu changes it later. The entry is `Pinbase Desktop` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--autostart`. With it, the app opens no window by itself: without a connection the welcome window waits for a click on the icon. If Pinbase cannot be reached yet, a saved connection is tried again every 15 seconds. If the user turned the entry off in Windows (`StartupApproved\Run`), the app never changes that and opens the Windows settings instead. Uninstalling runs the app with `--forget-autostart`, an update does not. `AutostartTests.cs` uses a registry of its own in a temporary file.
 
 ## Optional Pinbase Admin access (1.4.0)
 

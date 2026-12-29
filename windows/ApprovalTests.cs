@@ -20,6 +20,9 @@ namespace Pinbase {
         static void Expect(bool ok,string message) {
             if(!ok) throw new Exception(message);
         }
+        // Only the key states that this thread sees. The keyboard itself stays as it is.
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetKeyboardState(byte[] keys);
         [STAThread]
         static void Main(string[] args) {
             var type=Assembly.LoadFrom(args[0]).GetType("Pinbase.ConnectDesktop",true);
@@ -106,7 +109,7 @@ namespace Pinbase {
                 Action<int,int> press=(i,n)=>((DockPanel)Field(orders[i],"buttons")).Children.OfType<Button>().ElementAt(n).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Action<int> pump=ms=>{
                     var end=DateTime.UtcNow.AddMilliseconds(ms);
-                    while(DateTime.UtcNow<end){Forms.Application.DoEvents();System.Threading.Thread.Sleep(5);}
+                    do{System.Threading.Thread.Sleep(5);Forms.Application.DoEvents();}while(DateTime.UtcNow<end);
                 };
                 Action settle=()=>pump(120);
                 // New content takes no click for a second.
@@ -411,6 +414,8 @@ namespace Pinbase {
                     Expect(hint.IsVisible==!yes && hint.Text!="" && AutomationProperties.GetHelpText((TextBlock)Field(orders[0],"heading"))==(yes?"":hint.Text),message+": hint");
                 };
                 Action<UIElement,Key> hit=(on,key)=>{
+                    // Shift, Ctrl or Alt held for another program must not count here.
+                    SetKeyboardState(new byte[256]);
                     on.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(on),0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent});
                     settle();
                 };

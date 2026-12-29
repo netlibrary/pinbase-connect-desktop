@@ -214,10 +214,21 @@ async function main() {
     } catch(e){notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
   })
   try {
-    let config, retry=false, newlyPaired=false
+    let config, retry=false, newlyPaired=false, unreachable=false
     while(!stopping && !config){
+      let saved
+      try {saved=await restorePairing(previous?.anchor)} catch {
+        if(stopping) return
+        // Windows can start the app before the network is there. A saved connection must come back without a click.
+        if(!unreachable || clicked) notify({type:'retry'})
+        unreachable=true
+        clicked=false
+        const next=performance.now()+15000
+        while(!clicked && !stopping && performance.now()<next) await wait(Math.max(1,next-performance.now()))
+        continue
+      }
+      unreachable=false
       try {
-        const saved=await restorePairing(previous?.anchor)
         if(saved){config=syncedSetup(saved,previous);break}
         // Nobody sees the runs of hooks that stayed behind.
         await dropRuns(runsDir(homedir())).catch(()=>{})

@@ -1394,6 +1394,28 @@ test('A changed list shows both lists, the same list renews only the check', asy
   assert.equal((await p.view(true)).managed[0].version, 1)
 })
 
+test('A hook whose Node.js was removed counts as not up to date until it is saved again', async t => {
+  const p = desk(t)
+  const [former, present] = ['a', 'b'].map((name) => {
+    mkdirSync(join(p.home, name))
+    copyFileSync(node, join(p.home, name, 'node.exe'))
+    return join(p.home, name, 'node.exe')
+  })
+  p.io.node = former
+  const def = guard(['.env'])
+  const hook = await p.managed(undefined, { def })
+  const states = async () => (await p.view(true)).managed[0].tools.map(x => x.state)
+  assert.deepEqual(await states(), ['on', 'on'])
+  rmSync(former)
+  p.io.node = present
+  assert.deepEqual(await states(), ['old', 'old'])
+  const again = p.order('set', ['claude', 'codex'], { hook, def })
+  await p.beat()
+  await p.allow(again)
+  assert.deepEqual(await states(), ['on', 'on'])
+  assert.ok(!JSON.stringify([p.read('claude'), p.read('codex')]).includes(JSON.stringify(former).slice(1, -1)))
+})
+
 test('After a change that worked in one app only, the question names the lists that are in the files', async t => {
   const p = desk(t)
   const hook = await p.managed(undefined, { def: guard(['.env', 'geheim/']) })

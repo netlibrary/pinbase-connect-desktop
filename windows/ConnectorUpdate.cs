@@ -24,6 +24,7 @@ namespace Pinbase {
         static ConnectorUpdate() { ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
         public readonly Version Version;
         readonly string hash;
+        internal string Digest { get { return hash; } }
         string Installer { get { return "/releases/download/v"+Version.ToString(3)+"/Pinbase-Connect-Desktop.exe"; } }
         internal string Download { get { return Repository+Installer; } }
         ConnectorUpdate(Version version,string sha) { Version=version; hash=sha; }
@@ -35,9 +36,9 @@ namespace Pinbase {
             public Release next { get; set; }
         }
 
-        internal static ConnectorUpdate Parse(string json, Version installed) {
+        internal static ConnectorUpdate Parse(string json, Version installed, bool small=false) {
             var entry=new JavaScriptSerializer {MaxJsonLength=2048,RecursionLimit=4}.Deserialize<Release>(json);
-            if(entry!=null && entry.next!=null) entry=entry.next;
+            if(!small && entry!=null && entry.next!=null) entry=entry.next;
             Version version;
             if(entry==null || !System.Version.TryParse(entry.version,out version) || version.Build<0 ||
                version.Revision!=-1 || version.ToString(3)!=entry.version || version<=installed ||

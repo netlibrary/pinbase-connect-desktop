@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -81,6 +82,14 @@ namespace Pinbase {
             if(args.Length==2 && args[0]=="--published") {
                 var published=ConnectorUpdate.Latest().GetAwaiter().GetResult();
                 Expect(published!=null && published.Version.ToString(3)==args[1],"published version");
+                // Versions up to 1.9.2 depend on the outer entry. They load at most 16 MB.
+                var small=ConnectorUpdate.Parse(Encoding.UTF8.GetString(ConnectorUpdate.Read().GetAwaiter().GetResult()),new Version("0.0.0.0"),true);
+                Expect(small!=null,"outer entry");
+                if(small.Version!=published.Version) {
+                    var body=ConnectorUpdate.Read(small).GetAwaiter().GetResult();
+                    Expect(small.Digest==Hash(body) && body.Length<=16*1024*1024 && small.Version<published.Version,"outer release");
+                    Console.WriteLine("Verified the release for older versions "+small.Version+" ("+body.Length+" bytes).");
+                }
                 var target=Path.Combine(Path.GetTempPath(),"Pinbase-Download-"+Guid.NewGuid().ToString("N"));
                 try {
                     using(var package=published.Fetch(target).GetAwaiter().GetResult())
@@ -104,6 +113,7 @@ namespace Pinbase {
             Func<string,string,string> pair=(outer,inner)=>outer.TrimEnd('}')+",\"next\":"+inner+"}";
             Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),Manifest("1.10.0",digest)),installed).Version.ToString(3)=="1.10.0","large release");
             Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),Manifest("1.10.0","short")),installed)==null,"no fallback");
+            Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),Manifest("1.10.0",digest)),installed,true).Version.ToString(3)=="1.9.3","outer entry");
             Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),"null"),installed).Version.ToString(3)=="1.9.3","no large release");
             Expect(ConnectorUpdate.Parse(Manifest(version,digest),new Version(version+".0"))==null,"no self-update");
             foreach(string s in new[]{"http://release-assets.githubusercontent.com/download","https://example.org/",

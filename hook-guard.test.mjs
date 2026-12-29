@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { randomInt } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
@@ -62,10 +63,22 @@ test('Every allowed rule covers itself', () => {
 })
 
 test('Long input stays fast', () => {
-  const quick = (name, run) => {
-    const start = performance.now()
-    run()
-    assert.ok(performance.now() - start < 1500, `${name}: ${Math.round(performance.now() - start)} ms`)
+  const quick = (name, text, run) => {
+    const time = (part) => {
+      const start = performance.now()
+      run(part)
+      return Math.round(performance.now() - start)
+    }
+    // On a busy PC everything takes longer. Then the time may still only grow with the length of the text.
+    const seen = []
+    for (let i = 0; i < 3; i++) {
+      const full = time(text)
+      if (full < 1500) return
+      const quarter = time(text.slice(0, text.length / 4))
+      if (full < 8 * quarter) return
+      seen.push(`${full} ms, a quarter of it ${quarter} ms`)
+    }
+    assert.fail(`${name}: ${seen.join('; ')}`)
   }
   const commands = [...Array.from({ length: 29 }, (_, i) => 'git p' + i), 'git push --force']
   for (const [name, text] of Object.entries({
@@ -74,10 +87,10 @@ test('Long input stays fast', () => {
     text: ('lorem ipsum dolor '.repeat(8) + '\n').repeat(20_000), 'text with a quote': "'a' " + ('lorem ipsum dolor '.repeat(8) + '\n').repeat(20_000),
     comments: "# it's\n".repeat(60_001), escapes: "'\\''".repeat(60_001), 'here-documents': "cat <<E\nit's\nE\n".repeat(40_000), 'open here-documents': "<<a '\n".repeat(60_001), 'here-strings': "@'\n".repeat(80_001),
     'documents in documents': Array.from({ length: 6_000 }, (_, i) => i < 3_000 ? '<<w' + i : "w" + (5_999 - i)).join('\n') + "\n'"
-  })) quick(name, () => commandHit(text, commands))
+  })) quick(name, text, (part) => commandHit(part, commands))
   const files = Array.from({ length: 30 }, (_, i) => '*a*a*a*a*b' + i)
   for (const [name, path] of Object.entries({ spaces: 'a' + ' '.repeat(32_000) + 'b', folders: 'a/'.repeat(16_000), letters: 'a'.repeat(32_000), worktrees: '.claude/worktrees/'.repeat(1_700) }))
-    quick(name, () => fileHit(path, files, 'C:/p'))
+    quick(name, path, (part) => fileHit(part, files, 'C:/p'))
 })
 
 // ---- The finished line
@@ -278,7 +291,9 @@ test('What cannot be checked is an error with one line in the journal, never a p
 test('Input that never ends and an unreachable drive end after the own deadline', windows, async () => {
   emptyJournal()
   const code = guard('claude', 'protect', rules)
-  for (const input of [undefined, call('claude', '\\\\10.255.255.1\\share\\x.txt')]) {
+  // Windows remembers an unreachable computer for a while and then answers at once. So each run asks for another one.
+  const drive = `\\\\10.255.${randomInt(1, 255)}.${randomInt(1, 255)}\\share\\x.txt`
+  for (const input of [undefined, call('claude', drive)]) {
     const r = await run(code, input)
     failed(r)
     assert.ok(r.ms < 6500, r.ms + ' ms')

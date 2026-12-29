@@ -1428,12 +1428,17 @@ export function hookOrders(notify, io) {
       const compared = new Map()
       for (const h of foreign ? mine : []) compared.set(h.hook, await compareHook(h, files))
       if (pending || step !== steps) throw Error('locked')
+      // Without its Node.js an entry does nothing. Saving the hook again writes the one that is there now.
+      const isDead = ({ group }) => {
+        const node = /[a-z]:[\\/][^":]*?[\\/]node\.exe/i.exec(group.hooks[0]?.command ?? '')?.[0]
+        return !!node && !existsSync(node)
+      }
       const useOf = (file, use) => {
         // Nobody edited an entry whose app is gone.
         if (file?.missing) return 'missing'
         // A file that cannot be read right now says nothing about the entry.
         if (use.on && file && !isIn(file, use)) return 'changed'
-        return use.old ? 'old' : use.on ? 'on' : 'off'
+        return use.old || (use.on && use.entries.some(isDead)) ? 'old' : use.on ? 'on' : 'off'
       }
       const short = (command) => (command === null ? { program: 'node', file: null, more: true } : io.shorten(command))
       // An own command from before the journal has no second handler.

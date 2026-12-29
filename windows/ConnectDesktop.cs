@@ -169,6 +169,8 @@ namespace Pinbase {
                                 }
                             }
                             if (!app.reload) break;
+                            // From here on the user asked for the start and sees its window.
+                            byWindows=false;
                         }
                     } while(true);
                     return 0;

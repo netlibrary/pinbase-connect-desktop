@@ -138,6 +138,46 @@ test('The desktop opens the default browser and saves the pairing only after acc
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 
+test('A saved connection comes back by itself once the network is there', {timeout:14000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connect-late-'))
+  const stub=join(dir,'stub.mjs')
+  const slot={...place('ipc'),folder:dir}
+  await rememberPairing({anchor:slot.id,token:'a'.repeat(64)},join(dir,'.pinbase','connect'))
+  writeFileSync(stub,[
+    "import { homedir } from 'node:os'",
+    "if(homedir() !== process.env.LOCALAPPDATA) process.exit(5)",
+    // The clock runs 100 times as fast, so the pauses between two attempts pass quickly.
+    "const [timer,clock]=[globalThis.setTimeout,performance.now.bind(performance)]",
+    "globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms>=1000?ms/100:ms,...args)",
+    "performance.now=()=>clock()*100",
+    "AbortSignal.timeout=()=>new AbortController().signal",
+    "let count=0",
+    "globalThis.fetch=async(_,options)=>{",
+    "  const report=JSON.parse(options.body)",
+    "  if(!report.discover) return Response.json({desktop:'windows',enabled:[]})",
+    "  if(++count===1) throw Error('no network')",
+    "  if(count===2) return new Response(null,{status:503})",
+    "  return Response.json({places:["+JSON.stringify(slot)+"]})",
+    "}"
+  ].join('\n'))
+  const child=spawn(process.execPath,['--import',pathToFileURL(stub).href,'desktop.mjs'],{
+    env:{HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,SystemRoot:process.env.SystemRoot??''},
+    stdio:['pipe','pipe','ignore'],windowsHide:true
+  })
+  t.after(()=>{child.kill();rmSync(dir,{recursive:true,force:true})})
+  const done=once(child,'exit')
+  const events=[]
+  for await(const line of createInterface({input:child.stdout})){
+    if(!line.startsWith('PBC '))continue
+    const {type}=JSON.parse(line.slice(4))
+    events.push(type)
+    if(type==='online') child.stdin.write(JSON.stringify({action:'stop'})+'\n')
+  }
+  assert.equal((await done)[0],0)
+  // One notice for the whole outage, and no click.
+  assert.deepEqual(events.filter(type=>['welcome','retry','expired','online'].includes(type)),['retry','online'])
+})
+
 test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or network', {timeout:14000}, async t=>{
   const dir=mkdtempSync(join(tmpdir(),'connect-ipc-'))
   const stub=join(dir,'stub.mjs')

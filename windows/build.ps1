@@ -45,11 +45,11 @@ if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
 & (Join-Path $wix 'light.exe') -nologo -sice:ICE91 -out dist\Connector.msi dist\Connector.wixobj
 if($LASTEXITCODE){throw 'Windows Installer linking failed'}
 if(!$Unsigned){Set-PinbaseSignature (Join-Path $PWD 'dist\Connector.msi')}
-& $compiler /nologo /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /resource:dist\Connector.msi,Connector.msi "/out:$exe" dist\Version.cs windows\Setup.cs
+& $compiler /nologo /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll $(if(!$WithoutNode){'/define:NODE'}) /resource:dist\Connector.msi,Connector.msi "/out:$exe" dist\Version.cs windows\Setup.cs
 if($LASTEXITCODE){throw 'Setup compilation failed'}
 if(!$Unsigned){Set-PinbaseSignature $exe}
 $result=Start-Process -FilePath $exe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
-if ($result.ExitCode -ne 0) {throw 'Setup check failed'}
+if ($result.ExitCode -ne 0) {throw "Setup check failed ($($result.ExitCode))"}
 & $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Net.Http.dll /r:System.Web.Extensions.dll /out:dist\UpdateTests.exe windows\ConnectorUpdate.cs windows\UpdateTests.cs
 if($LASTEXITCODE){throw 'Update test compilation failed'}
 & .\dist\UpdateTests.exe $exe

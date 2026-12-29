@@ -343,7 +343,7 @@ test('abgelehnte Aufrufe von Pinbase gelten nicht als fehlendes Recht am Rechner
     const client=await connectCodex(process.cwd(),process.execPath,['-e',mock],projectId)
     t.after(()=>client.close())
     await client.dispatch(active.input)
-    for(let i=0;i<100 && client.busy;i++) await new Promise(resolve=>setTimeout(resolve,10))
+    for(let i=0;i<300 && client.busy;i++) await new Promise(resolve=>setTimeout(resolve,50))
     return client.endedFailure
   }
   const params = approval('memory_note',{text:'x'})

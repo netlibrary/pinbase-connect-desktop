@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -16,6 +18,32 @@ namespace Pinbase {
         }
         static readonly string App = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                                 "Pinbase Agent Connector","Pinbase Agent Connector.exe");
+#if NODE
+        static readonly string Node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                                 "Pinbase","Node","node.exe");
+        static bool Complete() { return File.Exists(Node); }
+#else
+        static bool Complete() { return true; }
+#endif
+        [DllImport("msi.dll",CharSet=CharSet.Unicode)]
+        static extern int MsiOpenPackageEx(string path,int options,out int product);
+        [DllImport("msi.dll",CharSet=CharSet.Unicode)]
+        static extern int MsiGetProductProperty(int product,string name,StringBuilder value,ref int length);
+        [DllImport("msi.dll")]
+        static extern int MsiCloseHandle(int handle);
+        [DllImport("msi.dll",CharSet=CharSet.Unicode)]
+        static extern int MsiQueryProductState(string code);
+        // 5: exactly this installer is already in place for this user. Windows then brings back missing files only on request.
+        static bool Installed(string msi) {
+            int product;
+            if(MsiOpenPackageEx(msi,1,out product)!=0) throw new InvalidOperationException();
+            try {
+                var code=new StringBuilder(64);
+                int length=code.Capacity;
+                if(MsiGetProductProperty(product,"ProductCode",code,ref length)!=0) throw new InvalidOperationException();
+                return MsiQueryProductState(code.ToString())==5;
+            } finally { MsiCloseHandle(product); }
+        }
         static bool Running() {
             Mutex existing;
             if(!Mutex.TryOpenExisting(@"Local\Pinbase.ConnectDesktop",out existing)) return false;
@@ -23,7 +51,7 @@ namespace Pinbase {
             return true;
         }
 
-        static int Install() {
+        static T WithMsi<T>(Func<string,string,T> use) {
             string folder=Path.Combine(Path.GetTempPath(),"Pinbase-"+Guid.NewGuid().ToString("N"));
             string msi=Path.Combine(folder,"Connector.msi");
             Directory.CreateDirectory(folder);
@@ -31,22 +59,31 @@ namespace Pinbase {
                 using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("Connector.msi"))
                 using(var output=new FileStream(msi,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     input.CopyTo(output);
+                return use(msi,folder);
+            } finally {
+                try { File.Delete(msi); Directory.Delete(folder); } catch(IOException) {} catch(UnauthorizedAccessException) {}
+            }
+        }
+
+        static int Install() {
+            return WithMsi((msi,folder)=>{
+                string repair=Installed(msi)?" REINSTALL=ALL REINSTALLMODE=omus":"";
                 var command=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),
-                    "/i \""+msi+"\" /qn /norestart") {UseShellExecute=false,WorkingDirectory=folder};
+                    "/i \""+msi+"\" /qn /norestart"+repair) {UseShellExecute=false,WorkingDirectory=folder};
                 using(var process=Process.Start(command)) {
                     process.WaitForExit();
                     return process.ExitCode;
                 }
-            } finally {
-                try { File.Delete(msi); Directory.Delete(folder); } catch(IOException) {} catch(UnauthorizedAccessException) {}
-            }
+            });
         }
 
         [STAThread]
         static int Main(string[] args) {
             if(args.Length==1 && args[0]=="--check") {
                 using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("Connector.msi"))
-                    return data!=null && data.Length>0 && data.ReadByte()==0xd0 && data.ReadByte()==0xcf ? 0 : 1;
+                    if(data==null || data.Length==0 || data.ReadByte()!=0xd0 || data.ReadByte()!=0xcf) return 1;
+                // A product code of its own for every build: this one cannot be installed yet.
+                try { return WithMsi((msi,folder)=>Installed(msi)) ? 4 : 0; } catch { return 5; }
             }
             int parent=0;
             bool update=args.Length==2 && args[0]=="--update" && int.TryParse(args[1],out parent) && parent>0;
@@ -78,7 +115,7 @@ namespace Pinbase {
                     } else {
                         int code=Install();
                         // 3010 with the new version in place: a chat still runs the former node.exe. Windows deletes it later.
-                        bool placed=File.Exists(App) && AssemblyName.GetAssemblyName(App).Version==expected;
+                        bool placed=File.Exists(App) && AssemblyName.GetAssemblyName(App).Version==expected && Complete();
                         if(code==3010 && !placed) {
                             MessageBox.Show(T("Starte Windows neu, um das Update abzuschließen.","Restart Windows to complete the update."),Product);
                             return 0;
