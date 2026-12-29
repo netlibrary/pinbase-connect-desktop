@@ -19,7 +19,7 @@ namespace Pinbase {
     sealed class HookDialog:IDisposable {
         const string Green="#146C37",Red="#A62B2B",Amber="#885207",Ink=HooksDialog.Ink,Muted=HooksDialog.Muted;
         const string Shield="M12,2L20,5V11Q20,18 12,22Q4,18 4,11V5Z";
-        static readonly FontFamily Mono=new FontFamily("Cascadia Mono, Consolas");
+        static readonly FontFamily Mono=Ui.Mono;
         readonly Func<string,string,string> T;
         readonly Action<string,string> send;
         readonly Window win;
@@ -59,7 +59,7 @@ namespace Pinbase {
             win=HooksDialog.WindowOf(icon,600,body,footer);
             scroll=(ScrollViewer)body.Parent;
             scroll.ScrollChanged+=(s,e)=>Update();
-            win.SizeChanged+=(s,e)=>KeepOnScreen();
+            win.SizeChanged+=(s,e)=>Ui.KeepOnScreen(win);
             fresh.Tick+=(s,e)=>{fresh.Stop();Update();};
             win.PreviewKeyDown+=(s,e)=>{
                 if(e.Key==Key.Escape){e.Handled=true;win.Close();}
@@ -80,7 +80,7 @@ namespace Pinbase {
             Guard();
             if(!visible)return;
             if(!prepared){ElementHost.EnableModelessKeyboardInterop(win);prepared=true;}
-            KeepOnScreen();
+            Ui.KeepOnScreen(win);
             win.Show();win.Activate();
             FromTop();
         }
@@ -138,17 +138,6 @@ namespace Pinbase {
                 case Key.Home:scroll.ScrollToTop();return true;
                 default:return false;
             }
-        }
-        // As much as possible is visible, and the buttons never leave the screen the window is on.
-        void KeepOnScreen(){
-            var source=PresentationSource.FromVisual(win);
-            if(source==null){win.MaxHeight=SystemParameters.WorkArea.Height-32;return;}
-            var area=System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(win).Handle).WorkingArea;
-            var toUnits=source.CompositionTarget.TransformFromDevice;
-            double top=toUnits.Transform(new Point(0,area.Top)).Y,end=toUnits.Transform(new Point(0,area.Bottom)).Y,foot=win.Top+win.ActualHeight;
-            win.MaxHeight=end-top-32;
-            if(foot>end)win.Top=Math.Max(top,end-win.ActualHeight);
-            else if(win.Top<top && foot>top)win.Top=top;
         }
         // The order is no longer open in Pinbase, or its answer has arrived there.
         public void End(){
@@ -754,7 +743,7 @@ namespace Pinbase {
             string account=T("Prüfe, wer Zugang zu deinem Pinbase-Konto hat.","Check who has access to your Pinbase account.");
             if(saved)Explain(T("Es wurde nichts geändert","Nothing was changed"),
                 T("Dieser PC nimmt jetzt keine Hooks aus Pinbase mehr an. ","This PC no longer accepts hooks from Pinbase. ")+account,
-                HooksDialog.StillRunning(T)+" "+T("Wieder einschalten kannst du es im Infobereich unter „Hooks anzeigen“.","You can turn it back on in the system tray under “Show hooks”."));
+                HooksDialog.StillRunning(T)+" "+T("Wieder einschalten kannst du es im Infobereich unter „Hooks“.","You can turn it back on in the system tray under “Hooks”."));
             else Explain(T("Noch nicht dauerhaft ausgeschaltet","Not turned off permanently yet"),
                 T("Gerade nimmt dieser PC keine Hooks aus Pinbase an. Das ließ sich aber nicht speichern und gilt nur, bis Pinbase Desktop beendet wird. Pinbase Desktop versucht es weiter.",
                   "This PC is not accepting hooks from Pinbase right now. That could not be saved, so it only lasts until Pinbase Desktop is closed. Pinbase Desktop keeps trying."),HooksDialog.StillRunning(T)+" "+account);

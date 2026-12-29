@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -11,7 +10,6 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("Pinbase Desktop")]
 
@@ -90,21 +88,29 @@ namespace Pinbase {
             menu.SetMcp(setup.Label,setup.Description,setup.Open);
             if(first)setup.Open();
         }
-        readonly Dictionary<string, ApprovalDialog> prompts = new Dictionary<string, ApprovalDialog>();
-        readonly Action<Form> focusApproval;
+        readonly Agents agents=new Agents();
+        AgentsDialog agentsWindow;
+        FoldersDialog folders;
+        // Requests for folders, oldest first. One dialog is shown at a time.
+        readonly List<FolderDialog> prompts=new List<FolderDialog>();
+        // A folder that is already allowed, opened to change it
+        FolderDialog change;
+        // Whether Pinbase takes an approval for Claude Code. Until it says so, a check of the app on this PC counts.
+        bool? claudeKnown;
+        bool ClaudeAvailable { get { return claudeKnown ?? agents.Of("claude")!=null; } }
+        // After a new connection the agents come next, once no request is in the way.
+        bool greet;
         string approvalNotice;
         readonly Process worker = new Process();
+        Job job;
         bool stopping, checking, downloading;
         readonly System.Windows.Forms.Timer updates=new System.Windows.Forms.Timer {Interval=4*60*60*1000};
         static readonly string UpdateFolder=Path.Combine(Root,"Updates");
         DateTime nextCheck;
         ConnectorUpdate offer;
         ConnectorUpdate.Package pendingUpdate;
-        Label heading, explanation;
-        Button action;
-        Form pairing;
+        ConnectDialog pairing;
         static readonly Icon ProductIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        static readonly Color Blue = Color.FromArgb(43,98,230);
 
         static Autostart OwnAutostart() { return new Autostart(Microsoft.Win32.Registry.CurrentUser,Application.ExecutablePath); }
 
@@ -118,7 +124,7 @@ namespace Pinbase {
             bool byWindows=args.Length==1 && args[0]==Autostart.Argument;
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
-                using(var test=new ConnectDesktop(FocusApproval,OwnAutostart())) {
+                using(var test=new ConnectDesktop(OwnAutostart())) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
@@ -127,24 +133,16 @@ namespace Pinbase {
                     using(var sample=new HooksDialog(T,ProductIcon,(show,accept)=>{},(name,id)=>{})) if(!sample.Check()) return 13;
                     using(var sample=new HookDialog("order",T,ProductIcon,(name,hash)=>{},delegate{})) if(!sample.Check()) return 14;
                     using(var sample=new AutostartDialog(T,ProductIcon,on=>{})) if(!sample.Check()) return 15;
-                    test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
-                    if(test.menu.GrantCount!=1) return 3;
-                    using(var welcome=test.Welcome()) {
-                        if(welcome.Visible || welcome.Controls.Count!=4 || test.action==null) return 6;
-                        foreach(Control c in welcome.Controls) if(c is TextBox) return 7;
-                        var logo=welcome.Controls.OfType<PictureBox>().Single();
-                        foreach(int size in new[]{16,20,24,32,40,48,50,60,64,70,80,96,100,120,128,160,256,40}) {
-                            logo.Size=new Size(size,size);
-                            if(logo.Image==null || logo.Image.Size!=logo.ClientSize) return 9;
-                            if(logo.SizeMode!=PictureBoxSizeMode.CenterImage) return 10;
-                            if(!CheckMark((Bitmap)logo.Image)) return 11;
-                        }
-                    }
-                    using(var dialog=Dialog("Test","Example","Folder","OK",f=>{})) {
-                        if(dialog.Controls.Count!=5 || dialog.Visible) return 4;
-                        if(ProductIcon==null || test.tray.Icon!=ProductIcon || dialog.Icon!=ProductIcon) return 5;
-                        using(var icon=ProductIcon.ToBitmap()) if(!CheckMark(icon)) return 12;
-                    }
+                    using(var sample=new AgentsDialog(T,ProductIcon,new Agents(),delegate{},delegate{},delegate{})) if(!sample.Check()) return 16;
+                    foreach(string item in new[]{"\"request\":\"r\",\"pick\":false,\"expires\":1999999999000","\"codex\":true,\"claude\":\"read\""})
+                        using(var sample=new FolderDialog(T,ProductIcon,new Agents(),test.json.Deserialize<Dictionary<string,object>>("{\"id\":\"a\",\"title\":\"demo\",\"folder\":\"C:\\\\Test\","+item+"}"),true,m=>{},(w,f)=>null,delegate{},delegate{}))
+                            if(!sample.Check()) return 17;
+                    using(var sample=new FoldersDialog(T,ProductIcon,m=>{},delegate{},delegate{})) if(!sample.Check()) return 18;
+                    using(var sample=new ConnectDialog(T,ProductIcon,delegate{},delegate{})) if(!sample.Check()) return 6;
+                    test.OnMessage("{\"type\":\"folders\",\"items\":[{\"id\":\"a\",\"title\":\"demo\",\"folder\":\"C:\\\\Test\",\"codex\":true,\"claude\":null}]}");
+                    if(test.FolderWindow().Items.Count!=1) return 3;
+                    if(ProductIcon==null || test.tray.Icon!=ProductIcon) return 5;
+                    using(var icon=ProductIcon.ToBitmap()) if(!CheckMark(icon)) return 12;
                 }
                 return 0;
             }
@@ -202,20 +200,19 @@ namespace Pinbase {
             return path;
         }
 
-        ConnectDesktop(Action<Form> focus,Autostart start) {
+        ConnectDesktop(Autostart start) {
             autostart=start;
             ui.CreateControl();
-            focusApproval=focus;
             tray.Icon=ProductIcon;
             tray.BalloonTipTitle=Product;
             tray.BalloonTipIcon=ToolTipIcon.Info;
             tray.BalloonTipClicked+=(s,e)=> {
                 if(approvalNotice!=null) OpenApproval(approvalNotice);
             };
-            menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
-                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop,ApplyUpdate,ToggleAutostart);
+            menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),()=>AgentWindow().Open(tray.Visible,false),
+                ()=>FolderWindow().Open(tray.Visible),OpenComputers,Stop,ApplyUpdate,ToggleAutostart);
         }
-        ConnectDesktop(bool byWindows) : this(FocusApproval,OwnAutostart()) {
+        ConnectDesktop(bool byWindows) : this(OwnAutostart()) {
             quiet=byWindows;
             string node=Node();
             string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
@@ -228,7 +225,7 @@ namespace Pinbase {
             tray.MouseClick+=(s,e)=> {
                 if(e.Button==MouseButtons.Left && held!=null) ShowWelcome(held);
                 else if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
-                else { ShowAutostart(); menu.Toggle(); if(menu.Visible) CheckUpdate(); }
+                else { ShowAutostart(); menu.Toggle(); if(menu.Visible) { CheckUpdate(); CheckAgents(); } }
             };
             tray.Visible=true;
             worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs "+T("de","en")) {
@@ -255,7 +252,10 @@ namespace Pinbase {
                 }
                 ExitThread();
             });
+            job=new Job();
             worker.Start();
+            // Before the worker can have started anything itself
+            job.Add(worker);
             write=line=> {
                 if(worker.HasExited) return;
                 try { worker.StandardInput.WriteLine(line);worker.StandardInput.Flush(); } catch(IOException) {}
@@ -352,9 +352,10 @@ namespace Pinbase {
             SwitchAutostart(true);
             try { Process.Start("ms-settings:startupapps"); } catch {}
         }
-        // Once per Windows user, after the connection stands. A folder approval or a hook goes first.
+        // Once per Windows user, after the connection stands. Every other window goes first.
         void AskAutostart() {
-            if(autostartQuestion!=null || prompts.Count>0 || orders.Count>0 || setup!=null) return;
+            if(autostartQuestion!=null || greet || prompts.Count>0 || change!=null || orders.Count>0 || setup!=null) return;
+            if(agentsWindow!=null && agentsWindow.Shown || folders!=null && folders.Shown) return;
             try {
                 if(!autostart.Open) return;
                 // Noted before the question, so that a failure cannot bring it back at every start.
@@ -385,6 +386,9 @@ namespace Pinbase {
             stopping=true;
             menu.SetAdmin("hidden",null);
             menu.SetStatus(false,T("Beenden …","Stopping…"));
+            // The worker takes no more answers, it only finishes what is running.
+            menu.Finish();
+            CloseFolders();
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
@@ -395,9 +399,10 @@ namespace Pinbase {
             orders.Clear();
             updates.Dispose();
             tray.Visible=false;
-            foreach(var f in prompts.Values.ToArray()) f.Dispose();
+            CloseFolders();
             if(pairing!=null) pairing.Dispose();
             tray.Dispose(); menu.Dispose(); worker.Dispose(); ui.Dispose();
+            if(job!=null) job.Dispose();
             base.ExitThreadCore();
         }
         // Hands the message to Windows. False without an icon it could come from.
@@ -413,8 +418,9 @@ namespace Pinbase {
             return balloon(tray);
         }
         void OnMessage(string line) {
-            if(stopping) return;
             var m=json.Deserialize<Dictionary<string,object>>(line);
+            if((string)m["type"]=="finishing") menu.SetFinishing((System.Collections.IEnumerable)m["items"]);
+            if(stopping) return;
             string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
                 case "welcome": case "retry": case "expired":
@@ -429,11 +435,11 @@ namespace Pinbase {
                     try {Process.Start(link);} catch {ShowWelcome("retry");}
                     break;
                 case "online":
-                    if(notice=="paired") Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
-                                              "Computer connected. Manage folder approvals here in the system tray."));
-                    menu.SetStatus(true,"Online");
+                    if(!menu.Online) CheckAgents();
+                    menu.SetStatus(true,T("Verbunden","Connected"));
                     quiet=false;held=null;
-                    if(pairing!=null) pairing.Close();
+                    if(pairing!=null) {pairing.Dispose();pairing=null;}
+                    if(m.ContainsKey("notice") && m["notice"] as string=="paired") {greet=true;SyncPrompts();}
                     AskAutostart();
                     break;
                 case "offline":
@@ -475,47 +481,33 @@ namespace Pinbase {
                 case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
                 case "ask": Ask(m);break;
                 case "cancel":
-                    ApprovalDialog f;
-                    if(prompts.TryGetValue((string)m["request"],out f)) f.CancelRequest();
+                    var prompt=prompts.FirstOrDefault(p=>p.Request==(string)m["request"]);
+                    if(prompt!=null) prompt.Cancel();
                     break;
-                case "grants":
-                    menu.SetGrants((System.Collections.IEnumerable)m["items"],(id,folder)=> {
-                        if(MessageBox.Show(T("Freigabe für neue Aufträge widerrufen?","Revoke approval for new tasks?")+"\n\n"+folder,
-                            Product,MessageBoxButtons.YesNo, MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
-                            Send(new {action="revoke",id=id});
-                    });
+                case "agents":
+                    agents.Read((System.Collections.IEnumerable)m["items"]);
+                    menu.SetAgents(agents.Items);
+                    if(agentsWindow!=null) agentsWindow.Render();
+                    foreach(var open in Dialogs()) open.AgentsChanged();
                     break;
-                case "folderError": Info(T("Der gewählte Ordner stimmt nicht überein. Fordere die Freigabe erneut an.",
-                    "Folder mismatch. Request approval again."));break;
-                case "saveError": Info(T("Änderung nicht gespeichert. Prüfe die lokalen Rechte.",
+                case "folders":
+                    FolderWindow().Set((System.Collections.IEnumerable)m["items"]);
+                    menu.SetFolders(folders.Items.Count);
+                    object known;
+                    if(m.TryGetValue("claudeAvailable",out known)) claudeKnown=(bool)known;
+                    if(change!=null && !change.Saving && folders.Items.All(i=>(string)i["id"]!=change.Id)) change.Cancel();
+                    break;
+                case "folderSaved":
+                    var saved=Waiting(m);
+                    if(saved!=null && !saved.Saved((bool)m["activate"])) Info(T("In Pinbase einmal „Aktivieren“ wählen. Danach kann es losgehen.",
+                        "Choose “Activate” once in Pinbase. After that, work can start."));
+                    break;
+                case "folderError": NotSaved(m,T("Der gewählte Ordner stimmt nicht überein.","Folder mismatch."));break;
+                case "saveError": NotSaved(m,T("Änderung nicht gespeichert. Prüfe die lokalen Rechte.",
                     "Change not saved. Check local permissions."));break;
             }
         }
 
-        sealed class ApprovalDialog : Form {
-            public long Expires;
-            public bool Expired { get { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=Expires; } }
-            public void CancelRequest() { Tag=true; Close(); }
-        }
-        static ApprovalDialog Dialog(string title,string details,string value,string positive,Action<ApprovalDialog> act) {
-            var f=new ApprovalDialog {Text=Product+T(" – Ordnerfreigabe"," – Folder approval"),Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
-                MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(504,300),BackColor=Color.White,
-                Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi,AutoScaleDimensions=new SizeF(96,96)};
-            f.Controls.Add(new Label {Left=24,Top=22,Width=456,Height=54,Text=title,UseMnemonic=false,
-                AutoEllipsis=true,Font=new Font("Segoe UI",13,FontStyle.Bold),ForeColor=Color.FromArgb(12,30,66)});
-            f.Controls.Add(new Label {Left=24,Top=82,Width=456,Height=72,Text=details,UseMnemonic=false});
-            f.Controls.Add(new TextBox {Left=24,Top=158,Width=456,Height=55,ReadOnly=true,Multiline=true,
-                ScrollBars=value.Length>62?ScrollBars.Vertical:ScrollBars.None,
-                Text=value,BackColor=Color.FromArgb(244,247,254),BorderStyle=BorderStyle.FixedSingle});
-            var cancel=new Button {Left=151,Top=241,Width=143,Height=37,Text=T("Schließen","Close"),FlatStyle=FlatStyle.Flat};
-            var ok=new Button {Left=306,Top=241,Width=174,Height=37,Text=positive,BackColor=Blue,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
-            ok.FlatAppearance.BorderSize=0;
-            f.Controls.Add(cancel);f.Controls.Add(ok);f.CancelButton=cancel;
-            cancel.Click+=(s,e)=>f.Close();
-            ok.Click+=(s,e)=>act(f);
-            f.Shown+=(s,e)=>cancel.Focus();
-            return f;
-        }
         // The free-standing P fills most of the height and leaves the background transparent.
         static bool CheckMark(Bitmap image) {
             int top=image.Height, bottom=-1, transparent=0;
@@ -531,148 +523,88 @@ namespace Pinbase {
             return transparent>image.Width*image.Height*0.4 && bottom-top+1>=image.Height*0.8;
         }
 
-        // ExtractAssociatedIcon returns a single shell-sized icon. The dialog needs all ICO frames.
-        static Bitmap WelcomeImage(int size) {
-            using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("pinbase.ico")) {
-                var frames=new IconBitmapDecoder(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad)
-                    .Frames.OrderBy(frame=>frame.PixelWidth).ToArray();
-                BitmapSource source=frames.FirstOrDefault(frame=>frame.PixelWidth>=size) ?? frames.Last();
-                if(source.PixelWidth!=size) {
-                    double scale=(double)size/source.PixelWidth;
-                    source=new TransformedBitmap(source,new System.Windows.Media.ScaleTransform(scale,scale));
-                }
-                var pixels=new FormatConvertedBitmap(source,System.Windows.Media.PixelFormats.Pbgra32,null,0);
-                var image=new Bitmap(size,size,PixelFormat.Format32bppPArgb);
-                var data=image.LockBits(new Rectangle(0,0,size,size),ImageLockMode.WriteOnly,image.PixelFormat);
-                try { pixels.CopyPixels(System.Windows.Int32Rect.Empty,data.Scan0,data.Stride*size,data.Stride); }
-                finally { image.UnlockBits(data); }
-                return image;
-            }
-        }
-        static void UpdateLogo(PictureBox logo) {
-            int size=Math.Min(logo.ClientSize.Width,logo.ClientSize.Height);
-            var old=logo.Image;
-            if(size<=0 || (old!=null && old.Width==size)) return;
-            logo.Image=WelcomeImage(size);
-            if(old!=null) old.Dispose();
-        }
-        Form Welcome() {
-            var f=new Form {Text=Product,Icon=ProductIcon,StartPosition=FormStartPosition.CenterScreen,
-                FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=true,
-                ClientSize=new Size(490,242),BackColor=Color.White,Font=new Font("Segoe UI",10),
-                ForeColor=Color.FromArgb(12,30,66)};
-            f.SuspendLayout();
-            f.AutoScaleMode=AutoScaleMode.Dpi;
-            f.AutoScaleDimensions=new SizeF(96,96);
-            var logo=new PictureBox {Left=26,Top=27,Width=40,Height=40,SizeMode=PictureBoxSizeMode.CenterImage};
-            logo.SizeChanged+=(s,e)=>UpdateLogo(logo);
-            logo.Disposed+=(s,e)=>{if(logo.Image!=null) logo.Image.Dispose();};
-            UpdateLogo(logo);
-            f.Controls.Add(logo);
-            heading=new Label {Left=80,Top=30,Width=395,Height=44,Font=new Font("Segoe UI",15,FontStyle.Bold)};
-            f.Controls.Add(heading);
-            explanation=new Label {Left=26,Top=86,Width=438,Height=78,Font=new Font("Segoe UI",11),
-                ForeColor=Color.FromArgb(47,64,92)};
-            f.Controls.Add(explanation);
-            action=new Button {Left=26,Top=175,Width=438,Height=42,FlatStyle=FlatStyle.Flat,
-                Font=new Font("Segoe UI",10,FontStyle.Bold),BackColor=Blue,ForeColor=Color.White};
-            action.FlatAppearance.BorderSize=0;
-            action.Click+=(s,e)=>{action.Enabled=false;Send(new {action="connect"});};
-            f.Controls.Add(action);f.AcceptButton=action;
-            f.FormClosed+=(s,e)=>{pairing=null;if(!menu.Online) Stop();};
-            UpdateWelcome("welcome");
-            f.ResumeLayout(true);
-            return f;
-        }
         void ShowWelcome(string state) {
             quiet=false;held=null;
-            if(pairing==null) {pairing=Welcome();pairing.Show();}
-            UpdateWelcome(state);
-            pairing.Activate();
+            bool first=pairing==null;
+            if(first) pairing=new ConnectDialog(T,ProductIcon,()=>Send(new {action="connect"}),()=>{pairing=null;if(!menu.Online) Stop();});
+            pairing.Update(state);
+            if(first) pairing.Open(); else pairing.Activate();
         }
-        void UpdateWelcome(string state) {
-            bool waiting=state=="waiting";
-            bool retry=state=="retry" || state=="expired";
-            heading.Text=waiting?T("Im Browser bestätigen","Confirm in your browser"):
-                retry?T("Noch nicht verbunden","Not connected yet"):T("Diesen PC verbinden","Connect this PC");
-            explanation.Text=waiting
-                ? T("Bestätige die Verbindung in Pinbase. Dieses Fenster schließt sich danach automatisch.",
-                    "Confirm the connection in Pinbase. This window will close automatically.")
-                : state=="expired"
-                ? T("Die Anfrage ist abgelaufen. Starte die Verbindung noch einmal.",
-                    "The request expired. Start a new connection to try again.")
-                : retry
-                ? T("Pinbase ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.",
-                    "Could not reach Pinbase. Check your internet connection and try again.")
-                : T("Verbinde diesen PC mit Pinbase Agents. Im Browser bestätigst du die Verbindung. Du entscheidest danach, in welchen Ordnern Codex arbeiten darf.",
-                    "Connect this PC to Pinbase Agents. Confirm in your browser, then choose which folders Codex can work in.");
-            action.Text=waiting?T("Browser erneut öffnen","Reopen browser"):
-                retry?T("Erneut versuchen","Try again"):T("Mit Pinbase verbinden","Connect to Pinbase");
-            action.Enabled=true;
+
+        static void OpenComputers() { Process.Start("https://pinbase.app/app/memory/systems/computers"); }
+        void CheckAgents() { Send(new {action="agentsCheck",path=Agents.SearchPath()}); }
+        AgentsDialog AgentWindow() {
+            return agentsWindow??(agentsWindow=new AgentsDialog(T,ProductIcon,agents,CheckAgents,OpenComputers,SyncPrompts));
         }
-        static void FocusApproval(Form form) {
-            if(form.WindowState==FormWindowState.Minimized) form.WindowState=FormWindowState.Normal;
-            if(!form.Visible) form.Show();
-            if(!Screen.AllScreens.Any(s=>s.WorkingArea.IntersectsWith(form.Bounds))) {
-                var area=Screen.FromPoint(Cursor.Position).WorkingArea;
-                form.Location=new Point(area.Left+(area.Width-form.Width)/2,area.Top+(area.Height-form.Height)/2);
-            }
-            // Windows can leave a background dialog behind the browser even after a tray click.
-            form.TopMost=true;
+        FoldersDialog FolderWindow() {
+            return folders??(folders=new FoldersDialog(T,ProductIcon,ChangeFolder,OpenComputers,SyncPrompts));
+        }
+        IEnumerable<FolderDialog> Dialogs() { return change==null ? prompts.ToArray() : prompts.Concat(new[]{change}).ToArray(); }
+        // The dialog whose answer the worker is talking about
+        FolderDialog Waiting(Dictionary<string,object> m) {
+            object id;
+            return m.TryGetValue("id",out id) ? Dialogs().FirstOrDefault(d=>d.Saving && d.Id==id as string) : null;
+        }
+        void NotSaved(Dictionary<string,object> m,string text) {
+            var dialog=Waiting(m);
+            if(dialog==null || !dialog.Failed(text)) Info(text);
+        }
+        void CloseFolders() {
+            foreach(var dialog in Dialogs()) dialog.Dispose();
+            prompts.Clear();change=null;
+            if(folders!=null) folders.Dispose();
+            if(agentsWindow!=null) agentsWindow.Dispose();
+            folders=null;agentsWindow=null;
+        }
+        static string PickFolder(System.Windows.Window owner,string wanted) {
+            var handle=new NativeWindow();
+            handle.AssignHandle(new System.Windows.Interop.WindowInteropHelper(owner).Handle);
             try {
-                form.BringToFront();
-                form.Activate();
-            } finally { form.TopMost=false; }
+                using(var dialog=new FolderBrowserDialog {Description=wanted,ShowNewFolderButton=false})
+                    return dialog.ShowDialog(handle)==DialogResult.OK ? dialog.SelectedPath : null;
+            } finally { handle.ReleaseHandle(); }
+        }
+        void ChangeFolder(Dictionary<string,object> item) {
+            if(change!=null) {
+                if(change.Saving) return;
+                change.Dispose();
+            }
+            change=new FolderDialog(T,ProductIcon,agents,item,ClaudeAvailable,Send,PickFolder,OpenComputers,SyncPrompts);
+            change.Open(tray.Visible);
+        }
+        // Every request that waits for an answer has a row. Closing a dialog brings up the next one not seen yet.
+        void SyncPrompts() {
+            if(stopping) return;
+            if(change!=null && change.Over) {change.Dispose();change=null;}
+            foreach(var prompt in prompts.ToArray()) {
+                var each=prompt;
+                if(each.Waiting && each.RemoveRow==null) each.RemoveRow=menu.AddApproval(each.Name,each.Folder,()=>OpenApproval(each.Request));
+                if(!each.Waiting && each.RemoveRow!=null) {each.RemoveRow();each.RemoveRow=null;}
+                if(each.Over) {prompts.Remove(each);each.Dispose();}
+            }
+            if(prompts.Any(p=>p.Shown)) return;
+            var next=prompts.FirstOrDefault(p=>p.Waiting && !p.Seen);
+            if(next!=null) next.Open(tray.Visible);
+            else if(greet && prompts.Count==0) {greet=false;AgentWindow().Open(tray.Visible,true);}
         }
         void OpenApproval(string request) {
             if(stopping) return;
-            ApprovalDialog form;
-            if(prompts.TryGetValue(request,out form) && !form.IsDisposed && !form.Expired) {
-                focusApproval(form);
+            var wanted=prompts.FirstOrDefault(p=>p.Request==request && p.Waiting);
+            if(wanted==null) {
+                Info(T("Diese Anfrage ist nicht mehr offen. Bei Bedarf in Pinbase erneut „Aktivieren“ wählen.",
+                       "This request is no longer pending. Choose “Activate” in Pinbase to request it again if needed."));
                 return;
             }
-            Info(T("Diese Anfrage ist nicht mehr offen. Bei Bedarf in Pinbase erneut „Freigeben“ wählen.",
-                   "This request is no longer pending. Select “Allow” in Pinbase to request it again if needed."));
+            foreach(var other in prompts) if(other!=wanted) other.Put();
+            wanted.Open(tray.Visible);
         }
         void Ask(Dictionary<string,object> m) {
-            string id=(string)m["id"],request=(string)m["request"],folder=(string)m["folder"];
-            long expires=Convert.ToInt64(m["expires"]);
-            long remaining=expires-DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if(remaining<=0 || prompts.ContainsKey(request)) return;
-            bool pick=(bool)m["pick"];
-            string title=T("Für Codex freigeben? ","Allow Codex tasks? ")+(string)m["title"];
-            var f=Dialog(title,T("Codex darf Pinbase-Aufträge in diesem Ordner annehmen, Rückfragen stellen und Ergebnisse melden. Andere Berechtigungen bleiben unverändert.",
-              "Codex can accept Pinbase tasks in this folder, ask questions and report results. All other permissions stay unchanged."),folder,
-              pick?T("Ordner auswählen …","Choose folder…"):T("Freigeben","Allow"), form=>{
-                string chosen=null;
-                if(pick) {
-                    using(var dialog=new FolderBrowserDialog {Description=folder,ShowNewFolderButton=false}) {
-                        if(dialog.ShowDialog(form)!=DialogResult.OK || form.IsDisposed) return;
-                        chosen=dialog.SelectedPath;
-                    }
-                    if(MessageBox.Show(form,T("Diesen Ordner freigeben?","Allow this folder?")+"\n\n"+chosen,Product,
-                        MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                }
-                if(stopping || form.IsDisposed || form.Expired || form.Tag!=null) return;
-                form.Tag=true;
-                Send(new {action="allow",id=id,request=request,folder=chosen});
-                form.Close();
-            });
-            f.Expires=expires;
-            prompts.Add(request,f);
-            var remove=menu.AddApproval((string)m["title"],folder,()=>OpenApproval(request));
-            var timer=new System.Windows.Forms.Timer {Interval=(int)Math.Min(int.MaxValue,remaining)};
-            timer.Tick+=(s,e)=>f.CancelRequest();
-            f.Disposed+=(s,e)=>{
-                timer.Dispose();
-                remove();
-                prompts.Remove(request);
-            };
-            f.FormClosed+=(s,e)=>{
-                if(f.Tag==null && !f.Expired) Send(new {action="deny",id=id,request=request});
-            };
-            timer.Start();
-            if(tray.Visible) f.Show();
+            string request=(string)m["request"];
+            if(Convert.ToInt64(m["expires"])<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() || prompts.Any(p=>p.Request==request)) return;
+            object known;
+            claudeKnown=m.TryGetValue("claudeAvailable",out known) && (bool)known;
+            prompts.Add(new FolderDialog(T,ProductIcon,agents,m,ClaudeAvailable,Send,PickFolder,OpenComputers,SyncPrompts));
+            SyncPrompts();
             Info(T("Klicke hier, um die Ordnerfreigabe zu öffnen. Prüfe den Pfad und bestätige ihn im Fenster.",
                    "Click to open the folder approval. Check the path and confirm it in the window."),request);
         }

@@ -26,16 +26,15 @@ $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
 $files=@('connect.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agents.mjs','agent-states.mjs','agent-access.mjs','access-helper.mjs','claude-run.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
-$resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
-& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\Autostart.cs windows\ConnectorUpdate.cs
+& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\ConnectDialog.cs windows\Agents.cs windows\AgentsDialog.cs windows\FolderDialog.cs windows\FoldersDialog.cs windows\Ui.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\Autostart.cs windows\Job.cs windows\ConnectorUpdate.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}
 if($Unsigned){Write-Warning 'Building without a signature. Smart App Control blocks these files.'}
 if(!$Unsigned){Set-PinbaseSignature $app}
 $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
-& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs windows\AutostartTests.cs
+& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs windows\AutostartTests.cs windows\FolderTests.cs windows\JobTests.cs
 if($LASTEXITCODE){throw 'Approval test compilation failed'}
 & .\dist\ApprovalTests.exe $app $(if($WithoutNode){(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source}else{Join-Path $PWD "dist\node\node.exe"})
 if($LASTEXITCODE){throw 'Approval checks failed'}

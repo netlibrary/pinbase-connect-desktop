@@ -11,7 +11,7 @@ using System.Web.Script.Serialization;
 using Forms = System.Windows.Forms;
 
 namespace Pinbase {
-    // Exercise the packaged WinForms event and WPF menu without a tray icon, device or worker.
+    // Exercise the packaged windows and the menu without a tray icon, device or worker.
     static class ApprovalTests {
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         static object Field(object target,string key) {
@@ -25,13 +25,14 @@ namespace Pinbase {
         static extern bool SetKeyboardState(byte[] keys);
         [STAThread]
         static void Main(string[] args) {
+            if(args.Length>2) { JobTests.Shell(args); return; }
+            CheckIcon(@"windows\pinbase.ico");
             var type=Assembly.LoadFrom(args[0]).GetType("Pinbase.ConnectDesktop",true);
-            Forms.Form focused=null;
-            Action<Forms.Form> focus=form=>focused=form;
             var json=new JavaScriptSerializer();
-            Func<object,IDisposable> create=start=>(IDisposable)Activator.CreateInstance(type,Private,null,new object[]{focus,start},null);
+            Func<object,IDisposable> create=start=>(IDisposable)Activator.CreateInstance(type,Private,null,new object[]{start},null);
             AutostartTests.Check(type.Assembly,create,(target,m)=>type.GetMethod("OnMessage",Private).Invoke(target,new object[]{json.Serialize(m)}));
             AutostartTests.CheckNode(type,args[1]);
+            JobTests.Check(args[0],args[1]);
             using(var registry=new TestRegistry())
             using(var app=create(AutostartTests.Create(type.Assembly,registry.Root))) {
                 Action<object> send=m=>type.GetMethod("OnMessage",Private).Invoke(app,new object[]{json.Serialize(m)});
@@ -39,53 +40,59 @@ namespace Pinbase {
                 Action click=()=>typeof(Forms.NotifyIcon).GetMethod("OnBalloonTipClicked",Private).Invoke(tray,null);
                 var menu=(Window)Field(Field(app,"menu"),"window");
                 var buttons=((StackPanel)menu.FindName("Approvals")).Children;
-                var prompts=(IDictionary)Field(app,"prompts");
+                var prompts=(IList)Field(app,"prompts");
+                Func<string,object> prompt=key=>prompts.Cast<object>().FirstOrDefault(p=>(string)p.GetType().GetField("Request").GetValue(p)==key);
+                Func<string,bool> front=key=>prompts.Cast<object>().All(p=>(bool)p.GetType().GetField("Shown").GetValue(p)==(p==prompt(key))) && prompt(key)!=null;
                 Action<string,long> ask=(key,ms)=>send(new {
                     type="ask", id=key, request=key, title=key, folder=@"C:\Test\"+key, pick=false,
                     expires=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+ms
                 });
                 var status=(TextBlock)menu.FindName("Status");
                 send(new {type="online"});
-                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent restored connection");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent restored connection");
                 send(new {type="offline"});
                 Expect(status.Text=="Offline" && tray.BalloonTipText=="","silent interruption");
                 send(new {type="online"});
-                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent reconnect");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent reconnect");
                 send(new {type="offline",notice="unavailable"});
                 Expect(status.Text=="Offline" && tray.BalloonTipText.Contains("5"),"sustained outage");
                 tray.BalloonTipText="";
                 send(new {type="online"});
-                Expect(status.Text=="Online" && tray.BalloonTipText=="","silent recovery after warning");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent recovery after warning");
                 send(new {type="online",notice="paired"});
-                Expect(tray.BalloonTipText.Length>0,"new pairing");
-                tray.BalloonTipText="";
+                var agentsWindow=Field(app,"agentsWindow");
+                Func<bool> greets=()=>(bool)agentsWindow.GetType().GetField("Shown").GetValue(agentsWindow);
+                Expect(greets() && !((Window)Field(agentsWindow,"win")).IsVisible && tray.BalloonTipText=="","a new connection leads to the agents");
+                ((Window)Field(agentsWindow,"win")).Close();
                 send(new {type="online"});
-                Expect(tray.BalloonTipText=="","no repeated pairing message");
+                Expect(!greets(),"only once");
                 ask("expired",-1);
                 click();
-                Expect(focused==null && buttons.Count==0 && prompts.Count==0,"no expired prompt");
+                Expect(buttons.Count==0 && prompts.Count==0,"no expired prompt");
                 ask("alpha",60000);
                 ask("alpha",60000);
                 string approvalText=tray.BalloonTipText;
                 send(new {type="offline",notice="unavailable"});
                 send(new {type="online",notice="paired"});
-                Expect(approvalText.Length>0 && tray.BalloonTipText==approvalText,"approval takes priority");
+                Expect(approvalText.Length>0 && tray.BalloonTipText==approvalText && !greets(),"approval takes priority");
                 click();
-                Expect(focused==prompts["alpha"] && focused!=null && buttons.Count==1,"keep approval during connect");
-                Expect(!focused.Visible && !tray.Visible && !menu.IsVisible && focused.Tag==null,"no automatic approval");
+                Expect(front("alpha") && buttons.Count==1,"keep approval during connect");
+                Expect(!((Window)Field(prompt("alpha"),"win")).IsVisible && !tray.Visible && !menu.IsVisible,"no window during the test");
                 ask("beta",60000);
+                Expect(front("alpha") && buttons.Count==2,"one dialog at a time");
                 click();
-                Expect(buttons.Count==2 && focused==prompts["beta"],"current notification");
+                Expect(buttons.Count==2 && front("beta"),"current notification");
                 var first=(Button)buttons[1];
                 first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Expect(focused==prompts["alpha"] && focused.Tag==null && prompts.Count==2,"reopen exact request");
+                Expect(front("alpha") && prompts.Count==2,"reopen exact request");
                 send(new {type="cancel",request="beta"});
-                focused=null;
                 click();
-                Expect(focused==null && buttons.Count==1,"old notification must not select a different request");
+                Expect(front("alpha") && buttons.Count==1 && tray.BalloonTipText!=approvalText,"old notification must not select a different request");
                 send(new {type="cancel",request="alpha"});
                 first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Expect(focused==null && buttons.Count==0 && prompts.Count==0,"no reopening after cancellation");
+                Expect(buttons.Count==0 && prompts.Count==0,"no reopening after cancellation");
+                Expect(greets(),"the agents come after the approvals");
+                ((Window)Field(agentsWindow,"win")).Close();
                 ask("brief",100);
                 Expect(buttons.Count==1,"open until deadline");
                 var until=DateTime.UtcNow.AddSeconds(3);
@@ -94,7 +101,7 @@ namespace Pinbase {
                     Forms.Application.DoEvents();
                 }
                 click();
-                Expect(buttons.Count==0 && prompts.Count==0 && focused==null,"expiry without a heartbeat");
+                Expect(buttons.Count==0 && prompts.Count==0,"expiry without a heartbeat");
                 Console.WriteLine("Connection notices, menu, multiple requests, cancellation and expiry passed.");
 
                 // Orders for hooks. No window is shown while there is no tray icon.
@@ -343,11 +350,10 @@ namespace Pinbase {
                 balloons.SetValue(app,(Func<Forms.NotifyIcon,bool>)(icon=>{balloon++;return true;}));
                 ask("gamma",60000);
                 approvalText=tray.BalloonTipText;
-                focused=null;
                 send(new {type="notice",tool="codex",moment="done"});
                 Expect(tray.BalloonTipText==approvalText && balloon==1 && sent.Count==3,"approval keeps its balloon");
                 click();
-                Expect(focused==prompts["gamma"],"approval still opens from its balloon");
+                Expect(front("gamma"),"approval still opens from its balloon");
                 send(new {type="cancel",request="gamma"});
                 send(new {type="notice",tool="codex",moment="done"});
                 string finished=tray.BalloonTipText;
@@ -358,9 +364,8 @@ namespace Pinbase {
                 send(new {type="notice",tool="claude",moment="permission"});
                 Expect(tray.BalloonTipTitle=="Claude Code" && tray.BalloonTipText!=finished,"notice tells what happened");
                 Expect(sent.Count==3,"without an icon nothing was shown");
-                focused=null;
                 click();
-                Expect(focused==null,"a notice opens nothing");
+                Expect(prompts.Count==0,"a notice opens nothing");
                 ask("delta",60000);
                 Expect(tray.BalloonTipTitle=="Pinbase Desktop","own title for approvals");
                 send(new {type="cancel",request="delta"});
@@ -541,6 +546,29 @@ namespace Pinbase {
                 send(new {type="hookEnd",id="ten"});
                 Expect(orders.Count==0,"no window left");
                 Console.WriteLine("Long commands, scrolling and resizing passed.");
+            }
+            using(var registry=new TestRegistry()) {
+                var start=AutostartTests.Create(type.Assembly,registry.Root);
+                using(var app=create(start)) FolderTests.Check(app,start);
+            }
+        }
+        // The free-standing P fills most of the height in every size of the icon.
+        static void CheckIcon(string file) {
+            using(var stream=System.IO.File.OpenRead(file)) {
+                var frames=new System.Windows.Media.Imaging.IconBitmapDecoder(stream,System.Windows.Media.Imaging.BitmapCreateOptions.None,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames;
+                Expect(frames.Count==10,"ten sizes");
+                foreach(var frame in frames) {
+                    int width=frame.PixelWidth,height=frame.PixelHeight,clear=0,top=height,bottom=-1;
+                    var pixels=new byte[width*height*4];
+                    new System.Windows.Media.Imaging.FormatConvertedBitmap(frame,System.Windows.Media.PixelFormats.Bgra32,null,0).CopyPixels(pixels,width*4,0);
+                    for(int i=0;i<width*height;i++) {
+                        int alpha=pixels[i*4+3];
+                        if(alpha==0) clear++;
+                        if(alpha<128) continue;
+                        top=Math.Min(top,i/width);bottom=i/width;
+                    }
+                    Expect(clear>width*height*0.4 && bottom-top+1>=height*0.8,"icon with "+width+" px");
+                }
             }
         }
     }

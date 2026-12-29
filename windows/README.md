@@ -1,10 +1,30 @@
 # Windows build
 
-Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The build needs the folder of the official Node.js ZIP: `npm run build:windows -- -NodeFolder <folder>`, see [Included Node.js](#included-nodejs). The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
+Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The build needs the folder of the official Node.js ZIP: `npm run build:windows -- -NodeFolder <folder>`, see [Included Node.js](#included-nodejs). The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and draws every window once without showing it. It does not start a helper or touch a pairing.
 
 The installed executable embeds the receiver and extracts the modules under the current user's local application data. It runs the Node.js in `Program Files\nodejs` if that is version 22 or later, otherwise the included one, see [Included Node.js](#included-nodejs). The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
-The Windows build exercises the notification click and tray buttons on the compiled app with hidden test dialogs. Each request owns its own entry until confirmation, cancellation or expiry. Test clicks only record which dialog would receive focus.
+The Windows build exercises the notification click, the tray buttons and all windows on the compiled app without showing them (`ApprovalTests.cs`, `FolderTests.cs`). Each request owns its own entry until confirmation, cancellation or expiry.
+
+The app puts the worker into a Windows job object that ends with the app (`Job.cs`). However the app ends, the worker and everything it started end too. Sign-in windows and the installer of an update are started by the app itself and stay outside. `JobTests.cs` kills a stand-in for the app and expects no process to be left.
+
+## Agents and folders
+
+| Direction | Message |
+| --- | --- |
+| to the app | `agents{items:[{tool, state, waiting, login:{exe, args}}]}` with `checking`, `missing`, `login`, `old`, `failed` or `ready`. An agent that is not in the list is not shown |
+| to the app | `ask{id, request, title, folder, pick, expires, claudeAvailable}`, `cancel{request}` |
+| to the app | `folders{claudeAvailable, items:[{id, title, folder, codex, claude}]}`, `claude` is `null`, `read` or `edit` |
+| to the app | `folderSaved{id, activate}`, or `saveError{id}` and `folderError{id}` |
+| to the app | `finishing{items:[{tool, title}]}` after `stop`, for as long as tasks are running |
+| to the worker | `agentsCheck{path}` |
+| to the worker | `allow{id, request, folder, codex, claude}`, `deny{id, request}`, `folderSave{id, codex, claude}` |
+
+`agentsCheck` is sent after connecting, on opening the menu and every three seconds while `AgentsDialog` is open. Its `path` comes from the settings of Windows, because a running app never learns about a PATH that changed. Sign-in runs in a console window of its own. The addresses of the guides are fixed in `Agents.cs`.
+
+`FolderDialog` handles a request and the change of a folder that is already allowed. One request is shown at a time, and closing it declines. After new content, clicks count only after a second. No button reacts to Enter. The window stays until the worker answers: `activate` asks for one more click in Pinbase, an error of a request ends it, and an error of a change keeps the choice. With both agents off, it asks once more before the approval ends. An agent that is missing or too old cannot be chosen, but one that was allowed before can be taken away. One that is not signed in is not suggested.
+
+After a new connection `AgentsDialog` opens once no request is waiting. The question about starting with Windows comes after all of these windows are closed.
 
 ## Project tools
 
@@ -119,9 +139,9 @@ Opening Admin starts a loopback-only forward for port 5100. The tray opens the d
 
 ## Windows icon
 
-Run `node brand/scripts/buildBrand.mjs --desktop` from the directory containing the brand, frontend and desktop repositories to regenerate the icon and the transparent tray-menu wordmark. The compiler embeds `windows/pinbase.ico` directly. Windows uses this resource for the executable, tray and dialogs. The 32-bit ICO uses a transparent background. The P fills about 89% of each frame’s height. Small frames (16, 20, 24, 32, 40 and 48 px) use the toolbar geometry and gradient for light and dark backgrounds. Large frames (64, 96, 128 and 256 px) use the full mark. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.
+Run `node brand/scripts/buildBrand.mjs --desktop` from the directory containing the brand, frontend and desktop repositories to regenerate the icon and the transparent tray-menu wordmark. The compiler embeds `windows/pinbase.ico` as the icon of the executable. Windows uses it for the tray and the dialogs as well. The 32-bit ICO uses a transparent background. The P fills about 89% of each frame’s height. Small frames (16, 20, 24, 32, 40 and 48 px) use the toolbar geometry and gradient for light and dark backgrounds. Large frames (64, 96, 128 and 256 px) use the full mark. Frames through 64 px use BGRA with an AND mask. Larger frames use PNG.
 
-The pairing dialog reads the embedded ICO frames directly. It displays the 40 px frame at 100% scaling and downsamples the next larger frame for intermediate sizes. The hidden build check verifies transparent backgrounds and mark height for the shell icon, all ten embedded sizes and intermediate sizes up to 160 px.
+The build checks verify transparent backgrounds and mark height for the shell icon and all ten sizes in the file.
 
 Check the built EXE in Explorer at small and large icon sizes. Firefox on Windows can show its generic executable symbol in the downloads list even when the file has a custom icon.
 
