@@ -106,7 +106,10 @@ namespace Pinbase {
 
                 // Orders for hooks. No window is shown while there is no tray icon.
                 var sent=new List<Dictionary<string,object>>();
-                type.GetField("write",Private).SetValue(app,(Action<string>)(line=>sent.Add(json.Deserialize<Dictionary<string,object>>(line))));
+                type.GetField("write",Private).SetValue(app,(Action<string>)(line=>{
+                    var message=json.Deserialize<Dictionary<string,object>>(line);
+                    if((string)message["action"]!="agentsCheck") sent.Add(message);
+                }));
                 var orders=(IList)Field(app,"orders");
                 Func<int,string> id=i=>(string)orders[i].GetType().GetField("Id").GetValue(orders[i]);
                 Func<int,bool> shown=i=>(bool)orders[i].GetType().GetField("Shown").GetValue(orders[i]);

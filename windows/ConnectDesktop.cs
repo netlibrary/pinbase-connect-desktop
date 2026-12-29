@@ -500,7 +500,7 @@ namespace Pinbase {
                 case "folderSaved":
                     var saved=Waiting(m);
                     if(saved!=null && !saved.Saved((bool)m["activate"])) Info(T("In Pinbase einmal „Aktivieren“ wählen. Danach kann es losgehen.",
-                        "Choose “Activate” once in Pinbase. After that, work can start."));
+                        "Choose “Enable” once in Pinbase. After that, work can start."));
                     break;
                 case "folderError": NotSaved(m,T("Der gewählte Ordner stimmt nicht überein.","Folder mismatch."));break;
                 case "saveError": NotSaved(m,T("Änderung nicht gespeichert. Prüfe die lokalen Rechte.",
@@ -592,7 +592,7 @@ namespace Pinbase {
             var wanted=prompts.FirstOrDefault(p=>p.Request==request && p.Waiting);
             if(wanted==null) {
                 Info(T("Diese Anfrage ist nicht mehr offen. Bei Bedarf in Pinbase erneut „Aktivieren“ wählen.",
-                       "This request is no longer pending. Choose “Activate” in Pinbase to request it again if needed."));
+                       "This request is no longer pending. Choose “Enable” in Pinbase to request it again if needed."));
                 return;
             }
             foreach(var other in prompts) if(other!=wanted) other.Put();
@@ -605,6 +605,8 @@ namespace Pinbase {
             claudeKnown=m.TryGetValue("claudeAvailable",out known) && (bool)known;
             prompts.Add(new FolderDialog(T,ProductIcon,agents,m,ClaudeAvailable,Send,PickFolder,OpenComputers,SyncPrompts));
             SyncPrompts();
+            // An agent can have come or gone since the last look.
+            CheckAgents();
             Info(T("Klicke hier, um die Ordnerfreigabe zu öffnen. Prüfe den Pfad und bestätige ihn im Fenster.",
                    "Click to open the folder approval. Check the path and confirm it in the window."),request);
         }

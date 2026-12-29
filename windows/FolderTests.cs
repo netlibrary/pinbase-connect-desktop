@@ -42,10 +42,11 @@ namespace Pinbase {
         internal static void Check(IDisposable app,object autostart) {
             var type=app.GetType();
             var sent=new List<Row>();
+            int checks=0;
             type.GetField("write",Any).SetValue(app,(Action<string>)(line=>{
                 var message=json.Deserialize<Row>(line);
                 if((string)message["action"]!="agentsCheck") sent.Add(message);
-                else Expect(((string)message["path"]).Length>0,"the worker gets the current PATH");
+                else { checks++;Expect(((string)message["path"]).Length>0,"the worker gets the current PATH"); }
             }));
             Action<object> send=m=>type.GetMethod("OnMessage",Any).Invoke(app,new object[]{json.Serialize(m)});
             Action<int> pump=ms=>{
@@ -109,7 +110,9 @@ namespace Pinbase {
             Func<object,string,ToggleButton> box=(d,name)=>(ToggleButton)Field(d,name);
             Action<string,bool,bool,long> request=(key,picks,claude,ms)=>send(new {type="ask",id="p-"+key,request=key,title="demo "+key,folder=@"C:\Test\"+key,pick=picks,claudeAvailable=claude,
                 expires=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+ms});
+            int looked=checks;
             request("a",false,true,60000);
+            Expect(checks==looked+1,"a request looks at the agents again");
             request("b",false,true,60000);
             var one=dialog();
             Expect(rows.Count==2 && (bool)Field(one,"Shown") && All(one).Contains(@"C:\Test\a") && Title(one).Contains("demo a"),"title and full path");
@@ -139,7 +142,7 @@ namespace Pinbase {
             Click(Buttons(two)[1]);
             Expect(sent.Count==2 && (bool)sent[1]["codex"] && (string)sent[1]["claude"]=="edit","both, and files may change");
             send(new {type="folderSaved",id="p-b",activate=true});
-            Expect((bool)Field(two,"Shown") && Either(Title(two),"In Pinbase einmal „Aktivieren“ wählen","Choose “Activate” once in Pinbase"),"one more step in Pinbase");
+            Expect((bool)Field(two,"Shown") && Either(Title(two),"In Pinbase einmal „Aktivieren“ wählen","Choose “Enable” once in Pinbase"),"one more step in Pinbase");
             send(new {type="cancel",request="b"});
             Expect((bool)Field(two,"Shown"),"and that stays to be read");
             ((Window)Field(two,"win")).Close();

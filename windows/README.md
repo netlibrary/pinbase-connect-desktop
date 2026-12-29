@@ -20,7 +20,7 @@ The app puts the worker into a Windows job object that ends with the app (`Job.c
 | to the worker | `agentsCheck{path}` |
 | to the worker | `allow{id, request, folder, codex, claude}`, `deny{id, request}`, `folderSave{id, codex, claude}` |
 
-`agentsCheck` is sent after connecting, on opening the menu and every three seconds while `AgentsDialog` is open. Its `path` comes from the settings of Windows, because a running app never learns about a PATH that changed. Sign-in runs in a console window of its own. The addresses of the guides are fixed in `Agents.cs`.
+`agentsCheck` is sent after connecting, with every request, on opening the menu and every three seconds while `AgentsDialog` is open. Its `path` comes from the settings of Windows, because a running app never learns about a PATH that changed. Sign-in runs in a console window of its own. The addresses of the guides are fixed in `Agents.cs`.
 
 `FolderDialog` handles a request and the change of a folder that is already allowed. One request is shown at a time, and closing it declines. After new content, clicks count only after a second. No button reacts to Enter. The window stays until the worker answers: `activate` asks for one more click in Pinbase, an error of a request ends it, and an error of a change keeps the choice. With both agents off, it asks once more before the approval ends. An agent that is missing or too old cannot be chosen, but one that was allowed before can be taken away. One that is not signed in is not suggested.
 
@@ -32,15 +32,17 @@ The paired worker receives time-limited requests through the regular device poll
 
 ## Agent access
 
-Without `PINBASE_MEMORY_KEY_CODEX`, `agent-access.mjs` creates an access for Codex in `%LOCALAPPDATA%\Pinbase\Connect Desktop\access`, encrypted for the Windows user and bound to the pairing. Heartbeats carry its SHA-256 only, and only after the file was read back. The server answers with `active`, `waiting`, `expired`, `locked` or `mismatch`. Codex runs only with `active`. Without an answer to this field, idle processes close and a running task finishes. The file is never deleted, only replaced after a new pairing.
+`agent-access.mjs` creates one access for both agents in `%LOCALAPPDATA%\Pinbase\Connect Desktop\access`, encrypted for the Windows user and bound to the pairing. Heartbeats carry its SHA-256 only, and only after the file was read back. The server answers with `active`, `waiting`, `expired`, `locked` or `mismatch`. Work starts only with `active`. Without an answer to this field, idle processes close and a running task finishes. The file is never deleted, only replaced after a new pairing.
 
 Codex gets the access through a variable with a random name for each start. It never appears in arguments or output, and commands of the agent see an empty value.
 
-With the variable set, the worker asks Pinbase itself before the first start and whenever Codex cannot reach it. Only HTTP 401 counts as an invalid key, and then no folder starts for 30 minutes.
+Claude Code always uses this access. It starts `access-helper.mjs`, which reads the encrypted file and prints the headers for `/mcp/desktop`, together with the grant of the one folder. The arguments only name the file.
+
+With `PINBASE_MEMORY_KEY_CODEX` set, only Codex uses that key, and `agentAccess` says so in `tools`. The worker asks Pinbase itself before the first start and whenever Codex cannot reach it. Only HTTP 401 counts as an invalid key, and then Codex starts in no folder for 30 minutes.
 
 ## Stopping a run
 
-The server names the delivery to stop. `process-tree.mjs` ends the process of exactly that delivery and everything it started, checked by process ID and start time. The end is reported once all of them are gone. Codex is asked to interrupt the turn first and has ten seconds. For Claude Code, running processes are noted next to the pairing in `<id>.runs`. The next start ends those whose Pinbase Desktop is gone. If Claude Code itself is gone by then, it ends the commands Claude Code started up to the last time it was seen running, noted every two seconds. Later ones are left alone, because Windows may have given the process ID to another program.
+The server names the delivery to stop. `process-tree.mjs` ends the process of exactly that delivery and everything it started, checked by process ID and start time. The end is reported once all of them are gone. Codex is asked to interrupt the turn first and has ten seconds. For Claude Code in the terminal, running processes are noted next to the pairing in `<id>.runs`. The next start ends those whose Pinbase Desktop is gone. If Claude Code itself is gone by then, it ends the commands Claude Code started up to the last time it was seen running, noted every two seconds. Later ones are left alone, because Windows may have given the process ID to another program.
 
 ## Hook lists
 

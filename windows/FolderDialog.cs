@@ -157,7 +157,7 @@ namespace Pinbase {
                 ButtonFor(T("Zurück","Back"),false,Dock.Left,()=>Turn("ask"));
                 ButtonFor(T("Freigabe beenden","Stop allowing"),true,Dock.Right,Submit);
             } else if(state=="activate") {
-                Head(Ui.Done,T("Gespeichert","Saved"),T("In Pinbase einmal „Aktivieren“ wählen","Choose “Activate” once in Pinbase"));
+                Head(Ui.Done,T("Gespeichert","Saved"),T("In Pinbase einmal „Aktivieren“ wählen","Choose “Enable” once in Pinbase"));
                 Path();
                 Add(T("Danach kann es in diesem Ordner losgehen.","After that, work can start in this folder."),16);
                 ButtonFor(T("Schließen","Close"),false,Dock.Left,win.Close);
@@ -165,7 +165,7 @@ namespace Pinbase {
             } else {
                 Head(Ui.Folder,T("Freigabe aus Pinbase","Request from Pinbase"),state=="ended"?T("Anfrage nicht mehr offen","Request no longer open"):T("Nicht freigegeben","Not allowed"));
                 Path();
-                Add((problem==null?"":problem+" ")+T("Wähle in Pinbase bei Bedarf erneut „Aktivieren“.","Choose “Activate” in Pinbase again if needed."),16);
+                Add((problem==null?"":problem+" ")+T("Wähle in Pinbase bei Bedarf erneut „Aktivieren“.","Choose “Enable” in Pinbase again if needed."),16);
                 ButtonFor(T("Schließen","Close"),false,Dock.Right,win.Close);
             }
             Update();
