@@ -4,6 +4,8 @@ export const site = 'https://pinbase.app'
 const api = 'https://api.pinbase.app'
 /** Where agents reach the memory of Pinbase */
 export const memoryUrl = api + '/mcp'
+/** The same for Claude Code in the Windows app, limited to one workspace */
+export const desktopUrl = memoryUrl + '/desktop'
 /** Heartbeat and tasks of this computer */
 export const computerUrl = memoryUrl + '/computer'
 /** Signals that a workspace should check for work */

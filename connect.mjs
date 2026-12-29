@@ -6,6 +6,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
+import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
 import { connectCodex, taskPrompt } from './codex-client.mjs'
 import { computerUrl, memoryUrl, serverName, taskTool, taskTools } from './pinbase.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
@@ -49,19 +50,59 @@ function findClaude() {
   throw Error('claude')
 }
 
+// The oldest version all arguments in claude-run.mjs were tried with
+const oldestClaude = [2, 1, 330]
+
+/** Runs a short command of Claude Code. Its output can name the account of the user and stays here. */
+const claudeSays = (claude, args) => new Promise(resolve => {
+  // In the home folder no project settings apply.
+  execFile(claude, args, { cwd: homedir(), windowsHide: true, timeout: 20_000 }, (error, out) =>
+    resolve({ code: error ? error.code : 0, out: String(out ?? '') }))
+})
+
+/** Whether Claude Code can work for the Windows app: "missing", "old", "login", "failed" or "ready". Every state counts for a minute. */
+export function claudeReadiness({ find = findClaude, say = claudeSays, now = Date.now } = {}) {
+  let known, pending
+  async function look(claude) {
+    const version = /^(\d+)\.(\d+)\.(\d+)/.exec((await say(claude, ['--version'])).out)?.slice(1).map(Number)
+    if (!version) return 'failed'
+    const at = version.findIndex((part, i) => part !== oldestClaude[i])
+    if (at >= 0 && version[at] < oldestClaude[at]) return 'old'
+    const { code } = await say(claude, ['auth', 'status'])
+    return code === 0 ? 'ready' : code === 1 ? 'login' : 'failed'
+  }
+  return {
+    /** While somebody watches the state, a shorter age makes it follow sooner. */
+    async check(age = 60_000) {
+      let claude
+      try { claude = find() } catch { return 'missing' }
+      if (known?.claude === claude && now() - known.at < (known.refused ? 60_000 : age)) return known.state
+      pending ??= look(claude).then(state => { known = { claude, state, at: now() } }).finally(() => { pending = undefined })
+      await pending
+      return known.state
+    },
+    /** A run could not sign in. Claude Code itself may still take an expired login for a valid one. */
+    refused() { try { known = { claude: find(), state: 'login', at: now(), refused: true } } catch {} }
+  }
+}
+export const claudeState = claudeReadiness()
+const claudeProblems = { missing: 'claude_missing', old: 'claude_old', login: 'claude_login', failed: 'claude' }
+
 // So heißt Pinbase in Claude Code nach der üblichen Einrichtung: als Connector aus claude.ai oder als eigener Eintrag.
 const usualServers = ['claude.ai Pinbase', 'pinbase', 'Pinbase', serverName]
 
-/** Namen der Server, die Claude Code in diesem Ordner unter der Adresse von Pinbase kennt. Leer, wenn sie sich nicht ermitteln lassen. */
-export function pinbaseServers(claude, cwd, { address = memoryUrl, signal } = {}) {
+/** Namen der Server unter der Adresse von Pinbase aus der Ausgabe von „claude mcp list“ */
+export const pinbaseNames = (list, address = memoryUrl) => list.split(/\r?\n/).flatMap(line => {
+  const at = line.indexOf(': ' + address)
+  return at > 0 && /^\/?(?:\?\S*)?(?: \(HTTP\))? - /.test(line.slice(at + 2 + address.length)) ? [line.slice(0, at)] : []
+})
+/** Namen, unter denen Claude Code Pinbase kennt. Leer, wenn sie sich nicht ermitteln lassen. */
+export function pinbaseServers(claude, cwd, { signal } = {}) {
   return new Promise(resolve => {
     // Die Liste kann Zugänge fremder Server enthalten. Sie bleibt im Speicher, weiter geht nur der Name.
-    execFile(claude, ['mcp', 'list'], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal }, (_error, out) => {
-      resolve(String(out ?? '').split(/\r?\n/).flatMap(line => {
-        const at = line.indexOf(': ' + address)
-        return at > 0 && /^\/?(?:\?\S*)?(?: \(HTTP\))? - /.test(line.slice(at + 2 + address.length)) ? [line.slice(0, at)] : []
-      }))
-    })
+    // Zum Prüfen startet Claude Code jeden Server, den es kennt. Die aus dem Projektordner gehören nicht dazu.
+    execFile(claude, [...userOnly, 'mcp', 'list'], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal },
+      (_error, out) => resolve(pinbaseNames(String(out ?? ''))))
   })
 }
 
@@ -81,15 +122,17 @@ const LONGEST_LINE = 16 * 1024 * 1024
 /**
  * Liest die Ausgabe von Claude Code mit. Behalten werden nur die letzte Antwort und die Namen abgelehnter Werkzeuge,
  * nie Befehle, Dateiinhalte oder andere Eingaben. Hat Claude in Pinbase geantwortet oder gefragt, entfällt die Antwort.
+ * login heißt, dass die Anmeldung bei Claude nicht mehr gilt.
  */
 export function readRun(stream) {
-  let rest = '', skip = false, answer, denied = [], replied = false
+  let rest = '', skip = false, answer, denied = [], replied = false, login = false
   const calls = new Set()
   const read = line => {
     let event
     try { event = JSON.parse(line) } catch { return }
     const content = Array.isArray(event?.message?.content) ? event.message.content : []
     if (event?.type === 'assistant') {
+      if (event.error === 'authentication_failed') login = true
       for (const c of content) {
         if (c?.type === 'tool_use' && taskCall.test(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
       }
@@ -115,7 +158,7 @@ export function readRun(stream) {
   })
   stream?.on('error', () => {})
   return {
-    get report() { return { denied, ...(answer && !replied ? { answer } : {}) } },
+    get report() { return { denied, ...(answer && !replied ? { answer } : {}), ...(login ? { login } : {}) } },
     /** Wartet auf den Rest der Ausgabe. Ein Programm, das der Lauf offen lässt, hält das Ende nicht auf. */
     async rest() {
       if (!stream.readableEnded && !stream.destroyed) {
@@ -129,10 +172,14 @@ export function readRun(stream) {
   }
 }
 
-/** runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten. */
-export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree,
+/**
+ * runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten.
+ * app is set by the Windows app: {mode, access, grant}. mode() returns what the user allows in this folder right now,
+ * "read" or "edit". For access and grant see desktopArguments.
+ */
+export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree, app, state = claudeState,
   servers = launch === spawn ? pinbaseServers : () => [] } = {}) {
-  let child, settled, run, current, halt, names, starting
+  let child, settled, run, current, halt, names, starting, mode
   const closing = new AbortController()
   const ended = []
   // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
@@ -147,7 +194,14 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
     get endedReport() { return ended[0]?.report },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
-    available() { try { return !!find() } catch { return false } },
+    /** Why it cannot start right now. Throws "claude_rules" if the rules of the project cannot be read. */
+    async problem() {
+      if (app) {
+        const problem = claudeProblems[await state.check()]
+        if (problem) return problem
+      } else try { find() } catch { return 'claude' }
+      await projectRules(cwd)
+    },
     /** Beendet nur den Lauf dieser Zustellversion, mit allem, was er gestartet hat. */
     stop(version) {
       if (!child || halt || !version || current !== version) return false
@@ -162,17 +216,22 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       if (sessions.get(input.id)?.version === input.version) throw new Error('duplicate')
       const session = input.reply ? (route ? route.threadId : sessions.get(input.id)?.session) : randomUUID()
       if (!session || child || starting) throw new Error('unavailable')
-      route?.remember(session)
       const executable = launch === spawn ? find() : 'claude'
-      if (!names?.length) {
-        starting = true
-        try { names = await servers(executable, cwd, {signal:closing.signal}) } finally { starting = false }
-        if (closing.signal.aborted) throw new Error('unavailable')
-      }
-      const args = ['-p', '--permission-mode', 'default', '--output-format', 'stream-json', '--verbose',
-        '--allowedTools', pinbaseTools(names.length ? names : usualServers).join(','),
+      let rules
+      starting = true
+      try {
+        if (!app && !names?.length) names = await servers(executable, cwd, {signal:closing.signal})
+        rules = await projectRules(cwd)
+      } finally { starting = false }
+      if (closing.signal.aborted) throw new Error('unavailable')
+      mode = app?.mode()
+      const args = ['-p', '--output-format', 'stream-json', '--verbose',
+        ...(app ? desktopArguments({...app, mode}, rules) : terminalArguments(rules)),
+        '--allowedTools', pinbaseTools(app ? [serverName] : names.length ? names : usualServers).join(','),
         input.reply ? '--resume' : '--session-id', session]
-      const started = born(() => launch(executable, args, {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']}))
+      route?.remember(session)
+      const started = born(() => launch(executable, args,
+        {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, ...claudeEnv}}))
       child = started.child
       const output = readRun(child.stdout)
       run = started.run
@@ -187,8 +246,9 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           const {report} = output
           // Heißt Pinbase inzwischen anders, fragt der nächste Lauf neu nach.
           if (report.denied.some(name => ownCall.test(name))) names = undefined
+          if (report.login) state.refused()
           if (input.delivery) ended.push({version:input.version, report,
-            failure:status ? 'AGENT' : report.denied.length ? 'APPROVAL' : 'UNCONFIRMED'})
+            failure:status ? 'AGENT' : report.denied.length ? deniedReason(mode, report.denied) : 'UNCONFIRMED'})
           if (status) console.error('Claude Code · check the task in Pinbase')
           settled?.()
         }
@@ -198,7 +258,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           else finished(status)
         })
         child.stdin.on('error', reject)
-        child.stdin.end(taskPrompt(input, session, cwd), error => {
+        child.stdin.end([taskPrompt(input, session, cwd), ...claudeNotes(mode)].join('\n'), error => {
           if (error) return reject(error)
           sessions.set(input.id, {session,version:input.version})
           resolve()

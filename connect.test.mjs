@@ -4,10 +4,9 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { windowsClaude, claudeClient, delivery, pairing, pinbaseServers, pinbaseTools, readRun, receive } from './connect.mjs'
+import { windowsClaude, claudeClient, delivery, pairing, pinbaseNames, pinbaseServers, pinbaseTools, readRun, receive } from './connect.mjs'
 import { processes } from './process-tree.mjs'
 import { taskPrompt } from './codex-client.mjs'
 
@@ -71,7 +70,7 @@ test('Claude Code bleibt im lokalen Ordner und setzt nur eigene Chats einmal for
   await client.dispatch(task)
   assert.equal(calls[0].cmd,'claude')
   assert.equal(calls[0].opts.cwd,'/work/demo')
-  assert.deepEqual(calls[0].args.slice(0,-3),['-p','--permission-mode','default','--output-format','stream-json','--verbose','--allowedTools'])
+  assert.deepEqual(calls[0].args.slice(0,-3),['-p','--output-format','stream-json','--verbose','--setting-sources','user','--permission-mode','default','--allowedTools'])
   // Ohne ermittelten Namen gelten die üblichen. Frei sind nur die zwei Werkzeuge, die ein Auftrag braucht.
   const free = calls[0].args.at(-3).split(',')
   assert.ok(free.includes('mcp__claude_ai_Pinbase__memory_task'))
@@ -100,16 +99,13 @@ test('Servernamen werden wie in Claude Code zu Werkzeugnamen', () => {
   for (const [name, id] of Object.entries(ids)) assert.deepEqual(pinbaseTools([name]), [`mcp__${id}__memory_session_start`, `mcp__${id}__memory_task`])
 })
 
-test('Pinbase wird an der Adresse erkannt, nicht am Namen', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'pinbase-liste-'))
-  t.after(() => rm(dir, {recursive:true, force:true}))
-  // Das Programm bekommt „mcp list“ als Argumente. Node führt damit die Datei „mcp“ im Ordner aus.
-  await writeFile(join(dir, 'mcp'), `console.log(${JSON.stringify(['Checking MCP server health…', '',
+test('Pinbase wird an der Adresse erkannt, nicht am Namen', async () => {
+  assert.deepEqual(pinbaseNames(['Checking MCP server health…', '',
     'claude.ai Pinbase: https://api.pinbase.app/mcp - √ Connected', 'mein: https://api.pinbase.app/mcp/ (HTTP) - ! Needs authentication',
     'pinbase: https://example.com/mcp (HTTP) - √ Connected', 'nah: https://api.pinbase.app/mcp/tools (HTTP) - √ Connected',
-    'fern: https://api.pinbase.app.example.com/mcp (HTTP) - √ Connected', 'umweg: node x.mjs https://api.pinbase.app/mcp - √ Connected'].join('\n'))})`)
-  assert.deepEqual(await pinbaseServers(process.execPath, dir), ['claude.ai Pinbase', 'mein'])
-  assert.deepEqual(await pinbaseServers(join(dir, 'fehlt'), dir), [])
+    'fern: https://api.pinbase.app.example.com/mcp (HTTP) - √ Connected', 'umweg: node x.mjs https://api.pinbase.app/mcp - √ Connected'].join('\r\n')),
+  ['claude.ai Pinbase', 'mein'])
+  assert.deepEqual(await pinbaseServers(join(tmpdir(), 'pinbase-fehlt'), tmpdir()), [])
 })
 
 test('aus der Ausgabe bleiben nur die letzte Antwort und die Namen abgelehnter Werkzeuge', async () => {

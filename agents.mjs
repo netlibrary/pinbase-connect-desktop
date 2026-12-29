@@ -12,7 +12,8 @@ export function within(promise, ms = 10_000) {
 function reason(error, agent) {
   if (['EACCES','EPERM','ENOENT','ENOTDIR'].includes(error?.code)) return 'folder'
   if (['folder','memory','workspace','approval','login','offline','claude','memory_conflict',
-    'codex_missing','codex_start','codex_timeout'].includes(error?.message)) {
+    'codex_missing','codex_start','codex_timeout',
+    'claude_missing','claude_login','claude_old','claude_rules'].includes(error?.message)) {
     return error.message
   }
   if (agent === 'codex' && error?.message === 'timeout') return 'codex_timeout'
@@ -87,7 +88,8 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     }
     const {client} = s
     if (!client.busy && !client.offline) {
-      if (client.available && !client.available()) return 'claude'
+      const problem = await client.problem?.()
+      if (problem) return problem
       if (client.signedIn && !await client.signedIn()) return slot.agent === 'codex' ? 'login' : 'claude'
       if (client.memoryReady && !await client.memoryReady()) return 'memory'
     }
