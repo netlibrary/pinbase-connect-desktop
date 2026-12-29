@@ -41,7 +41,7 @@ On restart and after brief interruptions, check the Pinbase icon in the system t
 
 **Can’t see the window?** In version 1.6.2 or later, click the Windows notification or select **Open folder approval** for your project from the Pinbase icon in the system tray. Check the path and confirm it in the window. Closing the window without allowing declines the request. On earlier versions, use **Alt + Tab** to find the window. If the two minutes have passed, select **Allow** again in Pinbase.
 
-**Stop** in the chat ends the current reply in version 1.9.2 and later, along with the commands the agent started. Changes already made remain. You can then continue in the same chat.
+**Stop** in the chat ends the current reply in version 1.9.2 and later, along with the commands the agent started. Whatever Claude Code starts always ends with the task, also in the background. Changes already made remain. You can then continue in the same chat.
 
 Both agents can work at the same time in different folders. In the same folder, one waits until the other has finished.
 
@@ -50,6 +50,8 @@ Both agents can work at the same time in different folders. In the same folder, 
 **If the connection stalls** – Reopen your browser from the desktop app. The browser uses a one-time return address on `127.0.0.1` on your PC. The window stays open until you confirm. If the PC is missing, verify your workspace in Pinbase Agents. Disconnect an existing PC only if you intend to replace its connection.
 
 ## Agent chat, terminal and server
+
+**Claude Code in the terminal:** Set Pinbase up in Claude Code for all projects. An entry for a single project does not count for tasks. If the terminal reports such an entry, run `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp`, open `claude` and sign in there under `/mcp`. With the connector from claude.ai you do not need this.
 
 For unattended Codex tasks, approve the selected folders during setup.
 

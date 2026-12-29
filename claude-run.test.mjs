@@ -29,9 +29,9 @@ const line = event => JSON.stringify(event) + '\n'
 /** Claude Code zum Anschauen: merkt sich jeden Start. end() beendet den Lauf mit den abgelehnten Werkzeugen. */
 function fake(folder, options) {
   const starts = []
-  const client = claudeClient(folder, (_cmd, args, {env}) => {
+  const client = claudeClient(folder, (cmd, args, {env}) => {
     const child = Object.assign(new EventEmitter(), {stdin:new PassThrough(), stdout:new PassThrough(), kill() {}})
-    starts.push({args, env, child, get prompt() { return this.text ??= String(child.stdin.read()) }})
+    starts.push({cmd, args, env, child, get prompt() { return this.text ??= String(child.stdin.read()) }})
     return child
   }, options)
   const end = async (denied = [], status = 0, events = '') => {
@@ -124,6 +124,15 @@ test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur be
   mode = undefined
   await assert.rejects(client.dispatch({...first, version:randomUUID(), reply:true}), /approval/)
   assert.deepEqual([starts.length, client.busy], [5, false])
+})
+
+test('in der Windows-App startet Claude Code über das Programm, das alles Gestartete mit beendet', async t => {
+  const app = {mode:() => 'edit', access:'a', grant:randomUUID()}
+  const [direct, held] = [app, {...app, starter:'C:\\Pin base\\app.exe'}].map(app => fake(project(t), {app}))
+  for (const {client} of [direct, held]) await client.dispatch(task())
+  assert.equal(direct.starts[0].cmd, 'claude')
+  assert.equal(held.starts[0].cmd, 'C:\\Pin base\\app.exe')
+  assert.deepEqual(held.starts[0].args.slice(0, -1), ['--run', 'claude', ...direct.starts[0].args.slice(0, -1)])
 })
 
 test('das Terminal behält die Rechte des Nutzers und bekommt dieselben Regeln', async t => {

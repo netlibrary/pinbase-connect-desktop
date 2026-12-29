@@ -14,11 +14,36 @@ namespace Pinbase {
             "require('fs').writeFileSync(folder+'/'+process.pid,'');setInterval(()=>{},1000);"+
             "if(depth>0)for(const detached of [false,true])spawn(process.execPath,[own,folder,String(depth-1)],{detached,stdio:'ignore',windowsHide:true}).unref()";
 
+        // Stands in for Claude Code: starts a command in the background whose parent is gone at once. Ends with 7 after a line.
+        const string Agent="const {spawnSync}=require('child_process');const fs=require('fs');const [,own,file,...rest]=process.argv;"+
+            "if(rest[0]==='late'){fs.writeFileSync(file,String(process.pid));setInterval(()=>{},1000)}"+
+            "else if(rest[0]==='shell')require('child_process').spawn(process.execPath,[own,file,'late'],{detached:true,stdio:'ignore',windowsHide:true}).unref();"+
+            "else{spawnSync(process.execPath,[own,file,'shell'],{windowsHide:true});"+
+            "process.stdin.once('data',d=>{process.stdout.write(JSON.stringify([rest,String(d).trim()]));process.exitCode=7;process.stdin.destroy()})}";
+        static void Starter(string app,string node,string folder,bool kill) {
+            string script=Path.Combine(folder,"agent ü.cjs"),file=Path.Combine(folder,"late"+kill);
+            File.WriteAllText(script,Agent);
+            using(var run=Process.Start(new ProcessStartInfo(app,"--run \""+node+"\" \""+script+"\" \""+file+"\" \"a b\" \"{\\\"c\\\":1}\" ü") {UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardInput=true,RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8})) {
+                try {
+                    for(int i=0;i<300 && !(File.Exists(file) && new FileInfo(file).Length>0);i++) System.Threading.Thread.Sleep(50);
+                    using(var late=Process.GetProcessById(int.Parse(File.ReadAllText(file)))) {
+                        if(late.HasExited || run.HasExited) throw new Exception("the command runs in the background");
+                        if(kill) run.Kill(); else run.StandardInput.WriteLine("hello");
+                        if(!late.WaitForExit(5000)) { late.Kill(); throw new Exception("a command outlived its run"); }
+                    }
+                    string said=run.StandardOutput.ReadToEnd();
+                    if(!run.WaitForExit(5000)) throw new Exception("the run ends");
+                    if(!kill && (run.ExitCode!=7 || said!="[[\"a b\",\"{\\\"c\\\":1}\",\"ü\"],\"hello\"]")) throw new Exception("arguments, streams and exit code: "+run.ExitCode+" "+said);
+                } finally { if(!run.HasExited) run.Kill(); }
+            }
+        }
+
         // Runs in a process of its own: takes the place of the app.
         internal static void Shell(string[] args) {
             var job=Activator.CreateInstance(Assembly.LoadFrom(args[0]).GetType("Pinbase.Job",true),true);
             using(var worker=Process.Start(new ProcessStartInfo(args[1],"\""+args[2]+"\" \""+args[3]+"\" 2") {UseShellExecute=false,CreateNoWindow=true})) {
-                job.GetType().GetMethod("Add",Any).Invoke(job,new object[]{worker});
+                job.GetType().GetMethod("Add",Any).Invoke(job,new object[]{worker.Handle});
                 System.Threading.Thread.Sleep(60000);
                 GC.KeepAlive(job);
             }
@@ -39,6 +64,7 @@ namespace Pinbase {
                     } finally { shell.Kill(); }
                 }
                 foreach(var process in family) if(!process.WaitForExit(5000)) throw new Exception("a process outlived the app");
+                foreach(bool kill in new[]{true,false}) Starter(app,node,folder,kill);
             } finally {
                 foreach(var process in family) {
                     if(!process.HasExited) process.Kill();
@@ -46,7 +72,7 @@ namespace Pinbase {
                 }
                 Directory.Delete(folder,true);
             }
-            Console.WriteLine("A killed app leaves no process behind.");
+            Console.WriteLine("A killed app leaves no process behind, and neither does a run.");
         }
     }
 }

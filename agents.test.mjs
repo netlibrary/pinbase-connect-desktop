@@ -144,7 +144,7 @@ test('das Lebenszeichen nennt beide Agenten, und jede Störung gehört zu ihrem'
   const beats = [], asks = [], started = [], tickets = []
   const channel = {needsTicket:grants => { tickets.push(grants); return false }}
   let enabled = [a, b, c]
-  const desktop = {declined:() => [], sync:() => {}, retain:ids => { desktop.kept = ids }, stopping:false}
+  const desktop = {declined:() => [], sync:() => {}, retain:places => { desktop.kept = places.map(p => p.id) }, stopping:false}
   const device = receiver(config, async p => { started.push([p.agent, p.id, p.grant]); if (p.agent === 'claude' && p.id === b.id) throw Error('claude_login'); return agent() }, async (_, options) => {
     const data = JSON.parse(options.body)
     if (data.device) { beats.push(data); return Response.json({enabled, desktop:'windows'}) }
@@ -206,6 +206,28 @@ test('das Ende eines Laufs erreicht Pinbase auch, während der andere im Ordner 
   const [report] = io.asks
   assert.deepEqual([report.busy, report.hold, report.failed, report.failure], [false, true, version, 'AGENT'])
   assert.equal(io.agents[a.grant].endedVersion, undefined)
+})
+
+test('das Ende eines Laufs kommt auch an, wenn der Agent danach nicht bereit ist', async () => {
+  const code = (problem = 'claude_rules') => { throw Error(problem) }
+  for (const [name, broken] of [['problem', {problem:async () => code()}], ['signedIn', {signedIn:async () => false}]]) {
+    const a = place('a')
+    const io = setup([a])
+    io.tasks[a.grant] = order(a)
+    await io.device.poll('test')
+    const [version] = io.agents[a.grant].started
+    Object.assign(io.agents[a.grant], broken)
+    io.agents[a.grant].finish('AGENT')
+    io.tasks[a.grant] = order(a)
+    io.asks.length = 0
+    // Ein Ende, das nicht ankam, geht noch einmal hinaus.
+    io.answer = () => { io.answer = undefined; throw Error('offline') }
+    for (let i = 0; i < 4; i++) await io.device.poll('test')
+    assert.deepEqual(io.asks.map(r => [r.failed, r.failure, r.busy]), Array(2).fill([version, 'AGENT', true]), name)
+    // Die Störung bleibt sichtbar, und Neues bleibt liegen.
+    assert.equal(io.heartbeats.at(-1).diagnostics[a.id], name === 'problem' ? 'claude_rules' : 'login')
+    assert.deepEqual([io.agents[a.grant].started.length, io.device.unfinished], [1, false])
+  }
 })
 
 test('Entziehen am PC, Deaktivieren und Trennen beenden den Lauf sofort und nur diesen', async () => {

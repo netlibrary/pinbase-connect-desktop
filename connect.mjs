@@ -1,13 +1,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { hostname, homedir } from 'node:os'
-import { delimiter, isAbsolute, join, win32 } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path'
 import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
 import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
-import { connectCodex, taskPrompt } from './codex-client.mjs'
+import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
 import { computerUrl, memoryUrl, serverName, taskTool, taskTools } from './pinbase.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
 
@@ -107,14 +107,30 @@ export const pinbaseNames = (list, address = memoryUrl) => list.split(/\r?\n/).f
   const at = line.indexOf(': ' + address)
   return at > 0 && /^\/?(?:\?\S*)?(?: \(HTTP\))? - /.test(line.slice(at + 2 + address.length)) ? [line.slice(0, at)] : []
 })
-/** Namen, unter denen Claude Code Pinbase kennt. Leer, wenn sie sich nicht ermitteln lassen. */
+/** Namen, unter denen Claude Code Pinbase kennt. undefined, wenn sie sich nicht ermitteln lassen. */
 export function pinbaseServers(claude, cwd, { signal } = {}) {
   return new Promise(resolve => {
     // Die Liste kann Zugänge fremder Server enthalten. Sie bleibt im Speicher, weiter geht nur der Name.
     // Zum Prüfen startet Claude Code jeden Server, den es kennt. Die aus dem Projektordner gehören nicht dazu.
     execFile(claude, [...userOnly, 'mcp', 'list'], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal },
-      (_error, out) => resolve(pinbaseNames(String(out ?? ''))))
+      (error, out) => {
+        const names = pinbaseNames(String(out ?? ''))
+        resolve(error && !names.length ? undefined : names)
+      })
   })
+}
+
+/** Whether Claude Code has an entry for Pinbase that belongs to this project alone. Tasks cannot use it. */
+export async function projectEntry(folder, dir = process.env.CLAUDE_CONFIG_DIR || homedir()) {
+  try {
+    const projects = Object.entries(JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8')).projects)
+    // Inside a repository the entry is filed under its root.
+    for (let at = folder, below; at !== below; below = at, at = dirname(at)) {
+      const servers = projects.find(([path]) => sameFolder(path, at))?.[1]?.mcpServers ?? {}
+      if (Object.values(servers).some(s => String(s?.url).replace(/\/?(?:\?.*)?$/, '') === memoryUrl)) return true
+    }
+  } catch { /* Without a readable file nothing is known. */ }
+  return false
 }
 
 /** Nur diese beiden Werkzeuge braucht ein Auftrag für Pinbase. Alles andere bleibt bei den Regeln des Nutzers. */
@@ -185,17 +201,30 @@ export function readRun(stream) {
 
 /**
  * runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten.
- * app is set by the Windows app: {mode, access, grant}. mode() returns what the user allows in this folder right now,
- * "read" or "edit". For access and grant see desktopArguments.
+ * app is set by the Windows app: {mode, access, grant, starter}. mode() returns what the user allows in this folder right
+ * now, "read" or "edit". For access and grant see desktopArguments. starter is a program that ends everything Claude Code
+ * has started together with it, see windows/Job.cs.
  */
 export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree, app, state = claudeState,
-  servers = launch === spawn ? pinbaseServers : () => [] } = {}) {
-  let child, settled, run, current, halt, names, starting, mode
+  servers = launch === spawn ? pinbaseServers : () => [], entry = launch === spawn ? projectEntry : () => false, now = Date.now } = {}) {
+  let child, settled, run, current, halt, names, starting, mode, lookedUp = -Infinity, told = false
   const closing = new AbortController()
   const ended = []
   // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
   const end = () => halt ??= stop(run).catch(() => {}).then(() => { child?.kill() })
   const sessions = new Map()
+  async function lookUp(executable) {
+    names = await servers(executable, cwd, {signal:closing.signal})
+    lookedUp = now()
+  }
+  // Certain only if Claude Code has named its servers. An access it does not list may still work.
+  async function withoutPinbase() {
+    if (!names || names.length || !await entry(cwd)) return false
+    if (!told) console.error('Claude Code · Pinbase is set up for this project only. Tasks need it for all projects:\n' +
+      '  claude mcp add --transport http --scope user pinbase ' + memoryUrl + '\nThen open claude, enter /mcp and sign in.')
+    told = true
+    return true
+  }
   return {
     get receiving() { return [...sessions.keys()].slice(-40) },
     get busy() { return !!child || !!starting },
@@ -210,7 +239,12 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       if (app) {
         const problem = claudeProblems[await state.check()]
         if (problem) return problem
-      } else try { find() } catch { return 'claude' }
+      } else {
+        let executable
+        try { executable = find() } catch { return 'claude' }
+        if (!names?.length && now() - lookedUp >= 60_000 && await entry(cwd)) await lookUp(executable)
+        if (await withoutPinbase()) return 'memory'
+      }
       await projectRules(cwd)
     },
     /** Beendet nur den Lauf dieser Zustellversion, mit allem, was er gestartet hat. */
@@ -233,17 +267,20 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       let rules
       starting = true
       try {
-        if (!app && !names?.length) names = await servers(executable, cwd, {signal:closing.signal})
+        if (!app && !names?.length) {
+          await lookUp(executable)
+          if (await withoutPinbase()) throw new Error('memory')
+        }
         rules = await projectRules(cwd)
       } finally { starting = false }
       if (closing.signal.aborted) throw new Error('unavailable')
       mode = app?.mode()
       const args = ['-p', '--output-format', 'stream-json', '--verbose',
         ...(app ? desktopArguments({...app, mode}, rules) : terminalArguments(rules)),
-        '--allowedTools', pinbaseTools(app ? [serverName] : names.length ? names : usualServers).join(','),
+        '--allowedTools', pinbaseTools(app ? [serverName] : names?.length ? names : usualServers).join(','),
         input.reply ? '--resume' : '--session-id', session]
       route?.remember(session)
-      const started = born(() => launch(executable, args,
+      const started = born(() => launch(app?.starter ?? executable, app?.starter ? ['--run', executable, ...args] : args,
         {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, ...claudeEnv}}))
       child = started.child
       const output = readRun(child.stdout)

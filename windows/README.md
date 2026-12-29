@@ -8,6 +8,8 @@ The Windows build exercises the notification click, the tray buttons and all win
 
 The app puts the worker into a Windows job object that ends with the app (`Job.cs`). However the app ends, the worker and everything it started end too. Sign-in windows and the installer of an update are started by the app itself and stay outside. `JobTests.cs` kills a stand-in for the app and expects no process to be left.
 
+Claude Code runs in a job object of its own inside that one. The worker starts it as `Pinbase Agent Connector.exe --run <program> <arguments>`. This process passes the streams and the exit code through and holds the job. Once it ends, everything Claude Code started ends, also what no longer has a living parent.
+
 ## Agents and folders
 
 | Direction | Message |

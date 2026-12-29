@@ -71,7 +71,7 @@ namespace Pinbase {
             SetStatus(false, T("Verbindung wird geprüft …","Checking connection…"));
             SetAdmin("hidden",null);
             SetAgents(new Agent[0]);
-            SetFolders(0);
+            ShowPart("Folders",false);
         }
         TElement Get<TElement>(string name) where TElement : FrameworkElement {
             return (TElement)window.FindName(name);
@@ -131,14 +131,20 @@ namespace Pinbase {
                 ShowPart(name,true);
             }
         }
+        // Without a connection nobody knows the folders yet.
         public void SetFolders(int count) {
+            ShowPart("Folders",true);
             Fill("Folders",T("Ordner","Folders"),count>0 ? HooksDialog.Text(count.ToString(),13,"#54637B") : null,count>0 ? count.ToString() : null);
         }
         // Quitting waits for running tasks. Nothing can be changed in the meantime.
         public void Finish() {
             foreach(string name in new[]{"Codex","Claude","Folders","Hooks","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
+            // An update that is not ready yet no longer comes.
+            if(!restarts) ShowPart("UpdateGroup",false);
         }
         string finishing;
+        // The app comes back with an update once nothing runs any more.
+        bool restarts;
         // What the worker still waits for: the agent and the title of its folder
         public void SetFinishing(System.Collections.IEnumerable items) {
             var names=items.Cast<Dictionary<string,object>>().Select(item=>{
@@ -147,9 +153,8 @@ namespace Pinbase {
                 return item.TryGetValue("title",out title) && !string.IsNullOrEmpty(title as string) ? string.Format(T("{0} in „{1}“","{0} in “{1}”"),tool,title) : tool;
             }).Distinct().ToList();
             finishing=names.Count==0 ? null : Agents.And(T,names)+(names.Count==1 ? T(" fertig ist"," finishes") : T(" fertig sind"," finish"));
-            bool update=Shown("UpdateGroup") && !Get<Button>("Update").IsEnabled;
-            if(update) SetUpdate("","waiting");
-            ShowPart("Finishing",finishing!=null && !update);
+            if(restarts) SetUpdate("","waiting");
+            ShowPart("Finishing",finishing!=null && !restarts);
             Get<TextBlock>("Finishing").Text=string.Format(T("Wird beendet, sobald {0}.","Quits when {0}."),finishing);
         }
         static Brush ColorOf(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
@@ -190,7 +195,8 @@ namespace Pinbase {
         public void Hide() { window.Hide(); }
         public void SetUpdate(string version, string state) {
             ShowPart("UpdateGroup",version!=null);
-            Get<Button>("Quit").IsEnabled=state!="waiting";
+            restarts=state=="waiting";
+            Get<Button>("Quit").IsEnabled=!restarts;
             if(version==null) return;
             bool failed=state=="failed", loading=state=="loading", waiting=state=="waiting";
             var hint=Get<TextBlock>("UpdateHint");
@@ -274,6 +280,7 @@ namespace Pinbase {
             SetHooks(true,delegate {});
             if(!Shown("Hooks")) return false;
             SetHooks(null,null);
+            if(Shown("Folders")) return false;
             SetAutostart(true);
             if(Get<Button>("Autostart").CommandParameter==null) return false;
             SetAutostart(false);

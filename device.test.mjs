@@ -458,7 +458,7 @@ function withAccess({state = 'active', read = async () => ({key, hash:'f'.repeat
       return Response.json({enabled:io.enabled, ...(io.state ? {agentAccess:io.state} : {})})
     }
     io.reports.push(data)
-    return Response.json({task:io.task})
+    return Response.json({task:data.busy ? null : io.task})
   }, windowsApp({access:{read}}), io.live = {})
   return Object.assign(io, {device})
 }
@@ -548,15 +548,12 @@ test('fehlt der Zugang in der Antwort, schließt der ruhende Prozess und der arb
   Object.assign(client, {busy:false, endedVersion:version, endedFailure:'UNCONFIRMED'})
   io.task = {id:randomUUID(), version:randomUUID(), projectId:a.projectId, roleId:null, free:true, reply:false}
   await io.device.pull('test', new Set([io.enabled[0].grant]))
-  assert.deepEqual([io.closed, io.reports.length], [1, 2])
+  // Pinbase erfährt sofort vom Ende und seinem Grund. Der nächste Auftrag bleibt liegen, bis der Zugang wieder gilt.
+  const told = () => io.reports.map(r => [r.busy, r.failed, r.failure]).slice(2)
+  assert.deepEqual([io.closed, told()], [1, [[true, version, 'UNCONFIRMED']]])
   await io.device.poll('test')
   assert.deepEqual(io.heartbeats.at(-1).diagnostics, {[a.id]:'approval'})
-  // Sobald der Zugang wieder gilt, erfährt Pinbase vom Ende und seinem Grund.
-  Object.assign(client, {endedVersion:undefined, endedFailure:undefined})
-  io.task = null
-  io.state = 'active'
-  await io.device.poll('test')
-  assert.deepEqual([io.reports.at(-1).failed, io.reports.at(-1).failure], [version, 'UNCONFIRMED'])
+  assert.equal(told().length, 1)
 })
 
 test('stürzt Codex ab, bleibt der Grund bis zur nächsten Meldung erhalten', async () => {

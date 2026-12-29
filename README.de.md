@@ -44,7 +44,7 @@ Beim Neustart und nach kurzen Unterbrechungen siehst du den Status am Pinbase-Sy
 
 **Fenster nicht sichtbar?** Klicke ab Version 1.6.2 auf die Windows-Meldung oder wähle beim Pinbase-Symbol im Infobereich **Ordnerfreigabe öffnen** für dein Projekt. Prüfe den Pfad im Fenster und bestätige ihn dort. Schließt du das Fenster ohne Freigabe, gilt die Anfrage als abgelehnt. Bei älteren Versionen findest du das Fenster über **Alt + Tab**. Nach Ablauf der zwei Minuten kannst du in Pinbase erneut **Freigeben** wählen.
 
-**Stoppen** im Chat beendet ab Version 1.9.2 die laufende Antwort samt den Befehlen, die der Agent gestartet hat. Schon gemachte Änderungen bleiben. Danach kannst du im selben Chat weiterschreiben.
+**Stoppen** im Chat beendet ab Version 1.9.2 die laufende Antwort samt den Befehlen, die der Agent gestartet hat. Was Claude Code startet, endet immer mit dem Auftrag, auch im Hintergrund. Schon gemachte Änderungen bleiben. Danach kannst du im selben Chat weiterschreiben.
 
 In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner wartet einer, bis der andere fertig ist.
 
@@ -53,6 +53,8 @@ In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner w
 **Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Pinbase Agents, prüfe dort den bestätigten Arbeitsort. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
 
 ## Agentenchat, Terminal und Server
+
+**Claude Code im Terminal:** Richte Pinbase in Claude Code für alle Projekte ein. Ein Eintrag nur für ein Projekt gilt bei Aufträgen nicht. Meldet das Terminal so einen Eintrag, führe `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp` aus, öffne `claude` und melde dich dort unter `/mcp` an. Mit dem Connector aus claude.ai ist das nicht nötig.
 
 Für unbeaufsichtigte Codex-Aufträge muss die lokale Freigabe bei der Einrichtung bestätigt sein.
 

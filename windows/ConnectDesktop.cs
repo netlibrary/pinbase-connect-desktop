@@ -116,6 +116,10 @@ namespace Pinbase {
 
         [STAThread]
         static int Main(string[] args) {
+            // The worker starts Claude Code this way.
+            if(args.Length>1 && args[0]==Starter.Argument) {
+                try { return Starter.Run(Environment.CommandLine); } catch { return 1; }
+            }
             var exe = Assembly.GetExecutingAssembly();
             // The installer calls this when the app is removed, not for an update.
             if(args.Length==1 && args[0]==Autostart.Forget) {
@@ -228,7 +232,7 @@ namespace Pinbase {
                 else { ShowAutostart(); menu.Toggle(); if(menu.Visible) { CheckUpdate(); CheckAgents(); } }
             };
             tray.Visible=true;
-            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs "+T("de","en")) {
+            worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs "+T("de","en")+" \""+Application.ExecutablePath+"\"") {
                 WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                 RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
             };
@@ -255,7 +259,7 @@ namespace Pinbase {
             job=new Job();
             worker.Start();
             // Before the worker can have started anything itself
-            job.Add(worker);
+            job.Add(worker.Handle);
             write=line=> {
                 if(worker.HasExited) return;
                 try { worker.StandardInput.WriteLine(line);worker.StandardInput.Flush(); } catch(IOException) {}

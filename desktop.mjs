@@ -45,6 +45,7 @@ const anyAllowed = config => config.taskApprovals.length>0 || Object.keys(config
 
 export function localDecisions(config, save, notify, now=Date.now, verify=verifyLocal) {
   config.claude ??= {}
+  config.grants ??= {}
   const denied = new Set()
   const pending = new Map()
   const titles = new Map()
@@ -81,15 +82,19 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
     if (claudeAvailable===false) claude = codex ? config.claude[id] ?? null : null
     return {codex,claude}
   }
-  function persist(id,places,{codex,claude}) {
+  function persist(id,places,{codex,claude},grant=config.grants[id]) {
     const taskApprovals = [...config.taskApprovals.filter(other=>other!==id), ...(codex ? [id] : [])]
     const modes = {...config.claude}
     delete modes[id]
     if (claude) modes[id] = claude
-    save({...config, places, taskApprovals, claude:modes})
+    const grants = {...config.grants}
+    delete grants[id]
+    if (grant && (codex || claude)) grants[id] = grant
+    save({...config, places, taskApprovals, claude:modes, grants})
     config.places.splice(0,config.places.length,...places)
     config.taskApprovals=taskApprovals
     config.claude=modes
+    config.grants=grants
     unsaved = false
     decisionVersion++
     display()
@@ -135,12 +140,23 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
         ask.decision = {...next,folder}
       }
     },
-    /** Pinbase lists these folders. Any other was turned off there. If it comes back, it needs a new yes on this computer. */
-    retain(ids) {
-      const gone = config.places.filter(({id})=>!ids.includes(id) && (config.taskApprovals.includes(id) || config.claude[id])).map(p=>p.id)
+    /**
+     * Pinbase lists these folders as {id, grant}. Any other was turned off there, and one with another grant was turned off
+     * and on again. Both need a new yes on this computer.
+     */
+    retain(listed) {
+      const current = new Map(listed.map(p=>[p.id,p.grant]))
+      const approved = config.places.map(p=>p.id).filter(id=>config.taskApprovals.includes(id) || config.claude[id])
+      const gone = approved.filter(id=>!current.has(id) || config.grants[id] && config.grants[id]!==current.get(id))
+      // A file of an older version names no grant. The first one counts.
+      for (const id of approved) if (!config.grants[id] && current.has(id)) {
+        config.grants = {...config.grants,[id]:current.get(id)}
+        unsaved = true
+      }
       if (gone.length) {
         config.taskApprovals = config.taskApprovals.filter(id=>!gone.includes(id))
         config.claude = Object.fromEntries(Object.entries(config.claude).filter(([id])=>!gone.includes(id)))
+        config.grants = Object.fromEntries(Object.entries(config.grants).filter(([id])=>!gone.includes(id)))
         unsaved = true
         display()
       }
@@ -180,7 +196,7 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
             verify(folder)
             const places = [...config.places]
             if (prior.pick) places.push({id:slot.id,projectId:slot.projectId,folder})
-            persist(slot.id,places,prior.decision)
+            persist(slot.id,places,prior.decision,slot.grant)
             saved.add(slot.id)
           } catch {
             denied.add(slot.request)
@@ -208,6 +224,7 @@ export function syncedSetup(remote,previous) {
     ).map(p=>p.id)
     config.taskApprovals=same.filter(id=>previous.taskApprovals?.includes(id))
     config.claude=Object.fromEntries(same.filter(id=>previous.claude?.[id]).map(id=>[id,previous.claude[id]]))
+    if(previous.grants) config.grants=Object.fromEntries(same.filter(id=>previous.grants[id]).map(id=>[id,previous.grants[id]]))
   }
   return config
 }
@@ -354,6 +371,7 @@ async function main() {
     desktop.hooks=hookView(config,join(root,'hooks.json'),token,notify,{kept,lang:process.argv[2]==='de'?'de':'en'})
     await desktop.hooks.load()
     desktop.admin=admin
+    desktop.starter=process.argv[3]
     desktop.wait=wait
     desktop.wake=()=>wake?.()
     desktop.display()

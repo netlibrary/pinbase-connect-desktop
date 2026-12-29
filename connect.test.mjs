@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { windowsClaude, claudeClient, delivery, pairing, pinbaseNames, pinbaseServers, pinbaseTools, readRun, receive } from './connect.mjs'
+import { windowsClaude, claudeClient, delivery, pairing, pinbaseNames, pinbaseServers, pinbaseTools, projectEntry, readRun, receive } from './connect.mjs'
 import { processes } from './process-tree.mjs'
 import { taskPrompt } from './codex-client.mjs'
 
@@ -105,7 +106,45 @@ test('Pinbase wird an der Adresse erkannt, nicht am Namen', async () => {
     'pinbase: https://example.com/mcp (HTTP) - √ Connected', 'nah: https://api.pinbase.app/mcp/tools (HTTP) - √ Connected',
     'fern: https://api.pinbase.app.example.com/mcp (HTTP) - √ Connected', 'umweg: node x.mjs https://api.pinbase.app/mcp - √ Connected'].join('\r\n')),
   ['claude.ai Pinbase', 'mein'])
-  assert.deepEqual(await pinbaseServers(join(tmpdir(), 'pinbase-fehlt'), tmpdir()), [])
+  assert.deepEqual(await pinbaseServers(join(tmpdir(), 'pinbase-fehlt'), tmpdir()), undefined)
+})
+
+test('ein Eintrag nur für das Projekt wird genannt, bevor ein Auftrag vergeblich läuft', async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pinbase-eintrag-'))), folder = join(dir, 'Repo ä', 'unter')
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const save = (path, url) => writeFileSync(join(dir, '.claude.json'), JSON.stringify({projects:{[join(dir, 'x')]:{}, [path.replaceAll('\\', '/')]:{mcpServers:{lokal:{command:'x'}, mein:{type:'http', url}}}}}))
+  assert.equal(await projectEntry(folder, dir), false)
+  const address = 'https://api.pinbase.app/mcp'
+  for (const [path, url, found] of [[folder, address, true], [join(dir, 'Repo ä'), address + '/', true], [join(dir, 'Repo'), address, false], [folder, address + '/tools', false]]) {
+    save(path, url)
+    assert.equal(await projectEntry(folder, dir), found, path + ' ' + url)
+  }
+  t.mock.method(console, 'error', () => {})
+  // Nur eine gelesene Liste ohne Pinbase zählt. Ist sie nicht lesbar oder gibt es keinen solchen Eintrag, startet der Auftrag.
+  for (const [listed, own, problem] of [[[], true, 'memory'], [undefined, true], [[], false], [['pinbase'], true]]) {
+    let starts = 0, looks = 0, time = 0, list = listed
+    const client = claudeClient(dir, () => {
+      starts++
+      return Object.assign(new EventEmitter(), {stdin:new PassThrough()})
+    }, {find:() => 'claude', servers:async () => { looks++; return list }, entry:async () => own, now:() => time})
+    assert.equal(await client.problem(), problem)
+    if (!problem) {
+      await client.dispatch(task)
+      assert.equal(starts, 1)
+      continue
+    }
+    assert.equal(await client.problem(), problem)
+    assert.equal(looks, 1)
+    await assert.rejects(client.dispatch(task), /^Error: memory$/)
+    assert.deepEqual([starts, client.busy], [0, false])
+    // Nach der Einrichtung für alle Projekte geht es von selbst weiter.
+    list = ['pinbase']
+    time = 60_000
+    assert.equal(await client.problem(), undefined)
+    await client.dispatch(task)
+    assert.equal(starts, 1)
+  }
+  assert.equal(console.error.mock.callCount(), 1)
 })
 
 test('aus der Ausgabe bleiben nur die letzte Antwort und die Namen abgelehnter Werkzeuge', async () => {

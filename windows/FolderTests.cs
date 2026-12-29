@@ -64,6 +64,7 @@ namespace Pinbase {
 
             // After connecting: what is there, one sign-in, then the first folder. Every other question waits.
             Expect(((StackPanel)menu.FindName("AgentGroup")).Visibility!=Visibility.Visible,"no agent before the first check");
+            Expect(row("Folders").Visibility!=Visibility.Visible,"no folders before Pinbase has named them");
             agents("ready","login");
             Expect(AutomationProperties.GetName(row("Codex")).StartsWith("Codex: ") && row("Claude").Visibility==Visibility.Visible,"the menu names the state");
             send(new {type="online",notice="paired"});
@@ -280,7 +281,10 @@ namespace Pinbase {
             Expect(Field(app,"autostartQuestion")!=null,"then it comes");
             ((IDisposable)Field(app,"autostartQuestion")).Dispose();
 
-            // Quitting names what it waits for and takes no more answers.
+            // Quitting names what it waits for and takes no more answers. An update that still loads does not come any more.
+            Action<string,string> update=(version,state)=>Field(app,"menu").GetType().GetMethod("SetUpdate",Any).Invoke(Field(app,"menu"),new object[]{version,state});
+            var offer=(StackPanel)menu.FindName("UpdateGroup");
+            update("9.9.9","loading");
             request("j",false,true,60000);
             sent.Clear();
             Click(row("Quit"));
@@ -288,11 +292,14 @@ namespace Pinbase {
             var waits=(TextBlock)menu.FindName("Finishing");
             Expect(waits.Visibility!=Visibility.Visible,"nothing to wait for yet");
             send(new {type="finishing",items=new[]{new {tool="codex",title="demo"}}});
-            Expect(waits.Visibility==Visibility.Visible && Either(waits.Text,"Wird beendet, sobald Codex in „demo“ fertig ist.","Quits when Codex in “demo” finishes."),"names the agent and the folder");
+            Expect(offer.Visibility!=Visibility.Visible && waits.Visibility==Visibility.Visible && Either(waits.Text,"Wird beendet, sobald Codex in „demo“ fertig ist.","Quits when Codex in “demo” finishes."),"names the agent and the folder");
             send(new {type="finishing",items=new[]{new {tool="codex"},new {tool="claude"}}});
             Expect(Either(waits.Text,"Wird beendet, sobald Codex und Claude Code fertig sind.","Quits when Codex and Claude Code finish."),"names both");
             send(new {type="finishing",items=new object[0]});
             Expect(waits.Visibility!=Visibility.Visible,"done");
+            update("9.9.9","waiting");
+            send(new {type="finishing",items=new[]{new {tool="codex",title="demo"}}});
+            Expect(offer.Visibility==Visibility.Visible && waits.Visibility!=Visibility.Visible && Either(((TextBlock)menu.FindName("UpdateHint")).Text,"Neustart, sobald Codex in „demo“ fertig ist.","Restarting when Codex in “demo” finishes."),"an update that is ready restarts the app");
             request("k",false,true,60000);
             Expect(((IList)Field(app,"prompts")).Count==0,"no question while quitting");
 

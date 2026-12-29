@@ -96,12 +96,12 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     return s.client === client ? undefined : null
   }
 
-  /** Reports to Pinbase and takes a task if the folder is free. False if Pinbase refused. */
-  async function ask(s, token) {
+  /** Reports to Pinbase and takes a task if the agent is ready and the folder is free. False if Pinbase refused. */
+  async function ask(s, token, ready) {
     const peers = peersOf(s)
     // A result can still go out after its process is gone.
     const client = s.client ?? {busy:true}
-    const idle = !client.busy && !client.offline
+    const idle = ready && !client.busy && !client.offline
     if (idle && !stopping()) {
       // Whoever worked here last lets the others ask first.
       await within(Promise.all(peers.filter(q => !q.problem && (q.turn - s.turn || q.nr - s.nr) < 0).map(q => q.asked)))
@@ -116,7 +116,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     }
     // A server that does not know hold would hand out a task. It only sees an agent at work.
     local.hold = waits && holds()
-    local.occupied = stopping() || (waits && !holds())
+    local.occupied = !ready || stopping() || (waits && !holds())
     s.held = waits
     const first = s.asking = idle && !waits && !stopping()
     const asked = () => { s.asking = false; s.release() }
@@ -135,10 +135,12 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
 
   async function check(s, token) {
     let problem
+    try { problem = stopping() ? undefined : await prepare(s) } catch (error) { problem = reason(error, s.slot.agent) }
+    // Whatever keeps an agent from new work, the end of its last run still goes out.
+    const ready = problem === undefined
     try {
-      problem = stopping() ? undefined : await prepare(s)
-      if (problem === undefined && owns(s) && (s.client || s.interrupted) && !await ask(s, token)) problem = 'access'
-    } catch (error) { problem = reason(error, s.slot.agent) }
+      if (owns(s) && (ready ? s.client || s.interrupted : unreported(s)) && !await ask(s, token, ready) && ready) problem = 'access'
+    } catch (error) { if (ready) problem = reason(error, s.slot.agent) }
     s.problem = owns(s) && problem || undefined
     if (s.problem) onProblem?.(s.problem)
   }

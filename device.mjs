@@ -35,6 +35,11 @@ export function validate(config) {
       !Object.entries(config.claude).every(([id, mode]) => config.places.some(p => p.id === id) && ['read', 'edit'].includes(mode)))) {
     throw Error('claude')
   }
+  // The grant of each folder the user has confirmed on this computer
+  if (config.grants !== undefined && (!config.grants || typeof config.grants !== 'object' || Array.isArray(config.grants) ||
+      !Object.entries(config.grants).every(([id, grant]) => config.places.some(p => p.id === id) && uuid(grant)))) {
+    throw Error('grants')
+  }
   return config
 }
 
@@ -162,7 +167,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   async function start(slot) {
     const {folder} = slot
     if (slot.agent === 'claude') return claudeClient(folder, undefined, tool === 'claude' ? {runs:live.runs}
-      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id]}})
+      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id], starter:desktop.starter}})
     const projectId = config.taskApprovals?.includes(slot.id) ? slot.projectId : undefined
     return readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
   }
@@ -236,7 +241,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
       if (reads) accessState = !credential ? 'store' : ['active','waiting','expired','locked','mismatch'].includes(agentAccess) ? agentAccess : 'unknown'
       if (enabled.length) twoAgents = knowsClaude(enabled)
       const match = p => enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
-      desktop?.retain?.(places.filter(match).map(p => p.id))
+      desktop?.retain?.(places.flatMap(p => match(p) ?? []))
       // While the app is quitting, only running work still counts.
       if (!desktop?.stopping) {
         desktop?.admin?.authorize(protocol==='windows' && adminMenu===true)

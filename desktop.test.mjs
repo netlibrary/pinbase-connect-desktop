@@ -518,7 +518,7 @@ function shared() {
   const told=type=>events.filter(e=>e.type===type)
   // What a heartbeat does with a valid answer
   const answer=(enabled,expired=()=>false)=>{
-    desktop.retain(enabled.map(s=>s.id))
+    desktop.retain(enabled)
     desktop.reported(expired)
     desktop.sync(enabled,[])
   }
@@ -578,15 +578,38 @@ test('A folder turned off in Pinbase loses both approvals here, even if the file
   const desktop=localDecisions(config,data=>{if(broken)throw Error('denied');file=structuredClone(data)},e=>events.push(e),Date.now,()=>{})
   config.taskApprovals=[local.id,other.id]
   config.claude={[local.id]:'edit',[other.id]:'read'}
-  desktop.retain([other.id])
+  const listed=[{id:other.id,grant:randomUUID()}]
+  desktop.retain(listed)
   assert.deepEqual([config.taskApprovals,config.claude,file],[[other.id],{[other.id]:'read'},undefined])
   assert.deepEqual(events.at(-1).items.map(i=>i.id),[other.id])
   broken=false
-  desktop.retain([other.id])
-  assert.deepEqual([file.taskApprovals,file.claude],[[other.id],{[other.id]:'read'}])
+  desktop.retain(listed)
+  assert.deepEqual([file.taskApprovals,file.claude,file.grants],[[other.id],{[other.id]:'read'},{[other.id]:listed[0].grant}])
   file=undefined
-  desktop.retain([other.id])
+  desktop.retain(listed)
   assert.equal(file,undefined)
+})
+
+test('A folder turned off and on again in Pinbase asks again, even if no heartbeat saw it missing',()=>{
+  const {config,slot,second,both,told,answer,change,decision,desktop,state,writes}=shared()
+  const {id}=slot, quiet=s=>({...s,request:undefined})
+  answer(both(slot))
+  desktop.handle(decision(slot,'allow',{codex:true,claude:'edit'}))
+  answer(both(slot))
+  assert.deepEqual(writes.at(-1).grants,{[id]:slot.grant})
+  // Changing the rights here keeps the grant, and so does a restart.
+  change(slot,true,'read')
+  answer(both(quiet(slot)))
+  const remote={anchor:config.anchor,tool:'codex',places:config.places}
+  assert.deepEqual(syncedSetup(remote,writes.at(-1)).grants,{[id]:slot.grant})
+  assert.deepEqual([state(),told('ask').length],[[[id],{[id]:'read'}],1])
+  const again={...slot,grant:randomUUID(),claude:randomUUID(),request:randomUUID()}
+  answer([again])
+  assert.deepEqual([state(),told('ask').length,writes.at(-1).grants],[[[],{}],2,{}])
+  desktop.handle(decision(again))
+  answer([again])
+  assert.deepEqual([state(),writes.at(-1).grants],[[[id],{}],{[id]:again.grant}])
+  assert.throws(()=>saveSetup('unused',{...writes.at(-1),grants:{[second.id]:'x'}}),/grants/)
 })
 
 test('An older Pinbase hides Claude Code and leaves its approvals alone until the folder is ended',()=>{
