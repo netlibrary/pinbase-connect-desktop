@@ -13,7 +13,7 @@ import { runBook } from './process-tree.mjs'
 
 import { chatBook, claudeChats, taskChannel } from './task-channel.mjs'
 
-const desktopVersion = '1.10.0'
+const desktopVersion = '1.10.1'
 const variableName = 'PINBASE_MEMORY_KEY_CODEX'
 // Eine leere Variable zählt nicht. Steht etwas darin, hat sie Vorrang vor dem Zugang von Pinbase Desktop.
 const memoryVariable = () => process.env[variableName]?.trim() ? process.env[variableName] : null
