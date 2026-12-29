@@ -22,7 +22,7 @@ namespace Pinbase {
         public bool Visible { get { return window.IsVisible; } }
         public int GrantCount { get { return grants.Items.Count; } }
 
-        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action connect, Action quit, Action update) {
+        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action connect, Action quit, Action update, Action autostart) {
             T = translate;
             request = send;
             var assembly = Assembly.GetExecutingAssembly();
@@ -52,6 +52,8 @@ namespace Pinbase {
                 grants.IsOpen = true;
             });
             Bind("Hooks","",delegate {window.Hide(); if(openHooks!=null)openHooks();});
+            Bind("Autostart","",autostart);
+            SetAutostart(false);
             Bind("OpenAdmin",T("Pinbase Admin öffnen","Open Pinbase Admin"),StartAdmin);
             Bind("Retry",T("Erneut versuchen","Try again"),StartAdmin);
             Bind("Disconnect","",delegate { request("adminClose"); });
@@ -142,6 +144,12 @@ namespace Pinbase {
             ShowPart("Hooks",open!=null);
             Get<Button>("Hooks").Content=shown==null ? T("Aufbewahrte Hooks","Kept hooks") : shown==true ? T("Hooks anzeigen: an","Show hooks: on") : T("Hooks anzeigen: aus","Show hooks: off");
         }
+        // null: Windows does not tell, for example because of a policy.
+        public void SetAutostart(bool? on) {
+            ShowPart("Autostart",on!=null);
+            Get<Button>("Autostart").Content=on==true ? T("Mit Windows starten: an","Start with Windows: on") : T("Mit Windows starten: aus","Start with Windows: off");
+        }
+        public void Hide() { window.Hide(); }
         public void SetUpdate(string version, string state) {
             ShowPart("UpdateGroup",version!=null);
             Get<Button>("Quit").IsEnabled=state!="waiting";
@@ -228,6 +236,10 @@ namespace Pinbase {
             SetHooks(true,delegate {});
             if(!Shown("Hooks")) return false;
             SetHooks(null,null);
+            string off=(string)Get<Button>("Autostart").Content;
+            SetAutostart(true);
+            if((string)Get<Button>("Autostart").Content==off) return false;
+            SetAutostart(false);
             return !Shown("AdminGroup") && !Visible;
         }
         bool Shown(string name) { return Get<FrameworkElement>(name).Visibility==Visibility.Visible; }

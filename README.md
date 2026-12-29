@@ -21,17 +21,19 @@ Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses lo
 
 ## Before you begin
 
-- Install Node.js 22 or newer and sign in to Codex or Claude Code as the user who will run the agent. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Pinbase Desktop after installing Codex. The Windows app does not require any changes to PATH.
+- Sign in to Codex or Claude Code as the user who will run the agent. Pinbase Desktop for Windows brings Node.js along. For the terminal, install Node.js 22 or newer. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Pinbase Desktop after installing Codex. The Windows app does not require any changes to PATH.
 - On Windows, Pinbase Desktop 1.9.2 and later set up Codex's access to Pinbase themselves once you enable a folder. You no longer need the variable `PINBASE_MEMORY_KEY_CODEX` there. If it is set, it still applies and takes precedence.
 - Connect the CLI to Pinbase Agents using **Agents → Agent access**. Start a session in the project folder on the target machine and confirm the workspace in Pinbase Agents.
 - Use only machines and folders you trust. Tasks may edit files under the CLI's existing permissions. The CLI can access resources outside the working folder if its permissions allow this.
 
 ## Windows with Codex
 
-1. Download [Pinbase Desktop for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) and confirm the installation for your Windows account. The app opens automatically. Use the Start menu to open it again. It requires 64-bit Windows 10 or 11 and Node.js 22 or later in its default installation folder.
+1. Download [Pinbase Desktop for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) and confirm the installation for your Windows account. The app opens automatically. Use the Start menu to open it again. It requires 64-bit Windows 10 or 11.
 2. Click **Connect to Pinbase**. Sign in if needed and check the PC name before you select **Confirm connection** in your browser. Only confirm connections you started on this PC. The app loads your projects. It automatically detects a valid saved connection in the same Windows account.
 3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then confirm the path on your PC within two minutes. Expand a project to see more folders.
 4. When the folder shows **Ready**, you can send an optional real test task. The readiness check uses no AI credits.
+
+After the first connection the app asks whether it should start with Windows. You can change this at any time in the menu under **Start with Windows**.
 
 **Windows notifications in version 1.6.3 and later**
 You'll get a confirmation when you pair a new computer. On restart and after brief interruptions, check the Pinbase icon in the system tray for the connection status. If you have approved folders and Pinbase remains unreachable for at least five minutes, the connector warns you once per outage and keeps trying to reconnect. Pending folder requests take priority.
@@ -135,7 +137,7 @@ Open the Pinbase icon in the system tray. Your installed version appears next to
 
 **Running 1.8.1 or earlier?** If the download keeps failing from the menu, install the update once from [Downloads](https://pinbase.app/en/downloads). For 1.6.0 and earlier, use this method directly. Wait for active tasks to finish, choose **Quit** in the system tray and run the installer in the same Windows account. Your connection and folder approvals stay in place.
 
-To remove the app, first delete the hooks you created in Pinbase, and turn on or bring back other hooks that you still need. Then disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Desktop** under **Apps** in Windows Settings. This removes the application and Start menu shortcut. Local connection data is stored separately.
+To remove the app, first delete the hooks you created in Pinbase, and turn on or bring back other hooks that you still need. Then disconnect the computer in Pinbase Agents, quit the app and uninstall **Pinbase Desktop** under **Apps** in Windows Settings. This removes the application, its Node.js, the Start menu shortcut and the start with Windows. Local connection data is stored separately.
 
 ### Terminal and service
 

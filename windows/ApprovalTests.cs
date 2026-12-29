@@ -25,8 +25,12 @@ namespace Pinbase {
             var type=Assembly.LoadFrom(args[0]).GetType("Pinbase.ConnectDesktop",true);
             Forms.Form focused=null;
             Action<Forms.Form> focus=form=>focused=form;
-            using(var app=(IDisposable)Activator.CreateInstance(type,Private,null,new object[]{focus},null)) {
-                var json=new JavaScriptSerializer();
+            var json=new JavaScriptSerializer();
+            Func<object,IDisposable> create=start=>(IDisposable)Activator.CreateInstance(type,Private,null,new object[]{focus,start},null);
+            AutostartTests.Check(type.Assembly,create,(target,m)=>type.GetMethod("OnMessage",Private).Invoke(target,new object[]{json.Serialize(m)}));
+            AutostartTests.CheckNode(type,args[1]);
+            using(var registry=new TestRegistry())
+            using(var app=create(AutostartTests.Create(type.Assembly,registry.Root))) {
                 Action<object> send=m=>type.GetMethod("OnMessage",Private).Invoke(app,new object[]{json.Serialize(m)});
                 var tray=(Forms.NotifyIcon)Field(app,"tray");
                 Action click=()=>typeof(Forms.NotifyIcon).GetMethod("OnBalloonTipClicked",Private).Invoke(tray,null);

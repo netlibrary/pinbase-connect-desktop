@@ -26,6 +26,11 @@ namespace Pinbase {
         readonly Control ui = new Control();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly TrayMenu menu;
+        readonly Autostart autostart;
+        AutostartDialog autostartQuestion;
+        // Started by Windows: the welcome window waits until the user clicks the icon.
+        bool quiet;
+        string held;
         McpDialog setup;
         HooksDialog hooks;
         // Open orders for hooks, oldest first. One dialog is shown at a time.
@@ -101,12 +106,19 @@ namespace Pinbase {
         static readonly Icon ProductIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         static readonly Color Blue = Color.FromArgb(43,98,230);
 
+        static Autostart OwnAutostart() { return new Autostart(Microsoft.Win32.Registry.CurrentUser,Application.ExecutablePath); }
+
         [STAThread]
         static int Main(string[] args) {
             var exe = Assembly.GetExecutingAssembly();
+            // The installer calls this when the app is removed, not for an update.
+            if(args.Length==1 && args[0]==Autostart.Forget) {
+                try { OwnAutostart().Clear(); return 0; } catch { return 1; }
+            }
+            bool byWindows=args.Length==1 && args[0]==Autostart.Argument;
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
-                using(var test=new ConnectDesktop(FocusApproval)) {
+                using(var test=new ConnectDesktop(FocusApproval,OwnAutostart())) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
@@ -114,6 +126,7 @@ namespace Pinbase {
                     }
                     using(var sample=new HooksDialog(T,ProductIcon,(show,accept)=>{},(name,id)=>{})) if(!sample.Check()) return 13;
                     using(var sample=new HookDialog("order",T,ProductIcon,(name,hash)=>{},delegate{})) if(!sample.Check()) return 14;
+                    using(var sample=new AutostartDialog(T,ProductIcon,on=>{})) if(!sample.Check()) return 15;
                     test.OnMessage("{\"type\":\"grants\",\"items\":[{\"id\":\"a\",\"folder\":\"C:\\\\Test\"}]}");
                     if(test.menu.GrantCount!=1) return 3;
                     using(var welcome=test.Welcome()) {
@@ -139,10 +152,11 @@ namespace Pinbase {
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
             using (var mutex = new Mutex(true, @"Local\Pinbase.ConnectDesktop",out first)) {
+                if (!first && byWindows) return 0;
                 if (!first) { MessageBox.Show(T("Pinbase Desktop läuft bereits im Infobereich.","Pinbase Desktop is running in the system tray."), Product); return 0; }
                 try {
                     do {
-                        using (var app = new ConnectDesktop(true)) {
+                        using (var app = new ConnectDesktop(byWindows)) {
                             Application.Run(app);
                             if(app.pendingUpdate!=null) {
                                 using(var update=app.pendingUpdate) {
@@ -158,25 +172,36 @@ namespace Pinbase {
                         }
                     } while(true);
                     return 0;
+                } catch(OperationCanceledException) {
+                    return 1;
                 } catch {
-                    MessageBox.Show(T("Pinbase Desktop konnte nicht starten. Prüfe, ob Node.js ab Version 22 installiert ist.",
-                                      "Pinbase Desktop could not start. Check that Node.js 22 or later is installed."),Product);
+                    MessageBox.Show(T("Pinbase Desktop konnte nicht starten. Installiere es neu. Verbindung und Freigaben bleiben erhalten.",
+                                      "Pinbase Desktop could not start. Install it again. Your connection and approvals are kept."),Product);
                     return 1;
                 }
             }
         }
 
+        // Hooks and project tools name this path in the files of Claude Code and Codex. An installed Node.js comes
+        // first: only an administrator can change it. The included one keeps its path over every update.
+        static string FindNode(params string[] paths) {
+            return paths.FirstOrDefault(path=>File.Exists(path) && FileVersionInfo.GetVersionInfo(path).FileMajorPart>=22);
+        }
         static string Node() {
-            string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
-            if (!File.Exists(path) || FileVersionInfo.GetVersionInfo(path).FileMajorPart<22) {
-                if (MessageBox.Show(T("Installiere Node.js ab Version 22. Downloadseite öffnen?", "Install Node.js 22 or later. Open the download page?"),Product,MessageBoxButtons.YesNo)==DialogResult.Yes)
-                    Process.Start("https://nodejs.org/");
-                throw new InvalidOperationException();
+            string path=FindNode(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pinbase","Node","node.exe"));
+            if(path==null) {
+                if(MessageBox.Show(T("Pinbase Desktop ist nicht vollständig. Installiere es neu. Verbindung und Freigaben bleiben erhalten.\n\nDownloadseite öffnen?",
+                    "Pinbase Desktop is incomplete. Install it again. Your connection and approvals are kept.\n\nOpen the download page?"),Product,MessageBoxButtons.YesNo)==DialogResult.Yes)
+                    Process.Start(T("https://pinbase.app/downloads","https://pinbase.app/en/downloads"));
+                throw new OperationCanceledException();
             }
             return path;
         }
 
-        ConnectDesktop(Action<Form> focus) {
+        ConnectDesktop(Action<Form> focus,Autostart start) {
+            autostart=start;
             ui.CreateControl();
             focusApproval=focus;
             tray.Icon=ProductIcon;
@@ -186,9 +211,10 @@ namespace Pinbase {
                 if(approvalNotice!=null) OpenApproval(approvalNotice);
             };
             menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),
-                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop,ApplyUpdate);
+                ()=>Process.Start("https://pinbase.app/app/memory/systems/computers"),Stop,ApplyUpdate,ToggleAutostart);
         }
-        ConnectDesktop(bool start) : this(FocusApproval) {
+        ConnectDesktop(bool byWindows) : this(FocusApproval,OwnAutostart()) {
+            quiet=byWindows;
             string node=Node();
             string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
             Directory.CreateDirectory(folder);
@@ -198,8 +224,9 @@ namespace Pinbase {
             }
             tray.Text=Product;
             tray.MouseClick+=(s,e)=> {
-                if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
-                else { menu.Toggle(); if(menu.Visible) CheckUpdate(); }
+                if(e.Button==MouseButtons.Left && held!=null) ShowWelcome(held);
+                else if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
+                else { ShowAutostart(); menu.Toggle(); if(menu.Visible) CheckUpdate(); }
             };
             tray.Visible=true;
             worker.StartInfo=new ProcessStartInfo(node,"desktop.mjs "+T("de","en")) {
@@ -304,6 +331,40 @@ namespace Pinbase {
             if(!menu.Visible) Info(message);
         }
 
+        void ShowAutostart() {
+            try { menu.SetAutostart(autostart.On); } catch { menu.SetAutostart(null); }
+        }
+        void SwitchAutostart(bool on) {
+            try { autostart.Set(on); }
+            catch { MessageBox.Show(T("Änderung nicht gespeichert. Prüfe die lokalen Rechte.","Change not saved. Check local permissions."),Product); }
+            ShowAutostart();
+        }
+        void ToggleAutostart() {
+            bool blocked=false,on=false;
+            try { blocked=autostart.Blocked;on=autostart.On; } catch {}
+            if(!blocked) { SwitchAutostart(!on); return; }
+            menu.Hide();
+            if(MessageBox.Show(T("In Windows ist der automatische Start von Pinbase Desktop ausgeschaltet. Du kannst ihn nur dort wieder einschalten.\n\nWindows-Einstellungen öffnen?",
+                "Windows has automatic start turned off for Pinbase Desktop. You can only turn it on again there.\n\nOpen Windows Settings?"),Product,MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
+            // Windows lists the entry only if there is one.
+            SwitchAutostart(true);
+            try { Process.Start("ms-settings:startupapps"); } catch {}
+        }
+        // Once per Windows user, after the connection stands. A folder approval or a hook goes first.
+        void AskAutostart() {
+            if(autostartQuestion!=null || prompts.Count>0 || orders.Count>0 || setup!=null) return;
+            try {
+                if(!autostart.Open) return;
+                // Noted before the question, so that a failure cannot bring it back at every start.
+                autostart.Asked();
+            } catch { return; }
+            autostartQuestion=new AutostartDialog(T,ProductIcon,on=>{
+                autostartQuestion=null;
+                if(on) SwitchAutostart(true);
+            });
+            if(tray.Visible) autostartQuestion.Open();
+        }
+
         bool reload;
         void Post(Action callback) {
             if(!ui.IsDisposed && ui.IsHandleCreated) ui.BeginInvoke(callback);
@@ -326,6 +387,7 @@ namespace Pinbase {
         }
         protected override void ExitThreadCore() {
             EndSetup();
+            if(autostartQuestion!=null) autostartQuestion.Dispose();
             if(hooks!=null) hooks.Dispose();
             foreach(var order in orders) order.Dispose();
             orders.Clear();
@@ -353,7 +415,11 @@ namespace Pinbase {
             var m=json.Deserialize<Dictionary<string,object>>(line);
             string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
-                case "welcome": case "retry": case "expired": ShowWelcome((string)m["type"]);break;
+                case "welcome": case "retry": case "expired":
+                    if(!quiet) { ShowWelcome((string)m["type"]); break; }
+                    held=(string)m["type"];
+                    menu.SetStatus(false,T("Nicht verbunden","Not connected"));
+                    break;
                 case "browser":
                     string link=(string)m["url"];
                     if(!link.StartsWith("https://pinbase.app/app/connect#desktop/",StringComparison.Ordinal)) break;
@@ -364,7 +430,9 @@ namespace Pinbase {
                     if(notice=="paired") Info(T("Rechner verbunden. Freigaben verwaltest du hier im Infobereich.",
                                               "Computer connected. Manage folder approvals here in the system tray."));
                     menu.SetStatus(true,"Online");
+                    quiet=false;held=null;
                     if(pairing!=null) pairing.Close();
+                    AskAutostart();
                     break;
                 case "offline":
                     menu.SetStatus(false,"Offline");
@@ -515,6 +583,7 @@ namespace Pinbase {
             return f;
         }
         void ShowWelcome(string state) {
+            quiet=false;held=null;
             if(pairing==null) {pairing=Welcome();pairing.Show();}
             UpdateWelcome(state);
             pairing.Activate();

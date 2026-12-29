@@ -1,6 +1,13 @@
-param([switch]$Unsigned)
+# -NodeFolder  Folder of the official Node.js ZIP for the installer, checked against windows\node.json
+# -WithoutNode Small installer without Node.js, which versions up to 1.9.2 can load as an update
+# -TrialNodeExe and -TrialNodeSha256 build with any node.exe, only for trying it out
+param([switch]$Unsigned,[string]$NodeFolder,[switch]$WithoutNode,[string]$TrialNodeExe,[string]$TrialNodeSha256)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'sign.ps1')
+. (Join-Path $PSScriptRoot 'node.ps1')
+$trial=[bool]$TrialNodeExe
+if($trial -and !$Unsigned){throw 'A trial build with another node.exe is never signed. Use -Unsigned'}
+if(@($WithoutNode,$NodeFolder,$trial | Where-Object {$_}).Count -gt 1){throw 'Choose one of -NodeFolder, -WithoutNode and -TrialNodeExe'}
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $null=New-Item -ItemType Directory -Force 'dist'
@@ -10,6 +17,10 @@ if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a stable version'}
 if(-not (Select-String -Quiet -SimpleMatch "const desktopVersion = '$version'" -Path device.mjs)){throw 'Device version does not match package.json'}
 $wix=$env:WIX_BIN
 if(!$wix -or !(Test-Path -LiteralPath (Join-Path $wix 'candle.exe'))){throw 'Set WIX_BIN to the WiX 3.14.1 binaries directory'}
+# The list of finished files is written last. An older one must not vouch for this build.
+if(Test-Path 'dist\SHA256SUMS'){Remove-Item 'dist\SHA256SUMS'}
+$nodeVersion=''
+if(!$WithoutNode){$nodeVersion=Copy-PinbaseNode $NodeFolder $TrialNodeExe $TrialNodeSha256 (Join-Path $PWD 'dist\node')}
 $null=New-Item -ItemType Directory -Force 'dist\app'
 $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
@@ -18,17 +29,17 @@ $resources = $files | ForEach-Object { "/resource:$_,$_" }
 $resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
-& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\ConnectorUpdate.cs
+& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\Autostart.cs windows\ConnectorUpdate.cs
 if ($LASTEXITCODE) {throw 'Compilation failed'}
 if($Unsigned){Write-Warning 'Building without a signature. Smart App Control blocks these files.'}
 if(!$Unsigned){Set-PinbaseSignature $app}
 $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
-& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs
+& $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs windows\AutostartTests.cs
 if($LASTEXITCODE){throw 'Approval test compilation failed'}
-& .\dist\ApprovalTests.exe $app
+& .\dist\ApprovalTests.exe $app $(if($WithoutNode){(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source}else{Join-Path $PWD "dist\node\node.exe"})
 if($LASTEXITCODE){throw 'Approval checks failed'}
-& (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dVersion=$version" -out dist\Connector.wixobj windows\Connector.wxs
+& (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dVersion=$version" "-dNode=$(if($WithoutNode){'no'}else{'yes'})" "-dNodeVersion=$nodeVersion" -out dist\Connector.wixobj windows\Connector.wxs
 if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
 # ICE91 flags per-user paths in machine-wide packages. This package is per-user only.
 & (Join-Path $wix 'light.exe') -nologo -sice:ICE91 -out dist\Connector.msi dist\Connector.wixobj
@@ -43,6 +54,7 @@ if ($result.ExitCode -ne 0) {throw 'Setup check failed'}
 if($LASTEXITCODE){throw 'Update test compilation failed'}
 & .\dist\UpdateTests.exe $exe
 if($LASTEXITCODE){throw 'Update checks failed'}
+if($WithoutNode -and (Get-Item $exe).Length -gt 16MB){throw 'Versions up to 1.9.2 load at most 16 MB'}
 $zip=Join-Path $PWD "dist\pinbase-connect-desktop-$version.zip"
 $include=$files+@('LICENSE','package.json','README.md','README.de.md','pinbase-codex.mjs','pinbase-connect-desktop.service')
 Add-Type -AssemblyName System.IO.Compression
@@ -61,6 +73,7 @@ try {
 if ($LASTEXITCODE) {throw 'npm pack failed'}
 if(!$Unsigned){foreach($file in @($app,(Join-Path $PWD 'dist\Connector.msi'),$exe)) { Assert-PinbaseSignature $file }}
 $artifacts=@($exe,$zip,(Join-Path $PWD "dist\pinbase-connect-desktop-$version.tgz"))
+if($trial){'Trial build. Do not publish.';return}
 $artifacts | ForEach-Object {
   $sha=[Security.Cryptography.SHA256]::Create()
   try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($_))).Replace('-','').ToLowerInvariant()+'  '+(Split-Path -Leaf $_) }

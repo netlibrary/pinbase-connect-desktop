@@ -4,7 +4,9 @@
            Version="$(var.Version)" Manufacturer="Pinbase"
            UpgradeCode="09B5418C-A3CD-4E01-97A6-38FFE350E477">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64"/>
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Pinbase Desktop is already installed."/>
+    <!-- The former version goes after the new files are in place. A node.exe of the same version is not touched then,
+         so chats that run it do not hold up the update, and its path never goes missing. Every component keeps its ID. -->
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer Pinbase Desktop is already installed."/>
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="Connector.ico" SourceFile="windows\pinbase.ico"/>
     <Property Id="ARPPRODUCTICON" Value="Connector.ico"/>
@@ -24,11 +26,33 @@
             <RemoveFolder Id="RemoveConnector" On="uninstall"/>
           </Component>
         </Directory>
+        <?if $(var.Node) = "yes" ?>
+        <!-- Hooks and project tools of the user name this path. It must stay the same in every release. -->
+        <Directory Id="PinbaseFolder" Name="Pinbase">
+          <Directory Id="NodeFolder" Name="Node">
+            <Component Id="Node" Guid="97536D55-55E0-41DA-BDBF-1C6BF8A15D77" Win64="yes">
+              <File Id="NodeExe" Name="node.exe" Source="dist\node\node.exe"/>
+              <File Id="NodeLicense" Name="LICENSE.txt" Source="dist\node\LICENSE.txt"/>
+              <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Node"
+                             Type="string" Value="$(var.NodeVersion)" KeyPath="yes"/>
+              <RemoveFolder Id="RemoveNode" On="uninstall"/>
+              <!-- Only an empty folder goes. Connection and approvals next to it stay. -->
+              <RemoveFolder Id="RemovePinbase" Directory="PinbaseFolder" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+        <?endif?>
       </Directory>
       <Directory Id="ProgramMenuFolder"/>
     </Directory>
     <Feature Id="Application" Title="Pinbase Desktop" Level="1">
       <ComponentRef Id="Connector"/>
+      <?if $(var.Node) = "yes" ?><ComponentRef Id="Node"/><?endif?>
     </Feature>
+    <!-- The app writes its entry for the start with Windows itself, so it also takes it away. Not for an update. -->
+    <CustomAction Id="ForgetAutostart" FileKey="ConnectorExe" ExeCommand="--forget-autostart" Execute="deferred" Impersonate="yes" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="ForgetAutostart" Before="RemoveRegistryValues">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
   </Product>
 </Wix>

@@ -125,6 +125,9 @@ export function guardCode({ tool, hook, recipe, rules, also = [], lang = 'de' })
   return checked(`'pinbase ${recipe} ${version}';(${lineOf(guard)})(${[literal(own), ...parts.map(lineOf)].join()})`)
 }
 
+/** Whether this is the Node.js that comes with Pinbase Desktop. Unlike an installed one, every program of the user can change it. */
+export const isIncludedNode = (path) => /[\\/]pinbase[\\/]node[\\/]node\.exe$/i.test(path)
+
 /** The second entry of an own command, as one line for node -e */
 export const runCode = ({ tool, hook, moment }) =>
   checked(`'pinbase run 1';(${lineOf(noteStart)})(' ${[hook, tool, moment, 'started'].join(' ')}\\n')`)
@@ -151,14 +154,14 @@ export function partsOf(handler) {
     .exec(inlineOf(handler)) ?? []
   if (!recipe) return null
   const rules = list.slice(1, -1).split("','").map((rule) => rule.replace(/\\u(.{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16))))
-  const also = recipe === 'protect' ? rules.splice(-2) : []
+  const also = recipe === 'protect' ? rules.splice(isIncludedNode(rules.at(-1)) ? -3 : -2) : []
   if (recipe === 'protect' && (!also[0].endsWith('/own-hooks.json') || !also[1]?.endsWith('/hook-runs/'))) return null
   return { tool, hook, recipe, rules, also }
 }
 
 /**
  * The list in a check that Pinbase wrote. Null if anything differs from what guardCode writes. Without the
- * two paths that every list of "Dateien schützen" gets, see `also`.
+ * paths that every list of "Dateien schützen" gets, see `also`.
  */
 export function listOf(handler) {
   const own = partsOf(handler)

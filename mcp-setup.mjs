@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { hostname, homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { mkdir, lstat, readFile, realpath, stat } from 'node:fs/promises'
@@ -137,6 +138,17 @@ async function clientRead(agent, exe, folder, name) {
     throw e
   }
 }
+/**
+ * Where Node.js can lie for Pinbase Desktop. An entry with the other one still works, so it is not somebody else's:
+ * which of them the app runs with changes when Node.js is installed or removed.
+ */
+const nodes = () =>
+  [
+    process.execPath,
+    join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
+    join(process.env.LOCALAPPDATA || homedir(), 'Pinbase', 'Node', 'node.exe')
+  ].filter((path) => existsSync(path))
+export const ownEntry = (row, config, commands = nodes()) => commands.some((command) => same(row, { ...config, command }))
 function same(row, config) {
   return (
     row &&
@@ -152,7 +164,7 @@ export async function configure(agent, folder, name, id) {
   const config = { command: process.execPath, args: [bridge(), id] }
   const check = () => clientRead(agent, exe, folder, name)
   const known = await check()
-  if (known) ensure(same(known, config), 'conflict')
+  if (known) ensure(ownEntry(known, config), 'conflict')
   let undo
   if (!known) {
     if (agent === 'codex') undo = await registerCodex(folder, name, config)
@@ -166,7 +178,7 @@ export async function configure(agent, folder, name, id) {
       )
   }
   try {
-    ensure(same(known ?? (await check()), config), 'restart')
+    ensure(ownEntry(known ?? (await check()), config), 'restart')
   } catch (e) {
     if (undo && e.message !== 'restart') await undo()
     throw e

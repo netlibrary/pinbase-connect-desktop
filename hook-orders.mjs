@@ -10,7 +10,7 @@ import { isDeepStrictEqual, promisify } from 'node:util'
 import { commit, edit, isEmptyGroup, locate, readTarget, reasonOf } from './hook-file.mjs'
 import { compare, find, isNoteOf, losesOf, onlyListDiffers } from './hook-compare.mjs'
 import { aroundOf, commandOf, entriesOf, fits, giveBack, proofOf, take as cutOut } from './hook-foreign.mjs'
-import { guardCode, listOf, markOf, partsOf, runCode } from './hook-guard.mjs'
+import { guardCode, isIncludedNode, listOf, markOf, partsOf, runCode } from './hook-guard.mjs'
 import { keptDays } from './hook-kept.mjs'
 import { fileHit, rulesAllowed, version } from './hook-rules.mjs'
 import { runsDir } from './hook-runs.mjs'
@@ -162,8 +162,9 @@ async function realPath(path) {
   const real = await realpath(path).catch(async () => (up === path ? path : join(await realPath(up), basename(path))))
   return real.replaceAll('\\', '/').toLowerCase()
 }
-/** What "Dateien schützen" protects with every list: the record and the journal of Pinbase Desktop */
-const alwaysFor = async ({ file, home }) => [await realPath(file), (await realPath(runsDir(home))) + '/']
+/** What "Dateien schützen" protects with every list: the record and the journal of Pinbase Desktop, and its own Node.js if that runs the check */
+const alwaysFor = async ({ file, home, node }) =>
+  [await realPath(file), (await realPath(runsDir(home))) + '/', ...(isIncludedNode(node) ? [await realPath(node)] : [])]
 
 /** Time limits in seconds as Pinbase writes them */
 const usual = { command: 60, notify: 5, protect: 10, block: 10 }
@@ -189,7 +190,7 @@ export async function groupsFor(tool, definition, { env, home, file, lang, node 
     // Codex reports a request before it is clear who answers it. In Pinbase Remote that is never the user, see connectCodex.
     const quiet = tool === 'codex' && moment === 'permission' ? 'process.env.PINBASE_REMOTE||' : ''
     if (recipe === 'notify') return inline(`${quiet}require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`, usual.notify)
-    if (isGuard(recipe)) return inline(guardCode({ tool, hook, recipe, rules, lang, also: recipe === 'protect' ? await alwaysFor({ file, home }) : [] }), usual[recipe])
+    if (isGuard(recipe)) return inline(guardCode({ tool, hook, recipe, rules, lang, also: recipe === 'protect' ? await alwaysFor({ file, home, node }) : [] }), usual[recipe])
     const [first, ...args] = wordsOf(definition.command)
     const path = await programPath(first, env)
     const batch = isBatch(path)

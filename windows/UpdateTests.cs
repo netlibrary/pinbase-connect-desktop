@@ -59,7 +59,7 @@ namespace Pinbase {
             new Route().Reply(original,303,mirror).Reply(mirror,200,body:bytes).Check(release,bytes);
             new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,200,body:bytes).Check(release,bytes);
             new Route().Reply(original,301,moved).Reply(moved,303,mirror).Reply(mirror,200,body:bytes).Check(release,bytes);
-            new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,200,body:new byte[16*1024*1024+1]).Check(release);
+            new Route().Reply(original,301,moved).Reply(moved,302,asset).Reply(asset,200,body:new byte[ConnectorUpdate.Limit+1]).Check(release);
             new Route().Reply(manifest,200,body:new byte[2048]).Check(null,new byte[2048]);
             new Route().Reply(manifest,200,body:new byte[2049]).Check(null);
             new Route().Reply(manifest,301,moved).Check(null);
@@ -100,6 +100,11 @@ namespace Pinbase {
             }
             Expect(ConnectorUpdate.Parse(Manifest("1.10.0",digest),installed)!=null,"numeric versions");
             Expect(ConnectorUpdate.Parse(Manifest("2.0.0","short"),installed)==null,"missing digest");
+            // The outer entry is for older versions. A wrong inner one never falls back to it.
+            Func<string,string,string> pair=(outer,inner)=>outer.TrimEnd('}')+",\"next\":"+inner+"}";
+            Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),Manifest("1.10.0",digest)),installed).Version.ToString(3)=="1.10.0","large release");
+            Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),Manifest("1.10.0","short")),installed)==null,"no fallback");
+            Expect(ConnectorUpdate.Parse(pair(Manifest("1.9.3",digest),"null"),installed).Version.ToString(3)=="1.9.3","no large release");
             Expect(ConnectorUpdate.Parse(Manifest(version,digest),new Version(version+".0"))==null,"no self-update");
             foreach(string s in new[]{"http://release-assets.githubusercontent.com/download","https://example.org/",
                 "https://objects.githubusercontent.com:8443/","https://objects.githubusercontent.com.example.org/"})

@@ -10,6 +10,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { listOf, partsOf } from './hook-guard.mjs'
 import { commandAllowed, groupsFor, hookOrders, noticeServer, pipeName, programPath } from './hook-orders.mjs'
 import { keptHooks } from './hook-kept.mjs'
 import { describe, hookView, shorten } from './hooks.mjs'
@@ -93,6 +94,15 @@ test('Pinbase names the program and the script of its own line with a short path
   assert.deepEqual(shorten(own), { program: 'node', file: 'neu.mjs', more: false })
   const [{ group: { hooks: [claude] } }] = await groupsFor('claude', definition({ command: 'node C:\\werkzeuge\\neu.mjs' }), io)
   assert.deepEqual(shorten(claude.command, claude.args), shorten(own))
+  // Only the Node.js that comes with Pinbase Desktop lies where every program can change it. Its check protects it as well.
+  const included = join(home, 'Pinbase', 'Node', 'node.exe')
+  for (const [node, more] of [[long, 0], [included, 1]]) for (const tool of ['claude', 'codex']) {
+    const [{ group: { hooks: [check] } }] = await groupsFor(tool, { recipe: 'protect', moments: ['before'], filter: 'edit', command: null, rules: ['.env'] }, { ...io, node, file: join(home, 'own-hooks.json'), lang: 'de' }, randomUUID())
+    const { rules, also } = partsOf(check)
+    assert.deepEqual([rules, also.length], [['.env'], 2 + more])
+    if (more) assert.ok(also[2].endsWith('/pinbase/node/node.exe'), also[2])
+    assert.deepEqual(listOf(check), ['.env'])
+  }
   const notify = await line({ recipe: 'notify', moments: ['permission', 'done'], command: null })
   assert.ok(notify.startsWith(short + ' -e "'))
   assert.deepEqual(shorten(notify), { program: 'node', file: null, more: true })

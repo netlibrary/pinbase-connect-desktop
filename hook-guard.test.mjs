@@ -96,7 +96,7 @@ const fill = (letter, count) => {
 const full = [fill('a', 29), fill('ü', 14)]
 
 test('The line survives every shell, and with the largest lists it stays under 8,000 characters', () => {
-  const also = ['c:/users/some body/appdata/local/pinbase/connect desktop/own-hooks.json', 'c:/users/some body/.pinbase/hook-runs/']
+  const also = ['c:/users/some body/appdata/local/pinbase/connect desktop/own-hooks.json', 'c:/users/some body/.pinbase/hook-runs/', 'c:/users/some body/appdata/local/pinbase/node/node.exe']
   for (const rules of full) {
     assert.ok(maxSize - sizeOf(rules) < 6)
     for (const recipe of ['protect', 'block']) for (const lang of ['de', 'en']) {
@@ -126,6 +126,10 @@ test('The list of an old check is read from its text, and only if the line is ou
     const code = guard(tool, recipe, rules, { also, lang })
     const handler = tool === 'claude' ? { command: 'node.exe', args: ['-e', code] } : { command: `${cmdCall}"C:\\a b\\node.exe" -e "${code}"` }
     assert.deepEqual(listOf(handler), rules)
+    // The check that runs with the Node.js of Pinbase Desktop also protects that program.
+    if (recipe !== 'protect') continue
+    const own = guard(tool, recipe, rules, { also: [...also, 'c:/users/o\'brien {1} ü/pinbase/node/node.exe'], lang })
+    assert.deepEqual(listOf({ command: 'node.exe', args: ['-e', own] }), rules)
   }
   const code = guard('claude', 'protect', ['.env', '*.key'], { also })
   const read = (code) => listOf({ command: 'node.exe', args: ['-e', code] })

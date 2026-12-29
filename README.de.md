@@ -21,7 +21,7 @@ Codex braucht ein vertrauenswürdiges Projekt und verwendet `.codex/config.toml`
 
 ## Vorbereitung
 
-Du brauchst Node.js ab Version 22 und eine Anmeldung bei Codex oder Claude Code. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Pinbase Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
+Du brauchst eine Anmeldung bei Codex oder Claude Code. Pinbase Desktop für Windows bringt Node.js mit. Für das Terminal installierst du Node.js ab Version 22. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Pinbase Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
 
 Unter Windows richtet Pinbase Desktop ab 1.9.2 den Zugang von Codex zu Pinbase selbst ein, sobald du einen Ordner aktivierst. Die Variable `PINBASE_MEMORY_KEY_CODEX` brauchst du dort nicht mehr. Ist sie gesetzt, gilt sie weiter und hat Vorrang.
 
@@ -31,10 +31,12 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 
 ## Windows mit Codex
 
-1. Lade [Pinbase Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit) und Node.js ab Version 22 im Standardinstallationsordner.
+1. Lade [Pinbase Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit).
 2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
 3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
+
+Nach der ersten Verbindung fragt die App, ob sie mit Windows starten soll. Im Menü änderst du das jederzeit unter **Mit Windows starten**.
 
 **Windows-Meldungen ab Version 1.6.3**
 Nach einer neuen Kopplung bekommst du eine Bestätigung. Beim Neustart und nach kurzen Unterbrechungen siehst du den Status am Pinbase-Symbol im Infobereich. Hast du Ordner freigegeben und bleibt Pinbase mindestens fünf Minuten unerreichbar, warnt der Connector einmal pro Ausfall. Er versucht weiter, die Verbindung herzustellen. Offene Ordnerfreigaben haben Vorrang.
@@ -140,7 +142,7 @@ Für den Betrieb nach der Abmeldung kläre mit dem Administrator, ob [Linger](ht
 
 **Version 1.8.1 oder älter?** Falls der Download im Menü wiederholt fehlschlägt, installiere das Update einmal über die [Downloadseite](https://pinbase.app/downloads). Bis einschließlich 1.6.0 nimmst du direkt diesen Weg. Warte, bis laufende Aufträge fertig sind, wähle im Infobereich **Beenden** und starte die heruntergeladene Datei im selben Windows-Konto. Die Verbindung und die Ordnerfreigaben bleiben erhalten.
 
-Zum Entfernen löschst du zuerst die Hooks, die du in Pinbase angelegt hast. Andere Hooks, die du noch brauchst, schaltest du ein oder holst sie zurück. Dann trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung und ihren Startmenüeintrag. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
+Zum Entfernen löschst du zuerst die Hooks, die du in Pinbase angelegt hast. Andere Hooks, die du noch brauchst, schaltest du ein oder holst sie zurück. Dann trennst du den Rechner in Pinbase Agents, beendest die App und deinstallierst **Pinbase Desktop** in den Windows-Einstellungen unter **Apps**. Windows entfernt die Anwendung, ihr Node.js, den Startmenüeintrag und den Start mit Windows. Die lokalen Verbindungsdaten liegen getrennt vom Programm.
 
 ### Terminal und Dienst
 

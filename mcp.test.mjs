@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp, rm, readFile, mkdir, writeFile } from 'node:fs/promises'
-import { installer, registerCodex, review, verify } from './mcp-setup.mjs'
+import { installer, ownEntry, registerCodex, review, verify } from './mcp-setup.mjs'
 import { inside, rpc } from './mcp-bridge.mjs'
 
 const permission = {
@@ -154,4 +154,20 @@ test('the bridge restricts the working directory and rejects invalid responses',
     }),
     /response/
   )
+})
+
+test('An entry stays ours when Pinbase Desktop runs with another Node.js than before', () => {
+  const own = 'C:\\Users\\a\\AppData\\Local\\Pinbase\\Node\\node.exe'
+  const installed = 'C:\\Program Files\\nodejs\\node.exe'
+  const args = ['C:\\Users\\a\\bridge.mjs', 'f'.repeat(64)]
+  const config = { command: own, args }
+  for (const command of [own, installed]) {
+    assert.ok(ownEntry({ command, args }, config, [own, installed]))
+    assert.ok(ownEntry({ text: `Command: ${command}\n  Args: ${args.join(' ')}` }, config, [own, installed]))
+  }
+  assert.ok(!ownEntry({ command: installed, args }, config, [own]))
+  assert.ok(!ownEntry({ command: 'C:\\other\\node.exe', args }, config, [own, installed]))
+  assert.ok(!ownEntry({ command: installed, args: [args[0], 'e'.repeat(64)] }, config, [own, installed]))
+  assert.ok(!ownEntry({ text: `Command: ${installed}\n  Args: other.mjs` }, config, [own, installed]))
+  assert.ok(!ownEntry({}, config, [own, installed]))
 })

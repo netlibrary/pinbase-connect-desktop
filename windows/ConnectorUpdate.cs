@@ -18,7 +18,9 @@ namespace Pinbase {
         const string Manifest="https://pinbase.app/agent-connector.json";
         const string Repository="https://github.com/netlibrary/pinbase-connect-desktop";
         const string RenamedRepository="https://github.com/netlibrary/pinbase-desktop";
-        const int Limit=16*1024*1024;
+        // The installer brings Node.js along. A slow line gets ten minutes for it.
+        internal const int Limit=64*1024*1024;
+        static readonly TimeSpan DownloadTime=TimeSpan.FromMinutes(10);
         static ConnectorUpdate() { ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12; }
         public readonly Version Version;
         readonly string hash;
@@ -29,10 +31,13 @@ namespace Pinbase {
         sealed class Release {
             public string version { get; set; }
             public string sha256 { get; set; }
+            // Versions up to 1.9.2 load at most 16 MB. They read the outer entry only, which leads them to a small release.
+            public Release next { get; set; }
         }
 
         internal static ConnectorUpdate Parse(string json, Version installed) {
             var entry=new JavaScriptSerializer {MaxJsonLength=2048,RecursionLimit=4}.Deserialize<Release>(json);
+            if(entry!=null && entry.next!=null) entry=entry.next;
             Version version;
             if(entry==null || !System.Version.TryParse(entry.version,out version) || version.Build<0 ||
                version.Revision!=-1 || version.ToString(3)!=entry.version || version<=installed ||
@@ -64,7 +69,7 @@ namespace Pinbase {
         internal static async Task<byte[]> Read(ConnectorUpdate release=null,HttpMessageHandler handler=null) {
             int limit=release==null?2048:Limit;
             using(var client=new HttpClient(handler ?? new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false}))
-            using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(release==null?15:90))) {
+            using(var deadline=new CancellationTokenSource(release==null?TimeSpan.FromSeconds(15):DownloadTime)) {
                 var token=deadline.Token;
                 var url=new Uri(release==null?Manifest:release.Download);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Pinbase-Agent-Connector/"+Installed.ToString(3));

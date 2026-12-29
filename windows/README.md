@@ -1,8 +1,8 @@
 # Windows build
 
-Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
+Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The build needs the folder of the official Node.js ZIP: `npm run build:windows -- -NodeFolder <folder>`, see [Included Node.js](#included-nodejs). The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and constructs a hidden dialog. It does not start a helper or touch a pairing.
 
-The installed executable embeds the receiver and extracts the modules under the current user's local application data. It requires the standard x64 installation of Node.js. The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
+The installed executable embeds the receiver and extracts the modules under the current user's local application data. It runs the Node.js in `Program Files\nodejs` if that is version 22 or later, otherwise the included one, see [Included Node.js](#included-nodejs). The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
 The Windows build exercises the notification click and tray buttons on the compiled app with hidden test dialogs. Each request owns its own entry until confirmation, cancellation or expiry. Test clicks only record which dialog would receive focus.
 
@@ -82,6 +82,32 @@ The installer places the [MIT license](../LICENSE) next to the executable as `LI
 The public EXE contains the per-user MSI. It installs under `%LOCALAPPDATA%\Pinbase Agent Connector` and adds a Start menu shortcut. Keep the MSI UpgradeCode and component ID stable across releases. Pairing, local permissions and the admin configuration remain outside the program directory. A manual install asks the user to close an existing instance.
 
 At startup, every four hours and on opening the menu after 15 minutes, the app checks `https://pinbase.app/agent-connector.json`. Only a newer stable version enables the button. On click the app checks the manifest again, verifies the GitHub download against the published SHA-256 and embedded version, waits for current tasks, then starts the installer. Windows Installer handles rollback. A failed download leaves the existing process running.
+
+The former version is removed after the new files are in place (`afterInstallExecute`). Files that did not change stay untouched, and a failure brings all of the former version back. This needs strict component IDs: never give a file a new component or an existing component a new ID.
+
+### Included Node.js
+
+The installer puts `node.exe` and its license into `%LOCALAPPDATA%\Pinbase\Node`. Hooks and project tools name the full path of Node.js in the files of Claude Code and Codex, so this path must stay the same in every release. It has no blank of its own, because a line for Codex would need a short name then.
+
+An installed Node.js 22 or later in `Program Files` comes first. Only an administrator can change it, and entries written before keep matching. The included one can be changed by every program of the user, so **Protect files** also protects it when it runs the check. An entry for project tools counts as ours with either of the two. Lines that name an installed Node.js stop working when the user removes it. Set these hooks and tools up again then.
+
+A chat can still run the included `node.exe` during an update. With the same Node.js version the file is not touched. With a new one, Windows moves the old file away, deletes it at the next restart and reports 3010. The setup starts the app then, because the new version is in place.
+
+The build takes `-NodeFolder` with the unpacked official ZIP for x64. `windows/node.json` pins the version and the SHA-256 of `node.exe` and `LICENSE`. Take the first one from the signed `SHASUMS256.txt` of the release (`win-x64/node.exe`), and compute the second one from the ZIP after checking the ZIP against the same file. The build stops if a value is empty or differs, or if `node.exe` is not signed by the OpenJS Foundation. `-Unsigned -TrialNodeExe <path> -TrialNodeSha256 <hash>` builds with any other `node.exe` for trying it out. That installer has no license text, gets no `SHA256SUMS` and must not be published.
+
+### Large installers
+
+Versions up to 1.9.2 load at most 16 MB in 90 seconds. An installer with Node.js is larger, so they need a small release in between. Build it with `-WithoutNode`. Everyone who runs such a version has Node.js installed. Newer versions load up to 64 MB in ten minutes and read `next` in the manifest:
+
+```json
+{ "version": "<small>", "sha256": "<small>", "next": { "version": "<large>", "sha256": "<large>" } }
+```
+
+The outer entry stays on the small release. `next` always names the newest one and needs a higher version.
+
+### Start with Windows
+
+After the first connection the app asks once whether it should start with Windows. Without a yes nothing is written. The menu changes it later. The entry is `Pinbase Desktop` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--autostart`. With it, the app opens no window by itself: without a connection the welcome window waits for a click on the icon. If the user turned the entry off in Windows (`StartupApproved\Run`), the app never changes that and opens the Windows settings instead. Uninstalling runs the app with `--forget-autostart`, an update does not. `AutostartTests.cs` uses a registry of its own in a temporary file.
 
 ## Optional Pinbase Admin access (1.4.0)
 

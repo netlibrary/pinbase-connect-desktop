@@ -77,11 +77,13 @@ namespace Pinbase {
                         MessageBox.Show(T("Eine neuere Version ist bereits installiert.","A newer version is already installed."),Product);
                     } else {
                         int code=Install();
-                        if(code==3010) {
+                        // 3010 with the new version in place: a chat still runs the former node.exe. Windows deletes it later.
+                        bool placed=File.Exists(App) && AssemblyName.GetAssemblyName(App).Version==expected;
+                        if(code==3010 && !placed) {
                             MessageBox.Show(T("Starte Windows neu, um das Update abzuschließen.","Restart Windows to complete the update."),Product);
                             return 0;
                         }
-                        if(code!=0 || !File.Exists(App) || AssemblyName.GetAssemblyName(App).Version!=expected)
+                        if((code!=0 && code!=3010) || !placed)
                             throw new InvalidOperationException();
                     }
                     Launch();
