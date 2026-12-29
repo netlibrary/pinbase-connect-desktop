@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex, sameFolder } from './codex-client.mjs'
 export { sameFolder } from './codex-client.mjs'
-import { claudeClient, receive } from './connect.mjs'
+import { agentSlots, within } from './agents.mjs'
+import { claudeClient } from './connect.mjs'
 import { computerUrl, memoryUrl, serverName } from './pinbase.mjs'
 import { runBook } from './process-tree.mjs'
 
@@ -116,20 +117,6 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   validate(config)
   const {anchor,tool,places} = config
   const machine = hostname()
-  const active = new Map()
-  const problems = new Map()
-  // Only these codes leave the device, never local exception text or CLI output.
-  const reason = error => {
-    if (['EACCES','EPERM','ENOENT','ENOTDIR'].includes(error?.code)) return 'folder'
-    if (['folder','memory','workspace','approval','login','offline','claude','memory_conflict',
-      'codex_missing','codex_start','codex_timeout'].includes(error?.message)) {
-      return error.message
-    }
-    if (tool === 'codex' && error?.message === 'timeout') return 'codex_timeout'
-    if (tool === 'codex' && error?.message === 'codex') return 'codex_start'
-    return 'unknown'
-  }
-  const interrupted = new Map()
   const variable = tool === 'codex' ? memoryVariable() : null
   const access = tool === 'codex' && !variable ? desktop?.access : undefined
   // Der Zugang und sein Zustand gelten bis zur nächsten Antwort auf ein Lebenszeichen.
@@ -149,108 +136,58 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   }
   // undefined: Codex darf arbeiten. null: warten.
   const blocked = async () => variable ? variableProblem() : access && accessState !== 'active' ? accessCodes[accessState ?? 'waiting'] : undefined
-  const setProblem = (id, code) => {
-    problems.set(id, code)
-    if (code === 'memory') checked = false
-  }
-  // Das Ende eines Laufs und sein Grund überstehen den Prozess, bis Pinbase davon weiß.
-  function retire(id, current) {
-    const {client,local} = active.get(id)
-    const version = local.failed ?? client.endedVersion
-    if (version && current) interrupted.set(local.grant,{version,failure:local.failed ? local.failure : client.endedFailure})
-    client.close()
-    active.delete(id)
-  }
-  let grants = []
-  let newGrants = false
+  let grants = [], strays = []
+  let newGrants = false, holds = false
   let reportedVersion = desktop?.decisionVersion
   const permits = p => tool !== 'codex' || config.taskApprovals?.includes(p.id)
   const report = () => grants.filter(permits).map(p=>p.grant)
-  const checkFolder = async p => {
-    const folder = await realpath(p.folder)
-    if (!sameFolder(folder,p.folder) || !(await stat(folder)).isDirectory()) throw Error('folder')
-    return folder
+  const checkFolder = async path => {
+    const folder = await realpath(path)
+    if (!sameFolder(folder,path) || !(await stat(folder)).isDirectory()) throw Error('folder')
   }
-  async function start(p) {
-    const folder = p.folder
-    const projectId = config.taskApprovals?.includes(p.id) ? p.projectId : undefined
-    return tool==='codex' ? readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
+  async function start(slot) {
+    const {folder} = slot
+    const projectId = config.taskApprovals?.includes(slot.id) ? slot.projectId : undefined
+    return slot.agent==='codex' ? readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
       : claudeClient(folder, undefined, {runs:live.runs})
   }
-  async function check(p, token, approved, protocol) {
-    try {
-      if (!permits(p)) {
-        problems.set(p.id,'permission')
-        return
-      }
-      if (protocol && !approved.includes(p.grant)) return
-      if (!launch) await checkFolder(p)
-      // Wer noch arbeitet, meldet sich weiter und bekommt nichts Neues. Bis zur Meldung liegt dann kein await mehr.
-      if (!active.get(p.id)?.client.busy) {
-        const problem = await blocked()
-        if (problem !== undefined) {
-          if (active.has(p.id)) retire(p.id, true)
-          if (problem) setProblem(p.id, problem)
-          return
-        }
-      }
-      if (!active.has(p.id)) {
-        const client = await (launch || start)(p)
-        const local = {grant:p.grant,connectionId:p.id,projectId:p.projectId,folder:p.folder,machine,tool,anchor}
-        client.onSettled?.(() => live.wake?.(p.grant))
-        active.set(p.id,{client,local,routes:live.book?.forPlace(local)})
-      }
-      const {client,local,routes} = active.get(p.id)
-      const idle = !client.busy && !client.offline
-      if (idle && client.available && !client.available()) {
-        setProblem(p.id,'claude')
-        return
-      }
-      if (idle && client.signedIn && !await client.signedIn()) {
-        setProblem(p.id,tool==='codex'?'login':'claude')
-        return
-      }
-      if (interrupted.has(p.grant)) {
-        const {version, failure} = interrupted.get(p.grant)
-        local.failed = version
-        local.failure = failure
-        interrupted.delete(p.grant)
-      }
-      if (idle && client.memoryReady && !await client.memoryReady()) {
-        setProblem(p.id,'memory')
-        return
-      }
-      // Finish a request already sent to Pinbase, but don't claim more work during an update.
-      if (desktop?.stopping) return
-      if (local.grant!==p.grant || !permits(p) || !await receive(client, local, token, fetcher,
-        () => permits(p) && !desktop?.stopping, routes, () => live.wake?.(p.grant))) problems.set(p.id,'access')
-    } catch (error) { setProblem(p.id,reason(error)) }
+  const agents = agentSlots({anchor, machine, permits, blocked, fetcher, live,
+    launch:launch || start, verify:launch ? () => {} : checkFolder,
+    usable:() => !access || accessState === 'active', holds:() => holds, stopping:() => !!desktop?.stopping,
+    onProblem:code => { if (code === 'memory') checked = false }})
+  function problems() {
+    const codes = grants.map(p => [p.id, permits(p) ? agents.problem(p.grant) : 'permission']).filter(([,code]) => code)
+    return new Map([...strays.map(id => [id,'manifest']), ...codes])
   }
   return {
     get interval() { return (grants.length+1)*1100 },
     get reportDue() { return newGrants || desktop?.decisionVersion !== reportedVersion },
-    get busy() { return !!desktop?.installer?.busy || !!desktop?.hooks?.busy || [...active.values()].some(s=>s.client.busy && !s.client.offline) },
-    close() { for (const {client} of active.values()) client.close() },
+    get busy() { return !!desktop?.installer?.busy || !!desktop?.hooks?.busy || agents.busy },
+    get running() { return agents.busy },
+    /** Running work, or a result Pinbase does not know yet */
+    get unfinished() { return agents.unfinished },
+    /** Ends at once what is no longer approved on this computer */
+    enforce:agents.enforce,
+    close:agents.close,
+    /** Without targets it reports everything that has not finished yet. */
     async pull(token, targets) {
       // A wakeup is a hint, never permission to start a system or select a workspace.
-      // A process that has ended may still have one result to report.
-      const current = grants.filter(p => {
-        const {client,local} = active.get(p.id) ?? {}
-        return targets.has(p.grant) && permits(p) && local?.grant === p.grant &&
-          (!client.offline || client.endedVersion || local.failed)
-      })
-      await Promise.all(current.map(p => check(p, token, report(), true)))
+      const current = report().filter(grant => (!targets || targets.has(grant)) &&
+        (targets && !desktop?.stopping ? agents.reachable(grant) : agents.pending(grant)))
+      await within(agents.visit(current, token, true))
     },
     async poll(token) {
+      agents.enforce()
       reportedVersion = desktop?.decisionVersion
       const approved = report()
       const declined = desktop?.declined() ?? []
       const watch = live.channel?.needsTicket(approved)
-      await desktop?.hooks?.ready?.()
+      if (!desktop?.stopping) await desktop?.hooks?.ready?.()
       const showHooks = desktop?.hooks?.show
       const takeOrders = desktop?.hooks?.accept === true
       // Gemeldet wird nur der Fingerabdruck eines Zugangs, der schon sicher gespeichert ist.
       credential = access ? await access.read().catch(() => undefined) : undefined
+      const found = problems()
       const response = await fetcher(computerUrl, {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
@@ -261,48 +198,44 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
           // and end waiting orders. Without hookOrders it leaves both as they are.
           ...(desktop?.hooks ? showHooks === undefined ? {hooks:true} : {hooks:showHooks,hookOrders:takeOrders,hookGuards:true,hookForeign:true} : {}),
           ...(credential ? {agentAccess:{hash:credential.hash}} : {}),
-          problems:[...problems.keys()],diagnostics:Object.fromEntries(problems)})
+          problems:[...found.keys()],diagnostics:Object.fromEntries(found)})
       })
       if (response.status===401) {
         desktop?.admin?.authorize(false)
+        agents.keep([])
         return false
       }
       if (!response.ok) throw Error('offline')
       const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks,hookOrders,hookGuards,hookForeign,agentAccess} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
       if (access) accessState = !credential ? 'store' : ['active','waiting','expired','locked','mismatch'].includes(agentAccess) ? agentAccess : 'unknown'
-      if (desktop?.stopping) return true
-      desktop?.admin?.authorize(protocol==='windows' && !desktop.stopping && adminMenu===true)
-      desktop?.sync(enabled,declined)
-      await desktop?.installer?.sync(mcpSetup,token)
-      // Orders wait in a queue of their own. Only a server that knows them sends this array.
-      desktop?.hooks?.offer?.(hookOrders,takeOrders,hookGuards===true,hookForeign===true)
-      // Only a server that knows hook lists offers this, and it takes them only after a heartbeat
-      // that said yes. Reading never delays the heartbeat.
-      if (hooks === true && showHooks) void desktop?.hooks?.sync()
+      // While the app is quitting, only running work still counts.
+      if (!desktop?.stopping) {
+        desktop?.admin?.authorize(protocol==='windows' && adminMenu===true)
+        desktop?.sync(enabled,declined)
+        await desktop?.installer?.sync(mcpSetup,token)
+        // Orders wait in a queue of their own. Only a server that knows them sends this array.
+        desktop?.hooks?.offer?.(hookOrders,takeOrders,hookGuards===true,hookForeign===true)
+        // Only a server that knows hook lists offers this, and it takes them only after a heartbeat
+        // that said yes. Reading never delays the heartbeat.
+        if (hooks === true && showHooks) void desktop?.hooks?.sync()
+      }
+      // Only a server that knows two agents names both, and only that one knows a slot on hold.
+      holds = enabled.some(x => 'claude' in x)
       grants = places.flatMap(p => {
         const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
-        return match ? [{...p,grant:match.grant}] : []
+        return match ? [{...p,agent:tool,grant:match.grant}] : []
       })
+      strays = enabled.filter(x => uuid(x.id) && !grants.some(p => p.id === x.id)).map(x => x.id)
+      agents.keep(grants)
       const current = grants.filter(permits)
       newGrants = !!live.channel && !!protocol && current.some(p => !approved.includes(p.grant))
       live.book?.reconcile(current.map(p => ({...p,connectionId:p.id,anchor,tool})))
       if (watch) live.channel.connect(ticket,approved.filter(grant => current.some(p => p.grant === grant)))
-      for (const [id,{client,local}] of active) {
-        const granted = current.some(p => p.id === id && p.grant === local.grant)
-        if (client.offline || (!client.busy && (!granted || (access && accessState !== 'active')))) retire(id, granted)
-      }
       // Report a freshly confirmed grant before waiting for other Codex processes.
       // No work starts until the server has received the exact grant.
-      if (desktop?.decisionVersion !== reportedVersion) {
-        for (const p of current) {
-          if (!approved.includes(p.grant)) problems.delete(p.id)
-        }
-        return true
-      }
-      problems.clear()
-      for (const slot of enabled) if (uuid(slot.id) && !grants.some(p=>p.id===slot.id)) problems.set(slot.id,'manifest')
-      await Promise.all(grants.map(p => check(p, token, approved, protocol)))
+      if (desktop?.stopping || desktop?.decisionVersion !== reportedVersion) return true
+      await within(agents.visit(current.filter(p => !protocol || approved.includes(p.grant)).map(p => p.grant), token))
       return true
     }
   }
@@ -338,6 +271,29 @@ export async function finishTasks(device, wait = delay) {
   while (device.busy) await wait(1000)
 }
 
+/**
+ * After "Quit" nothing new starts. Pinbase still hears of running work, can stop it and gets the last results.
+ * False if the computer was disconnected in the meantime.
+ */
+export async function finishRuns(device, token, targets, wait) {
+  // A result Pinbase does not take must not keep the app open.
+  for (let tries = 0; device.unfinished && (device.running || tries++ < 3);) {
+    try {
+      targets.clear()
+      if (!await device.poll(token)) return false
+      await device.pull(token)
+    } catch { if (!device.running) return true }
+    const next = Date.now() + (device.running ? Math.max(7000, device.interval) : 1000)
+    while (device.unfinished && Date.now() < next) {
+      if (!targets.size) await wait(next - Date.now())
+      const batch = new Set(targets)
+      targets.clear()
+      if (batch.size) await device.pull(token, batch)
+    }
+  }
+  return true
+}
+
 export async function runDevice(config, option, desktop) {
   const home = join(homedir(),'.pinbase','connect')
   const file = join(home,config.anchor+'.machine')
@@ -363,20 +319,27 @@ export async function runDevice(config, option, desktop) {
   const targets = new Set()
   const wake = grant => {
     targets.add(grant)
-    if (desktop) desktop.wake?.()
-    else resume?.()
+    desktop?.wake?.()
+    resume?.()
   }
   const channel = taskChannel(wake)
   const book = chatBook(saved || option === '--remember' ? home : null, config.anchor, token)
   const runs = config.tool === 'claude' ? runBook(join(home,config.anchor+'.runs')) : undefined
   await runs?.sweep()
   const device = receiver(config, undefined, fetch, desktop, {book, channel, wake, runs})
+  // A withdrawn approval ends running work without waiting for Pinbase.
+  if (desktop) desktop.enforce = () => { device.enforce(); resume?.() }
   async function wait(ms) {
-    if (desktop) return desktop.wait(ms)
+    if (desktop && !desktop.stopping) return desktop.wait(ms)
     return new Promise(resolve => {
       const timer = setTimeout(resolve, ms)
       resume = () => { clearTimeout(timer); resolve() }
     })
+  }
+  async function disconnected() {
+    book.reconcile([])
+    console.error('Pinbase Desktop · disconnected.')
+    await desktop?.hooks?.disconnected()
   }
   let errors=0
   try {
@@ -396,9 +359,7 @@ export async function runDevice(config, option, desktop) {
         continue
       }
       if (paired && !ok) {
-        book.reconcile([])
-        console.error('Pinbase Desktop · disconnected.')
-        await desktop?.hooks?.disconnected()
+        await disconnected()
         break
       }
       if (!paired && ok) {
@@ -420,9 +381,11 @@ export async function runDevice(config, option, desktop) {
         if (desktop?.stopping || device.reportDue) break
         const batch = new Set(targets)
         targets.clear()
-        await device.pull(token, batch)
+        // A slow agent holds up neither the next signal nor the heartbeat.
+        void device.pull(token, batch)
       }
     }
+    if (desktop?.stopping && !await finishRuns(device, token, targets, wait)) await disconnected()
     await finishTasks(device)
   } finally { channel.close(); desktop?.admin?.authorize(false); desktop?.hooks?.close(); device.close() }
 }

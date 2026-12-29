@@ -217,7 +217,9 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant,
       // Ein beendeter Prozess meldet noch sein letztes Ergebnis, bekommt aber keinen Auftrag mehr.
-      busy: client.busy || (client.offline ?? false),
+      busy: client.busy || (client.offline ?? false) || !!local.occupied,
+      // Free, but another agent works in the same folder right now.
+      ...(local.hold ? { hold: true } : {}),
       receiving: client.receiving, bindings:routes?.bindings, failed, failure })
   })
   if (response.status === 401) return false

@@ -306,6 +306,15 @@ test('reagiert Codex nicht auf das Stoppen, endet der Prozess nach zehn Sekunden
   assert.equal(real.client.endedVersion,task.version)
 })
 
+test('Schließen mitten im Lauf beendet sofort alles, was er gestartet hat',{timeout:60_000},async t=>{
+  const {client, dir, runs} = await startWorking(t,ends)
+  const over = new Promise(resolve => client.onSettled(resolve))
+  client.close()
+  await over
+  assert.deepEqual([await runs(),client.busy,client.offline],[false,false,true])
+  assert.throws(() => readFileSync(join(dir,'interrupt.txt')),{code:'ENOENT'})
+})
+
 test('ein Stopp während des Starts verhindert den Lauf',{timeout:60_000},async t=>{
   const mock=`
     const send = x => console.log(JSON.stringify(x))

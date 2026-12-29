@@ -345,7 +345,12 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
       return true
     },
     hooks: async cwds => (await call('hooks/list', { cwds })).data,
-    close: () => child.kill(),
+    /** Beendet den Prozess. Mitten in einem Lauf sofort und mit allem, was er gestartet hat. */
+    close() {
+      if (offline || !(busy || turns.size)) return child.kill()
+      halt ??= {}
+      endProcess()
+    },
     get busy() { return busy || turns.size > 0 || (!!halt && !offline) },
     get offline() { return offline },
     get receiving() { return [...sessions.keys()].slice(-40) },

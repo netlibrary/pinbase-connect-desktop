@@ -193,7 +193,8 @@ async function main() {
     try {
       const msg=JSON.parse(line)
       if(msg.action==='stop'){stop();return}
-      if(stopping) return
+      // Withdrawing an approval still ends running work while the app waits for it.
+      if(stopping && msg.action!=='revoke') return
       if(msg.action==='mcpInstall'||msg.action==='mcpSeparate'){void desktop?.installer?.handle(msg);return}
       if(msg.action==='hooksSave'){
         void desktop?.hooks?.set(msg).then(()=>wake?.(),()=>notify({type:'saveError'}))
@@ -209,7 +210,7 @@ async function main() {
       if(msg.action==='adminOpen'){void admin?.open();return}
       if(msg.action==='adminClose'){admin?.close();return}
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
-      else desktop?.handle(msg)
+      else {desktop?.handle(msg);desktop?.enforce?.()}
       wake?.()
     } catch(e){notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
   })
