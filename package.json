@@ -8,8 +8,8 @@
   "engines": { "node": ">=22" },
   "repository": "https://github.com/netlibrary/pinbase-connect-desktop",
   "scripts": {
-    "test": "node --test admin.test.mjs mcp.test.mjs connect.test.mjs claude-run.test.mjs device.test.mjs desktop.test.mjs hooks.test.mjs hook-file.test.mjs hook-orders.test.mjs hook-guard.test.mjs hook-runs.test.mjs hook-foreign.test.mjs hook-kept.test.mjs hook-adopt.test.mjs hook-compare.test.mjs pinbase-codex.test.mjs task-channel.test.mjs agents.test.mjs agent-access.test.mjs process-tree.test.mjs modules.test.mjs",
+    "test": "node --test admin.test.mjs mcp.test.mjs connect.test.mjs claude-run.test.mjs device.test.mjs desktop.test.mjs hooks.test.mjs hook-file.test.mjs hook-orders.test.mjs hook-guard.test.mjs hook-runs.test.mjs hook-foreign.test.mjs hook-kept.test.mjs hook-adopt.test.mjs hook-compare.test.mjs pinbase-codex.test.mjs task-channel.test.mjs agents.test.mjs two-agents.test.mjs agent-states.test.mjs agent-access.test.mjs process-tree.test.mjs modules.test.mjs",
     "build:windows": "powershell.exe -NoProfile -File windows/build.ps1"
   },
-  "files": ["LICENSE", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "mcp-setup.mjs", "mcp-bridge.mjs", "hooks.mjs", "hook-file.mjs", "hook-orders.mjs", "hook-rules.mjs", "hook-guard.mjs", "hook-runs.mjs", "hook-foreign.mjs", "hook-kept.mjs", "hook-compare.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
+  "files": ["LICENSE", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-states.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "codex-client.mjs", "pinbase-codex.mjs", "desktop.mjs", "admin.mjs", "mcp-setup.mjs", "mcp-bridge.mjs", "hooks.mjs", "hook-file.mjs", "hook-orders.mjs", "hook-rules.mjs", "hook-guard.mjs", "hook-runs.mjs", "hook-foreign.mjs", "hook-kept.mjs", "hook-compare.mjs", "pairing.mjs", "README.de.md", "pinbase-connect-desktop.service"]
 }

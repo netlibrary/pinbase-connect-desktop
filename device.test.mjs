@@ -279,6 +279,15 @@ test('nur lokal aufgeführte Codex-Arbeitsorte können freigegeben werden',()=>{
   assert.throws(()=>validate({...config,tool:'claude',taskApprovals:[a.id]}),/taskApprovals/)
 })
 
+test('Rechte für Claude Code gelten nur für eigene Ordner und nur in der Windows-App',()=>{
+  assert.equal(validate(config).claude,undefined)
+  assert.deepEqual(validate({...config,claude:{[a.id]:'read',[b.id]:'edit'}}).claude,{[a.id]:'read',[b.id]:'edit'})
+  for(const claude of [null,true,'edit',['edit'],{[a.id]:'all'},{[a.id]:true},{[randomUUID()]:'read'}]) {
+    assert.throws(()=>validate({...config,claude}),/claude/)
+  }
+  assert.throws(()=>validate({...config,tool:'claude',taskApprovals:undefined,claude:{}}),/claude/)
+})
+
 test('version matches package and offline check never starts pairing',async t=>{
   const {spawnSync}=await import('node:child_process')
   const {mkdtemp,writeFile,rm}=await import('node:fs/promises')
@@ -454,6 +463,39 @@ function withAccess({state = 'active', read = async () => ({key, hash:'f'.repeat
   return Object.assign(io, {device})
 }
 
+test('mit Variable gehört der eigene Zugang nur Claude Code, sobald Pinbase beide kennt', async t => {
+  variable(t)
+  const both = {...slot(a), claude:randomUUID()}, beats = [], starts = []
+  let state = 'expired', knows = false
+  const asked = [], expired = []
+  // Das Fenster erfährt, wer noch einen Klick in Pinbase braucht, sobald Pinbase jede Änderung kennt.
+  const desktop = windowsApp({access:{read:async () => ({key, hash:'f'.repeat(64)})}, decisionVersion:0,
+    reported:needs => expired.push(['codex', 'claude'].filter(needs))})
+  const device = receiver({...config, claude:{[a.id]:'read'}}, async p => { starts.push(p.agent); return {busy:false, close(){}} }, async (url, options) => {
+    if (url.endsWith('/mcp')) return new Response('{}')
+    const data = JSON.parse(options.body)
+    if (!data.device) { asked.push(data.tool); return Response.json({task:null}) }
+    beats.push(data)
+    return Response.json({enabled:[knows ? both : {...both, claude:undefined}], ...(data.agentAccess ? {agentAccess:state} : {})})
+  }, desktop)
+  await device.poll('test')
+  knows = true
+  await device.poll('test')
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual(beats.map(b => b.agentAccess), [undefined, undefined, ...Array(2).fill({hash:'f'.repeat(64), tools:['claude']})])
+  // Codex arbeitet weiter mit der Variable, nur Claude Code wartet auf „Aktivieren“.
+  assert.deepEqual([starts, beats[3].diagnostics], [['codex'], {[both.claude]:'approval'}])
+  assert.deepEqual(expired, [[], [], ['claude'], ['claude']])
+  desktop.sync = () => { desktop.decisionVersion++ }
+  await device.poll('test')
+  assert.equal(expired.length, 4)
+  desktop.sync = () => {}
+  state = 'active'
+  await device.poll('test')
+  assert.deepEqual([starts, asked.at(-1), expired.at(-1)], [['codex', 'claude'], 'claude', []])
+})
+
 test('jeder Zustand des Zugangs startet Codex oder nennt den passenden Grund', async () => {
   for (const [state, code] of [['active'], ['waiting'], ['expired','approval'], ['locked','access_locked'],
     ['mismatch','access_changed'], [undefined,'approval'], ['neu','approval']]) {
@@ -465,7 +507,7 @@ test('jeder Zustand des Zugangs startet Codex oder nennt den passenden Grund', a
     assert.equal(io.started, state === 'active' ? 1 : 0, state)
     // Der Grund steht in jedem Lebenszeichen, nicht nur im ersten.
     assert.deepEqual(io.heartbeats.map(h => h.diagnostics), [{}, ...Array(2).fill(code ? {[a.id]:code} : {})], state)
-    assert.deepEqual(io.heartbeats[0].agentAccess, {hash:'f'.repeat(64)})
+    assert.deepEqual(io.heartbeats[0].agentAccess, {hash:'f'.repeat(64), tools:['codex','claude']})
     assert.ok(!JSON.stringify([io.heartbeats, io.reports]).includes(key))
   }
 })

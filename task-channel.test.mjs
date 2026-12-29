@@ -242,7 +242,7 @@ test('a fast pull uses the normal endpoint and rechecks local approval, includin
     calls.push(data.grant)
     if(work)config.taskApprovals=[]
     return Response.json({task:work})
-  },undefined,{book:chatBook(null,anchor,token)})
+  },undefined,{books:{codex:chatBook(null,anchor,token)}})
   await device.poll(token)
   await device.poll(token)
   await device.pull(token,new Set([randomUUID()]))

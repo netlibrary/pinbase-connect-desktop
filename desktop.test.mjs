@@ -22,9 +22,9 @@ const place = name => ({id:randomUUID(),projectId:randomUUID(), folder:join(proc
 test('Only a fresh pairing announces the first successful check, even after an initial retry',()=>{
   const events=[]
   const notify=connectionEvents({taskApprovals:[]},true,e=>events.push(e))
-  for(const type of ['grants','offline','online','online','offline','online']) notify({type})
+  for(const type of ['folders','offline','online','online','offline','online']) notify({type})
   assert.deepEqual(events,[
-    {type:'grants'}, {type:'offline'}, {type:'online',notice:'paired'},
+    {type:'folders'}, {type:'offline'}, {type:'online',notice:'paired'},
     {type:'online'}, {type:'offline'}, {type:'online'}
   ])
 })
@@ -67,7 +67,7 @@ function fixture() {
   const slot = request(local)
   const events=[], writes=[]
   const desktop=localDecisions(config,next=>writes.push(structuredClone(next)),event=>events.push(event),()=>time,()=>{})
-  const decision = (s,action='allow')=>({action,request:s.request,id:s.id})
+  const decision = (s,action='allow',rights={codex:true,claude:null})=>({action,request:s.request,id:s.id,...rights})
   return {local,other,config,desktop,slot,request,events,writes,decision,expire:()=>{time+=120001}}
 }
 
@@ -82,7 +82,7 @@ test('Import grants nothing and each explicit decision needs the same live reque
   assert.equal(writes.length,0)
   desktop.sync([slot],[])
   assert.deepEqual(config.taskApprovals,[slot.id])
-  desktop.handle(decision(slot,'revoke'))
+  desktop.handle(decision(slot,'folderSave',{codex:false,claude:null}))
   assert.deepEqual(config.taskApprovals,[])
   assert.equal(writes.length,2)
 })
@@ -134,7 +134,7 @@ test('The desktop opens the default browser and saves the pairing only after acc
     }
   }
   assert.equal((await done)[0],0)
-  assert.deepEqual(events,['welcome','browser','hooks','grants','online'])
+  assert.deepEqual(events,['welcome','browser','hooks','folders','online'])
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'Pinbase','Connect Desktop','machine.json'),'utf8')).taskApprovals,[])
 })
 
@@ -202,7 +202,7 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     "  if(report.approved.length){",
     "    if(report.approved[0]!=="+JSON.stringify(slot.grant)+") process.exit(7)",
     "    console.log('PBC '+JSON.stringify({type:'approvedReport'}))",
-    "    return Response.json({desktop:'windows',enabled:[]})",
+    "    return Response.json({desktop:'windows',enabled:["+JSON.stringify({id:slot.id,projectId:slot.projectId,grant:slot.grant})+"]})",
     "  }",
     "  return Response.json({desktop:'windows',enabled:["+JSON.stringify(slot)+"]})",
     "}"
@@ -223,14 +223,14 @@ test('Desktop IPC with a synthetic pairing, confirmation and revoke, no CLI or n
     if(['code','welcome','retry'].includes(event.type))code=true
     if(event.type==='hooks' && !hooks++) send({action:'hooksSave',show:true,accept:true})
     if(event.type==='hooksReport') shown=true
-    if(event.type==='ask' && !revoked)send({action:'allow',id:slot.id,request:slot.request})
+    if(event.type==='ask' && !revoked)send({action:'allow',id:slot.id,request:slot.request,folder:null,codex:true,claude:null})
     if(event.type==='cooldown' && approved && !reported) assert.fail('cooldown before approval report')
-    if(event.type==='grants' && event.items.length) approved=true
+    if(event.type==='folders' && event.items.length) approved=true
     if(event.type==='approvedReport'){
       assert.ok(approved)
       reported=true
-      send({action:'revoke',id:slot.id})
-    }else if(event.type==='grants' && approved && !event.items.length){
+      send({action:'folderSave',id:slot.id,codex:false,claude:null})
+    }else if(event.type==='folders' && approved && !event.items.length && !revoked){
       revoked=true
       // The next heartbeat is seconds away, but this one does not wait for it.
       refused=performance.now()
@@ -372,7 +372,7 @@ test('Only a matching path from the local picker adds a new folder',()=>{
   const {config,desktop,request,events,decision}=fixture()
   const slot=request(place('new'))
   desktop.sync([slot],[])
-  assert.equal(events[0].pick,true)
+  assert.equal(events.find(e=>e.type==='ask').pick,true)
   assert.throws(()=>desktop.handle({...decision(slot),folder:join(slot.folder,'other')}),/folder/)
   assert.deepEqual(desktop.declined(),[slot.request])
   const retry={...slot,request:randomUUID()}
@@ -412,7 +412,7 @@ test('Missing approval prevents any launch or task poll, revocation takes effect
   assert.deepEqual(responses.at(-1).approved,[slot.grant])
   assert.equal(launches,1)
   assert.equal(polls,1)
-  desktop.handle(decision(slot,'revoke'))
+  desktop.handle(decision(slot,'folderSave',{codex:false,claude:null}))
   await device.poll('test')
   assert.deepEqual(responses.at(-1).approved,[])
   assert.equal(polls,1)
@@ -507,6 +507,131 @@ test('Closing the pairing window cancels an outstanding request',async()=>{
   const session=await browserRequest()
   session.close()
   assert.equal(await session.result,null)
+})
+
+/** Folder that Pinbase lists for both agents, and what the window has been told */
+function shared() {
+  const all=fixture()
+  const {config,desktop,slot,other,request,events}=all
+  const second={...request(other),request:undefined}
+  const both=(...slots)=>slots.map(s=>({...s,claude:s.claude??=randomUUID()}))
+  const told=type=>events.filter(e=>e.type===type)
+  // What a heartbeat does with a valid answer
+  const answer=(enabled,expired=()=>false)=>{
+    desktop.retain(enabled.map(s=>s.id))
+    desktop.reported(expired)
+    desktop.sync(enabled,[])
+  }
+  const change=(s,codex,claude)=>desktop.handle({action:'folderSave',id:s.id,codex,claude})
+  return {...all,second,both,told,answer,change,state:()=>[config.taskApprovals,config.claude]}
+}
+
+test('One window decides for both agents, and the folder is saved once Pinbase knows of it',()=>{
+  const {config,slot,second,both,told,answer,change,decision,desktop,state,writes}=shared()
+  const {id,projectId,grant,request,folder}=slot
+  answer(both(slot,second))
+  assert.deepEqual(told('ask'),[{type:'ask',id,projectId,grant,request,title:'Project',folder,pick:false,expires:Date.parse(slot.expires),claudeAvailable:true}])
+  assert.deepEqual(told('folders'),[{type:'folders',claudeAvailable:true,items:[]}])
+  desktop.handle(decision(slot,'allow',{codex:false,claude:'read'}))
+  answer(both(slot,second))
+  assert.deepEqual(state(),[[],{[id]:'read'}])
+  assert.deepEqual(told('folderSaved'),[])
+  assert.deepEqual(told('folders').at(-1).items,[{id,title:'Project',folder,codex:false,claude:'read'}])
+  // One agent is enough. The request that is still listed opens nothing.
+  answer(both(slot,second),tool=>tool==='claude')
+  assert.deepEqual([told('ask').length,told('cancel').length,told('folderSaved')],[1,0,[{type:'folderSaved',id,activate:true}]])
+  // Only what Pinbase has to learn first takes a moment.
+  change(slot,false,'edit')
+  assert.deepEqual([told('folderSaved').length,config.claude],[2,{[id]:'edit'}])
+  change(slot,true,'edit')
+  assert.equal(told('folderSaved').length,2)
+  answer(both(slot,second),tool=>tool==='claude' && config.claude[id]===undefined)
+  assert.deepEqual(told('folderSaved').at(-1),{type:'folderSaved',id,activate:false})
+  assert.deepEqual(state(),[[id],{[id]:'edit'}])
+  change(slot,false,null)
+  assert.deepEqual([state(),told('folders').at(-1).items,told('folderSaved').length],[[[],{}],[],4])
+  assert.deepEqual([writes.at(-1).taskApprovals,writes.at(-1).claude],[[],{}])
+})
+
+test('Invalid choices change nothing and never widen what is allowed',()=>{
+  for(const rights of [{},{codex:true},{codex:'true',claude:null},{codex:true,claude:'all'},{codex:false,claude:null}]) {
+    const {slot,both,answer,desktop,state,writes}=shared()
+    answer(both(slot))
+    assert.throws(()=>desktop.handle({action:'allow',id:slot.id,request:slot.request,...rights}),/save/)
+    answer(both(slot))
+    assert.deepEqual([state(),writes.length,desktop.declined()],[[[],{}],0,[slot.request]])
+  }
+  const {slot,second,both,answer,change,config,state}=shared()
+  config.claude={[slot.id]:'read'}
+  answer(both(slot,second))
+  assert.throws(()=>change(slot,true,'write'),/save/)
+  // Without a request nobody can allow a folder.
+  assert.throws(()=>change(second,true,'edit'),/save/)
+  assert.throws(()=>change({id:randomUUID()},true,null),/save/)
+  assert.deepEqual(state(),[[],{[slot.id]:'read'}])
+})
+
+test('A folder turned off in Pinbase loses both approvals here, even if the file cannot be written yet',()=>{
+  const {config,local,other}=fixture()
+  let broken=true,file
+  const events=[]
+  const desktop=localDecisions(config,data=>{if(broken)throw Error('denied');file=structuredClone(data)},e=>events.push(e),Date.now,()=>{})
+  config.taskApprovals=[local.id,other.id]
+  config.claude={[local.id]:'edit',[other.id]:'read'}
+  desktop.retain([other.id])
+  assert.deepEqual([config.taskApprovals,config.claude,file],[[other.id],{[other.id]:'read'},undefined])
+  assert.deepEqual(events.at(-1).items.map(i=>i.id),[other.id])
+  broken=false
+  desktop.retain([other.id])
+  assert.deepEqual([file.taskApprovals,file.claude],[[other.id],{[other.id]:'read'}])
+  file=undefined
+  desktop.retain([other.id])
+  assert.equal(file,undefined)
+})
+
+test('An older Pinbase hides Claude Code and leaves its approvals alone until the folder is ended',()=>{
+  const {config,slot,second,told,answer,change,decision,desktop,state,both}=shared()
+  config.claude={[slot.id]:'edit',[second.id]:'read'}
+  config.taskApprovals=[second.id]
+  answer([slot,second])
+  assert.deepEqual(told('folders').at(-1),{type:'folders',claudeAvailable:false,items:[{id:second.id,title:'Project',folder:second.folder,codex:true,claude:null}]})
+  // Codex is not allowed in the first folder, so Pinbase still needs an answer.
+  assert.equal(told('ask')[0].claudeAvailable,false)
+  desktop.handle(decision(slot))
+  answer([slot,second])
+  answer([slot,second])
+  assert.deepEqual(state(),[[second.id,slot.id],{[slot.id]:'edit',[second.id]:'read'}])
+  change(second,false,null)
+  assert.deepEqual(state(),[[slot.id],{[slot.id]:'edit'}])
+  answer(both(slot,second))
+  assert.deepEqual(told('folders').at(-1).items.map(i=>i.claude),['edit'])
+  // An empty answer says nothing about what Pinbase knows.
+  answer([])
+  assert.equal(told('folders').at(-1).claudeAvailable,true)
+})
+
+test('Files of 1.9.2 mean the same, and Claude Code keeps its rights only in the same folder',()=>{
+  const {local,other}=fixture()
+  const remote={anchor:local.id,tool:'codex',places:[local,other]}
+  const old={...remote,taskApprovals:[local.id]}
+  assert.deepEqual(syncedSetup(remote,old),{...remote,taskApprovals:[local.id],claude:{}})
+  const saved={...old,claude:{[local.id]:'read',[other.id]:'edit'}}
+  assert.deepEqual(syncedSetup(remote,saved).claude,saved.claude)
+  const moved={...remote,places:[local,{...other,folder:join(process.cwd(),'moved')}]}
+  assert.deepEqual(syncedSetup(moved,saved).claude,{[local.id]:'read'})
+  assert.deepEqual(syncedSetup({...remote,places:[{...local,projectId:randomUUID()},other]},saved).claude,{[other.id]:'edit'})
+  // Pinbase itself never allows anything.
+  assert.deepEqual(importSetup({...remote,claude:{[local.id]:'edit'}}).claude,{})
+})
+
+test('A long outage is also announced if only Claude Code is allowed somewhere',()=>{
+  let time=0
+  const events=[]
+  const notify=connectionEvents({taskApprovals:[],claude:{folder:'read'}},false,e=>events.push(e),()=>time)
+  notify({type:'offline'})
+  time+=300_000
+  notify({type:'offline'})
+  assert.equal(events.at(-1).notice,'unavailable')
 })
 
 test('Reuse only an authenticated device and identical local folders. Never inherit remote permissions',async t=>{

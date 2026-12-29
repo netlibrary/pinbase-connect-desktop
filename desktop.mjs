@@ -12,7 +12,8 @@ import { homedir } from 'node:os'
 import { join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
-import { runDevice, sameFolder, validate } from './device.mjs'
+import { agentStates } from './agent-states.mjs'
+import { knowsClaude, runDevice, sameFolder, validate } from './device.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 function safeFolder(folder) {
@@ -27,7 +28,7 @@ function verifyLocal(folder) {
 export function importSetup(data) {
   if (data.tool !== 'codex' || !Array.isArray(data.places) || data.places.some(p => !safeFolder(p.folder))) throw Error('config')
   // The server supplies candidates only. Permissions come from the local dialog.
-  return validate({anchor:data.anchor, tool:'codex', taskApprovals:[],
+  return validate({anchor:data.anchor, tool:'codex', taskApprovals:[], claude:{},
     places:data.places.map(({id,projectId,folder})=>({id,projectId,folder}))})
 }
 
@@ -39,37 +40,77 @@ export function saveSetup(file, data) {
   } finally { try { unlinkSync(temp) } catch {} }
 }
 
+/** Folders in which at least one agent may take tasks */
+const anyAllowed = config => config.taskApprovals.length>0 || Object.keys(config.claude ?? {}).length>0
+
 export function localDecisions(config, save, notify, now=Date.now, verify=verifyLocal) {
+  config.claude ??= {}
   const denied = new Set()
   const pending = new Map()
+  const titles = new Map()
+  // Saved folders whose window still waits to hear whether Pinbase needs one more click
+  const saved = new Set()
   // Only local decisions can advance this counter and wake a busy receiver.
   let decisionVersion = 0
+  // Whether Pinbase takes an approval for Claude Code. Unknown until it has named a folder.
+  let claudeAvailable
+  let shown, unsaved = false
+  const clean = title => String(title ?? '').replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,100)
+  // An older Pinbase does not know Claude Code. Its approvals stay in the file and are not shown.
+  const claudeOf = id => claudeAvailable===false ? null : config.claude[id] ?? null
+  const allowed = id => config.taskApprovals.includes(id) || !!claudeOf(id)
   const prompt = slot => {
     const known = config.places.find(p=>p.id === slot.id)
     if (known && (known.projectId !== slot.projectId || !sameFolder(known.folder,slot.folder))) return null
-    const title = String(slot.title ?? '').replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,100)
     return {type:'ask', id:slot.id, projectId:slot.projectId, grant:slot.grant, request:slot.request,
-      title, folder:known?.folder ?? slot.folder, pick:!known, expires:Date.parse(slot.expires)}
+      title:clean(slot.title), folder:known?.folder ?? slot.folder, pick:!known, expires:Date.parse(slot.expires),
+      claudeAvailable:!!claudeAvailable}
   }
   function display() {
-    notify({type:'grants',items:config.places.filter(p=>config.taskApprovals.includes(p.id))
-      .map(({id,folder})=>({id,folder}))})
+    const event = {type:'folders', ...(claudeAvailable===undefined ? {} : {claudeAvailable}),
+      items:config.places.filter(p=>allowed(p.id)).map(({id,folder})=>
+        ({id, title:titles.get(id) || null, folder, codex:config.taskApprovals.includes(id), claude:claudeOf(id)}))}
+    const text = JSON.stringify(event)
+    if (text!==shown) notify(event)
+    shown = text
   }
-  function persist(places,taskApprovals) {
-    save({...config, places, taskApprovals})
+  /** What the window has sent, as {codex, claude}. Undefined if it is not a valid choice. */
+  function choice({id,codex,claude}) {
+    if (typeof codex!=='boolean' || ![null,'read','edit'].includes(claude)) return
+    // The window could not show Claude Code. Its approval only ends together with the whole folder.
+    if (claudeAvailable===false) claude = codex ? config.claude[id] ?? null : null
+    return {codex,claude}
+  }
+  function persist(id,places,{codex,claude}) {
+    const taskApprovals = [...config.taskApprovals.filter(other=>other!==id), ...(codex ? [id] : [])]
+    const modes = {...config.claude}
+    delete modes[id]
+    if (claude) modes[id] = claude
+    save({...config, places, taskApprovals, claude:modes})
     config.places.splice(0,config.places.length,...places)
     config.taskApprovals=taskApprovals
+    config.claude=modes
+    unsaved = false
     decisionVersion++
     display()
   }
   return {
     display,
+    get claudeAvailable() { return claudeAvailable },
+    allows:tool=>tool==='claude' ? Object.keys(config.claude).length>0 : config.taskApprovals.length>0,
+    titleOf:id=>titles.get(id) || null,
     declined:()=>[...denied],
     get decisionVersion() { return decisionVersion },
     notify,
     handle(message) {
-      if (message?.action === 'revoke' && config.taskApprovals.includes(message.id)) {
-        persist([...config.places],config.taskApprovals.filter(id=>id!==message.id))
+      if (message?.action === 'folderSave') {
+        const {id} = message, next = choice(message)
+        // A folder that is not allowed yet needs a request from Pinbase.
+        if (!next || !allowed(id)) throw Error('save')
+        const more = next.codex && !config.taskApprovals.includes(id) || next.claude && !config.claude[id]
+        persist(id,[...config.places],next)
+        if (more) saved.add(id)
+        else notify({type:'folderSaved',id,activate:false})
         return
       }
       const ask = pending.get(message?.request)
@@ -81,23 +122,46 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
       } else if (message.action==='allow') {
         // For new workspaces the local folder picker is authoritative.
         const folder = ask.pick ? message.folder : ask.folder
+        const next = choice(message)
         try {
+          if (!next?.codex && !next?.claude) throw Error('save')
           if (!safeFolder(folder) || !sameFolder(folder,ask.folder)) throw Error('folder')
           verify(folder)
-        } catch {
+        } catch (e) {
           pending.delete(ask.request)
           denied.add(ask.request)
-          throw Error('folder')
+          throw Error(e.message==='save' ? 'save' : 'folder')
         }
-        ask.decision = folder
+        ask.decision = {...next,folder}
       }
+    },
+    /** Pinbase lists these folders. Any other was turned off there. If it comes back, it needs a new yes on this computer. */
+    retain(ids) {
+      const gone = config.places.filter(({id})=>!ids.includes(id) && (config.taskApprovals.includes(id) || config.claude[id])).map(p=>p.id)
+      if (gone.length) {
+        config.taskApprovals = config.taskApprovals.filter(id=>!gone.includes(id))
+        config.claude = Object.fromEntries(Object.entries(config.claude).filter(([id])=>!gone.includes(id)))
+        unsaved = true
+        display()
+      }
+      // It counts right away, even if the file cannot be written until later.
+      if (unsaved) try { save(config); unsaved = false } catch {}
+    },
+    /** Pinbase knows of every saved folder. expired(tool) says whether the agent needs a new access, which only a click there allows. */
+    reported(expired) {
+      for (const id of saved) notify({type:'folderSaved', id,
+        activate:config.taskApprovals.includes(id) && expired('codex') || !!claudeOf(id) && expired('claude')})
+      saved.clear()
     },
     sync(enabled,acknowledged) {
       for (const id of acknowledged) denied.delete(id)
+      if (enabled.length) claudeAvailable = knowsClaude(enabled)
+      for (const {id,title} of enabled) if (uuid(id) && title) titles.set(id,clean(title))
+      display()
       const live = new Set()
       for (const slot of enabled) {
         if (![slot.request,slot.id,slot.projectId,slot.grant].every(uuid) || !safeFolder(slot.folder) ||
-          denied.has(slot.request) || config.taskApprovals.includes(slot.id)) continue
+          denied.has(slot.request) || allowed(slot.id)) continue
         const current = prompt(slot)
         if (!current || !(current.expires>now() && current.expires<=now()+180000)) continue
         const prior = pending.get(current.request)
@@ -110,15 +174,18 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
           continue
         } else if (prior.decision) {
           // Recheck the request and its exact grant on a fresh heartbeat before persisting.
+          pending.delete(slot.request)
           try {
-            verify(prior.decision)
+            const {folder} = prior.decision
+            verify(folder)
             const places = [...config.places]
-            if (prior.pick) places.push({id:slot.id,projectId:slot.projectId,folder:prior.decision})
-            persist(places,[...config.taskApprovals,slot.id])
+            if (prior.pick) places.push({id:slot.id,projectId:slot.projectId,folder})
+            persist(slot.id,places,prior.decision)
+            saved.add(slot.id)
           } catch {
             denied.add(slot.request)
             decisionVersion++
-            notify({type:'saveError'})
+            notify({type:'saveError',id:slot.id})
           }
           continue
         }
@@ -136,9 +203,11 @@ export function localDecisions(config, save, notify, now=Date.now, verify=verify
 export function syncedSetup(remote,previous) {
   const config=importSetup(remote)
   if(previous?.anchor===config.anchor && previous.tool==='codex'){
-    config.taskApprovals=config.places.filter(p=>previous.taskApprovals?.includes(p.id) &&
+    const same=config.places.filter(p=>
       previous.places.some(old=>p.id===old.id && p.projectId===old.projectId && sameFolder(p.folder,old.folder))
     ).map(p=>p.id)
+    config.taskApprovals=same.filter(id=>previous.taskApprovals?.includes(id))
+    config.claude=Object.fromEntries(same.filter(id=>previous.claude?.[id]).map(id=>[id,previous.claude[id]]))
   }
   return config
 }
@@ -155,7 +224,7 @@ export function connectionEvents(config, newlyPaired, send, now=()=>performance.
     } else if(event.type==='offline') {
       const time=now()
       offlineSince??=time
-      if(!warned && time-offlineSince>=5*60_000 && config.taskApprovals.length) {
+      if(!warned && time-offlineSince>=5*60_000 && anyAllowed(config)) {
         event={...event,notice:'unavailable'}
         warned=true
       }
@@ -182,19 +251,26 @@ async function main() {
     accept:()=>false,refuse:async()=>{},post:async()=>false,refresh:async()=>{}})
   void alone.tend()
   const tending=setInterval(()=>{if(!desktop?.hooks)void alone.tend()},60000)
-  let desktop,wake,request,stopping=false,clicked=false
+  let desktop,states,wake,request,stopping=false,clicked=false
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}
   })
-  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; desktop?.hooks?.close(); request?.close(); wake?.()}
+  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; desktop?.finishing?.(); desktop?.hooks?.close(); request?.close(); wake?.()}
   input.on('close',stop)
   input.on('line',line=>{
+    let msg
     try {
-      const msg=JSON.parse(line)
+      msg=JSON.parse(line)
       if(msg.action==='stop'){stop();return}
       // Withdrawing an approval still ends running work while the app waits for it.
-      if(stopping && msg.action!=='revoke') return
+      if(stopping && msg.action!=='folderSave') return
+      if(msg.action==='agentsCheck'){
+        // A running app keeps the PATH it was started with. This one names what was installed since then as well.
+        if(typeof msg.path==='string' && msg.path && msg.path.length<32768 && !/\p{Cc}/u.test(msg.path)) process.env.PATH=msg.path
+        void states?.check()
+        return
+      }
       if(msg.action==='mcpInstall'||msg.action==='mcpSeparate'){void desktop?.installer?.handle(msg);return}
       if(msg.action==='hooksSave'){
         void desktop?.hooks?.set(msg).then(()=>wake?.(),()=>notify({type:'saveError'}))
@@ -212,7 +288,7 @@ async function main() {
       if(msg.action==='connect' && !desktop){clicked=true;request?.close()}
       else {desktop?.handle(msg);desktop?.enforce?.()}
       wake?.()
-    } catch(e){notify({type:e.message==='folder'?'folderError':'saveError'});wake?.()}
+    } catch(e){notify({type:e.message==='folder'?'folderError':'saveError',id:msg?.id});wake?.()}
   })
   try {
     let config, retry=false, newlyPaired=false, unreachable=false
@@ -266,7 +342,12 @@ async function main() {
     saveSetup(file,config)
     await alone.leave()
     if(stopping) return
-    desktop=localDecisions(config,data=>saveSetup(file,data),connectionEvents(config,newlyPaired,notify))
+    const tell=connectionEvents(config,newlyPaired,notify)
+    desktop=localDecisions(config,data=>saveSetup(file,data),event=>{
+      tell(event)
+      if(event.type==='folders') states?.update()
+    })
+    states=agentStates(notify,{waits:desktop.allows,hidden:tool=>tool==='claude' && desktop.claudeAvailable===false})
     desktop.installer=installer(config,notify)
     const token=await pairingToken(config.anchor)
     desktop.access=agentAccess(join(root,'access'),config.anchor,token)

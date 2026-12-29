@@ -60,7 +60,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     if (!s.local) {
       const {id, projectId, folder, agent, grant} = s.slot
       s.local = {grant, connectionId:id, projectId, folder, machine, tool:agent, anchor}
-      s.routes = live.book?.forPlace(s.local)
+      s.routes = live.books?.[agent]?.forPlace(s.local)
     }
     return s.local
   }
@@ -144,12 +144,17 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
   }
 
   function enforce() {
-    for (const s of slots.values()) if (!permits(s.slot)) end(s)
+    for (const s of slots.values()) {
+      if (!permits(s.slot)) end(s)
+      else s.client?.enforce?.()
+    }
   }
   return {
     get busy() { return [...slots.values()].some(working) },
     /** Work or a result Pinbase does not know the end of yet */
     get unfinished() { return [...slots.keys()].some(this.pending) },
+    /** The slots that work or still have a result to report */
+    get work() { return [...slots.values()].filter(s => owns(s) && (working(s) || unreported(s))).map(s => s.slot) },
     pending(grant) {
       const s = slots.get(grant)
       return !!s && owns(s) && (working(s) || !!s.asking || unreported(s))
@@ -160,7 +165,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
       return !!s?.client && (!s.client.offline || unreported(s))
     },
     problem: grant => slots.get(grant)?.problem,
-    /** Ends at once what lost its approval on this computer. */
+    /** Ends at once what lost its approval on this computer or may now do less than it was started with. */
     enforce,
     /** Takes over the slots Pinbase has confirmed. Whatever is missing ends at once. */
     keep(list) {

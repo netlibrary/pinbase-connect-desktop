@@ -4,15 +4,17 @@ import { join } from 'node:path'
 import { channelUrl } from './pinbase.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+/** Claude Code in the Windows app keeps its chats in a file of its own. Older versions never touch it. */
+export const claudeChats = '.claude.chats'
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const scope = ({anchor, tool, projectId, connectionId, folder, grant}) =>
   digest([anchor, tool, projectId, connectionId, folder, grant])
 
 // Never take a thread ID from the network. The file is bound to this pairing
 // and contains only IDs, version digests and a fingerprint of the local grant.
-export function chatBook(home, anchor, token) {
+export function chatBook(home, anchor, token, end = '.chats') {
   if (!uuid(anchor)) throw Error('config')
-  const file = home && join(home, anchor + '.chats')
+  const file = home && join(home, anchor + end)
   const sign = entries => createHmac('sha256', token).update('pinbase-chats-v1:' + anchor + ':' + JSON.stringify(entries)).digest()
   let rows = []
   if (file) {

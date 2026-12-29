@@ -60,30 +60,41 @@ const claudeSays = (claude, args) => new Promise(resolve => {
     resolve({ code: error ? error.code : 0, out: String(out ?? '') }))
 })
 
-/** Whether Claude Code can work for the Windows app: "missing", "old", "login", "failed" or "ready". Every state counts for a minute. */
-export function claudeReadiness({ find = findClaude, say = claudeSays, now = Date.now } = {}) {
+/**
+ * Whether an agent can work for the Windows app: "missing", "old", "login", "failed" or "ready". Every state counts for a
+ * minute. find() returns its program or throws, look(program) returns the state.
+ */
+export function readiness({ find, look, now = Date.now, absent = () => 'missing' }) {
   let known, pending
-  async function look(claude) {
+  return {
+    /** The program the last state is about */
+    get program() { return known?.program },
+    /** While somebody watches the state, a shorter age makes it follow sooner. */
+    async check(age = 60_000) {
+      let program
+      try { program = await find() } catch (error) {
+        known = undefined
+        return absent(error)
+      }
+      if (known?.program === program && now() - known.at < (known.refused ? 60_000 : age)) return known.state
+      pending ??= look(program).then(state => known = { program, state, at: now() }).finally(() => { pending = undefined })
+      return (await pending).state
+    },
+    /** A run could not sign in. The agent itself may still take an expired login for a valid one. */
+    refused(program) { known = { program, state: 'login', at: now(), refused: true } }
+  }
+}
+export function claudeReadiness({ find = findClaude, say = claudeSays, now } = {}) {
+  const state = readiness({ find, now, async look(claude) {
     const version = /^(\d+)\.(\d+)\.(\d+)/.exec((await say(claude, ['--version'])).out)?.slice(1).map(Number)
     if (!version) return 'failed'
     const at = version.findIndex((part, i) => part !== oldestClaude[i])
     if (at >= 0 && version[at] < oldestClaude[at]) return 'old'
     const { code } = await say(claude, ['auth', 'status'])
     return code === 0 ? 'ready' : code === 1 ? 'login' : 'failed'
-  }
-  return {
-    /** While somebody watches the state, a shorter age makes it follow sooner. */
-    async check(age = 60_000) {
-      let claude
-      try { claude = find() } catch { return 'missing' }
-      if (known?.claude === claude && now() - known.at < (known.refused ? 60_000 : age)) return known.state
-      pending ??= look(claude).then(state => { known = { claude, state, at: now() } }).finally(() => { pending = undefined })
-      await pending
-      return known.state
-    },
-    /** A run could not sign in. Claude Code itself may still take an expired login for a valid one. */
-    refused() { try { known = { claude: find(), state: 'login', at: now(), refused: true } } catch {} }
-  }
+  } })
+  const { refused } = state
+  return Object.assign(state, { refused() { try { refused(find()) } catch {} } })
 }
 export const claudeState = claudeReadiness()
 const claudeProblems = { missing: 'claude_missing', old: 'claude_old', login: 'claude_login', failed: 'claude' }
@@ -208,6 +219,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       void end()
       return true
     },
+    /** Ends a run that may still change files although the user has limited the folder to reading. It reports its end as usual. */
+    enforce() { if (child && mode === 'edit' && app.mode() !== 'edit') void end() },
     close() {
       closing.abort()
       if (child) void end()

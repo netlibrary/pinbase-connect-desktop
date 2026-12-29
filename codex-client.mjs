@@ -154,9 +154,11 @@ export async function windowsCodex(path, lookup = registeredCodex, exists = isFi
 }
 
 let discovery
-function resolveCodex() {
-  if (!discovery || Date.now() >= discovery.until) {
-    discovery = { until: Date.now() + 60_000, result: windowsCodex(process.env.PATH || '') }
+/** Program for Codex on Windows. The result counts for a minute, but only for the same PATH. */
+export function findCodex(age = 60_000) {
+  const path = process.env.PATH || ''
+  if (discovery?.path !== path || Date.now() - discovery.at >= age) {
+    discovery = { path, at: Date.now(), result: windowsCodex(path) }
   }
   return discovery.result
 }
@@ -185,7 +187,7 @@ export function toolInventory(probe, now = () => performance.now()) {
 // Nur eigene, lokal zugeordnete Chats dieses Arbeitsorts. env enthält den Zugang von Pinbase Desktop und geht
 // ausschließlich an diesen Prozess.
 export async function connectCodex(cwd, executable = 'codex', args = ['app-server', '--listen', 'stdio://'], approvedProject, signal, env) {
-  if (process.platform === 'win32' && executable === 'codex') executable = await resolveCodex()
+  if (process.platform === 'win32' && executable === 'codex') executable = await findCodex()
   let child, run
   try {
     // Every request for approval is answered here. The variable keeps the hook "Let me know" from asking the user for a yes.

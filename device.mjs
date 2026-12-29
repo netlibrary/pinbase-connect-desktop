@@ -11,7 +11,7 @@ import { claudeClient } from './connect.mjs'
 import { computerUrl, memoryUrl, serverName } from './pinbase.mjs'
 import { runBook } from './process-tree.mjs'
 
-import { chatBook, taskChannel } from './task-channel.mjs'
+import { chatBook, claudeChats, taskChannel } from './task-channel.mjs'
 
 const desktopVersion = '1.9.2'
 const variableName = 'PINBASE_MEMORY_KEY_CODEX'
@@ -29,6 +29,11 @@ export function validate(config) {
   if (config.taskApprovals !== undefined && (config.tool !== 'codex' ||
       !Array.isArray(config.taskApprovals) || !config.taskApprovals.every(id => config.places.some(p => p.id === id)))) {
     throw Error('taskApprovals')
+  }
+  // What Claude Code may do in a folder of the Windows app. Without an entry it may not work there.
+  if (config.claude !== undefined && (config.tool !== 'codex' || !config.claude || typeof config.claude !== 'object' || Array.isArray(config.claude) ||
+      !Object.entries(config.claude).every(([id, mode]) => config.places.some(p => p.id === id) && ['read', 'edit'].includes(mode)))) {
+    throw Error('claude')
   }
   return config
 }
@@ -111,6 +116,9 @@ async function rejectedKey(key, fetcher) {
 const accessCodes = {waiting:null, expired:'approval', locked:'access_locked', mismatch:'access_changed',
   unknown:'approval', store:'access_store'}
 
+/** Only a server that knows two agents names a grant for Claude Code. */
+export const knowsClaude = enabled => enabled.some(p => uuid(p.claude))
+
 // Der Dienst wählt ausschließlich Kennungen aus der lokal bestätigten Liste.
 // Werkzeug, Prozessargumente und Arbeitsverzeichnis kommen nie aus der Antwort.
 export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
@@ -118,7 +126,10 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   const {anchor,tool,places} = config
   const machine = hostname()
   const variable = tool === 'codex' ? memoryVariable() : null
-  const access = tool === 'codex' && !variable ? desktop?.access : undefined
+  // The Windows app is paired as "codex" and serves both agents.
+  const access = tool === 'codex' ? desktop?.access : undefined
+  // The key in the variable is for Codex only.
+  const ownAccess = agent => !!access && !(agent === 'codex' && variable)
   // Der Zugang und sein Zustand gelten bis zur nächsten Antwort auf ein Lebenszeichen.
   let credential, accessState
   const now = live.now ?? Date.now
@@ -134,12 +145,15 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
     }
     return now() < pausedUntil ? 'access_env' : undefined
   }
-  // undefined: Codex darf arbeiten. null: warten.
-  const blocked = async () => variable ? variableProblem() : access && accessState !== 'active' ? accessCodes[accessState ?? 'waiting'] : undefined
+  const usable = ({agent}) => !ownAccess(agent) || accessState === 'active'
+  // undefined: Der Agent darf arbeiten. null: warten.
+  const blocked = async slot => slot.agent === 'codex' && variable ? variableProblem()
+    : usable(slot) ? undefined : accessCodes[accessState ?? 'waiting']
   let grants = [], strays = []
-  let newGrants = false, holds = false
+  // twoAgents: Pinbase knows both agents. Unknown until it has named a folder.
+  let newGrants = false, twoAgents
   let reportedVersion = desktop?.decisionVersion
-  const permits = p => tool !== 'codex' || config.taskApprovals?.includes(p.id)
+  const permits = p => tool !== 'codex' || (p.agent === 'claude' ? !!config.claude?.[p.id] : !!config.taskApprovals?.includes(p.id))
   const report = () => grants.filter(permits).map(p=>p.grant)
   const checkFolder = async path => {
     const folder = await realpath(path)
@@ -147,25 +161,32 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   }
   async function start(slot) {
     const {folder} = slot
+    if (slot.agent === 'claude') return claudeClient(folder, undefined, tool === 'claude' ? {runs:live.runs}
+      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id]}})
     const projectId = config.taskApprovals?.includes(slot.id) ? slot.projectId : undefined
-    return slot.agent==='codex' ? readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
-      : claudeClient(folder, undefined, {runs:live.runs})
+    return readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
   }
   const agents = agentSlots({anchor, machine, permits, blocked, fetcher, live,
     launch:launch || start, verify:launch ? () => {} : checkFolder,
-    usable:() => !access || accessState === 'active', holds:() => holds, stopping:() => !!desktop?.stopping,
+    usable, holds:() => !!twoAgents, stopping:() => !!desktop?.stopping,
     onProblem:code => { if (code === 'memory') checked = false }})
   function problems() {
-    const codes = grants.map(p => [p.id, permits(p) ? agents.problem(p.grant) : 'permission']).filter(([,code]) => code)
+    // The folder stands for the agent of the pairing, Claude Code in the Windows app for its own grant.
+    // One agent is enough. The other one is not missing.
+    const free = new Set(grants.filter(permits).map(p => p.id))
+    const codes = grants.map(p => [p.agent === tool ? p.id : p.grant,
+      permits(p) ? agents.problem(p.grant) : free.has(p.id) ? undefined : p.agent === tool && 'permission']).filter(([,code]) => code)
     return new Map([...strays.map(id => [id,'manifest']), ...codes])
   }
   return {
-    get interval() { return (grants.length+1)*1100 },
+    get interval() { return (grants.length+1)*(twoAgents ? 500 : 1100) },
     get reportDue() { return newGrants || desktop?.decisionVersion !== reportedVersion },
     get busy() { return !!desktop?.installer?.busy || !!desktop?.hooks?.busy || agents.busy },
     get running() { return agents.busy },
     /** Running work, or a result Pinbase does not know yet */
     get unfinished() { return agents.unfinished },
+    /** The folders and agents it waits for */
+    get work() { return agents.work },
     /** Ends at once what is no longer approved on this computer */
     enforce:agents.enforce,
     close:agents.close,
@@ -179,25 +200,29 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
     async poll(token) {
       agents.enforce()
       reportedVersion = desktop?.decisionVersion
-      const approved = report()
+      const reported = report()
+      const free = grants.filter(permits)
       const declined = desktop?.declined() ?? []
-      const watch = live.channel?.needsTicket(approved)
+      const watch = live.channel?.needsTicket(reported)
       if (!desktop?.stopping) await desktop?.hooks?.ready?.()
       const showHooks = desktop?.hooks?.show
       const takeOrders = desktop?.hooks?.accept === true
       // Gemeldet wird nur der Fingerabdruck eines Zugangs, der schon sicher gespeichert ist.
-      credential = access ? await access.read().catch(() => undefined) : undefined
+      const reads = !!access && (!variable || !!twoAgents)
+      credential = reads ? await access.read().catch(() => undefined) : undefined
       const found = problems()
       const response = await fetcher(computerUrl, {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-        body:JSON.stringify({device:anchor,machine,tool,...(watch ? {watch:true} : {}),desktop:desktop?'windows':'console',desktopVersion,approved,declined,
+        body:JSON.stringify({device:anchor,machine,tool,...(watch ? {watch:true} : {}),desktop:desktop?'windows':'console',desktopVersion,approved:free.filter(p => p.agent === tool).map(p => p.grant),declined,
+          // Without this field Claude Code counts as allowed nowhere. An empty one says that this app serves two agents.
+          ...(desktop && tool === 'codex' ? {claude:Object.fromEntries(free.filter(p => p.agent === 'claude').map(p => [p.grant, config.claude[p.id]]))} : {}),
           ...(desktop?.installer ? {mcpSetup:true} : {}),
           ...(desktop?.admin ? {adminMenu:true} : {}),
           // Switches that cannot be read right now are not reported as off: Pinbase would drop the list
           // and end waiting orders. Without hookOrders it leaves both as they are.
           ...(desktop?.hooks ? showHooks === undefined ? {hooks:true} : {hooks:showHooks,hookOrders:takeOrders,hookGuards:true,hookForeign:true} : {}),
-          ...(credential ? {agentAccess:{hash:credential.hash}} : {}),
+          ...(credential ? {agentAccess:{hash:credential.hash, tools:variable ? ['claude'] : ['codex','claude']}} : {}),
           problems:[...found.keys()],diagnostics:Object.fromEntries(found)})
       })
       if (response.status===401) {
@@ -208,7 +233,10 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
       if (!response.ok) throw Error('offline')
       const {enabled,desktop:protocol,adminMenu,mcpSetup,ticket,hooks,hookOrders,hookGuards,hookForeign,agentAccess} = await response.json()
       if (!Array.isArray(enabled)) throw Error('invalid')
-      if (access) accessState = !credential ? 'store' : ['active','waiting','expired','locked','mismatch'].includes(agentAccess) ? agentAccess : 'unknown'
+      if (reads) accessState = !credential ? 'store' : ['active','waiting','expired','locked','mismatch'].includes(agentAccess) ? agentAccess : 'unknown'
+      if (enabled.length) twoAgents = knowsClaude(enabled)
+      const match = p => enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
+      desktop?.retain?.(places.filter(match).map(p => p.id))
       // While the app is quitting, only running work still counts.
       if (!desktop?.stopping) {
         desktop?.admin?.authorize(protocol==='windows' && adminMenu===true)
@@ -220,22 +248,26 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
         // that said yes. Reading never delays the heartbeat.
         if (hooks === true && showHooks) void desktop?.hooks?.sync()
       }
-      // Only a server that knows two agents names both, and only that one knows a slot on hold.
-      holds = enabled.some(x => 'claude' in x)
+      // Pinbase has heard of every change on this computer and answered for it.
+      if (desktop?.decisionVersion === reportedVersion) desktop?.reported?.(agent => ownAccess(agent) && accessState === 'expired')
       grants = places.flatMap(p => {
-        const match = enabled.find(x => x.id===p.id && x.projectId===p.projectId && uuid(x.grant))
-        return match ? [{...p,agent:tool,grant:match.grant}] : []
+        const {grant, claude} = match(p) ?? {}
+        return [...(grant ? [{...p,agent:tool,grant}] : []),
+          ...(desktop && tool === 'codex' && uuid(claude) && claude !== grant ? [{...p,agent:'claude',grant:claude}] : [])]
       })
       strays = enabled.filter(x => uuid(x.id) && !grants.some(p => p.id === x.id)).map(x => x.id)
       agents.keep(grants)
       const current = grants.filter(permits)
-      newGrants = !!live.channel && !!protocol && current.some(p => !approved.includes(p.grant))
-      live.book?.reconcile(current.map(p => ({...p,connectionId:p.id,anchor,tool})))
-      if (watch) live.channel.connect(ticket,approved.filter(grant => current.some(p => p.grant === grant)))
-      // Report a freshly confirmed grant before waiting for other Codex processes.
+      newGrants = !!live.channel && !!protocol && current.some(p => !reported.includes(p.grant))
+      // A server that does not know Claude Code says nothing about its chats.
+      for (const [agent, book] of Object.entries(live.books ?? {})) if (agent === tool || twoAgents) {
+        book.reconcile(current.filter(p => p.agent === agent).map(p => ({...p,connectionId:p.id,anchor,tool:agent})))
+      }
+      if (watch) live.channel.connect(ticket,reported.filter(grant => current.some(p => p.grant === grant)))
+      // Report a freshly confirmed grant before waiting for other agents.
       // No work starts until the server has received the exact grant.
       if (desktop?.stopping || desktop?.decisionVersion !== reportedVersion) return true
-      await within(agents.visit(current.filter(p => !protocol || approved.includes(p.grant)).map(p => p.grant), token))
+      await within(agents.visit(current.filter(p => !protocol || reported.includes(p.grant)).map(p => p.grant), token))
       return true
     }
   }
@@ -299,7 +331,7 @@ export async function runDevice(config, option, desktop) {
   const file = join(home,config.anchor+'.machine')
   if (option==='--forget') {
     await unlink(file).catch(e=>{ if(e.code!=='ENOENT') throw e })
-    for (const end of ['.chats','.runs']) await unlink(join(home,config.anchor+end)).catch(e=>{ if(e.code!=='ENOENT') throw e })
+    for (const end of ['.chats',claudeChats,'.runs']) await unlink(join(home,config.anchor+end)).catch(e=>{ if(e.code!=='ENOENT') throw e })
     console.log('Local pairing removed. Disconnect the computer in Pinbase too.')
     return
   }
@@ -323,21 +355,32 @@ export async function runDevice(config, option, desktop) {
     resume?.()
   }
   const channel = taskChannel(wake)
-  const book = chatBook(saved || option === '--remember' ? home : null, config.anchor, token)
+  const kept = saved || option === '--remember' ? home : null
+  const books = {[config.tool]:chatBook(kept, config.anchor, token)}
+  if (desktop) books.claude = chatBook(kept, config.anchor, token, claudeChats)
   const runs = config.tool === 'claude' ? runBook(join(home,config.anchor+'.runs')) : undefined
   await runs?.sweep()
-  const device = receiver(config, undefined, fetch, desktop, {book, channel, wake, runs})
+  const device = receiver(config, undefined, fetch, desktop, {books, channel, wake, runs})
   // A withdrawn approval ends running work without waiting for Pinbase.
   if (desktop) desktop.enforce = () => { device.enforce(); resume?.() }
+  // After "Quit" the menu names what the app still waits for.
+  let told = '[]'
+  function finishing() {
+    const items = device.work.map(({agent,id}) => ({tool:agent, title:desktop.titleOf(id)}))
+    if (JSON.stringify(items) !== told) desktop.notify({type:'finishing',items})
+    told = JSON.stringify(items)
+  }
+  if (desktop) desktop.finishing = finishing
   async function wait(ms) {
     if (desktop && !desktop.stopping) return desktop.wait(ms)
+    if (desktop) finishing()
     return new Promise(resolve => {
       const timer = setTimeout(resolve, ms)
       resume = () => { clearTimeout(timer); resolve() }
     })
   }
   async function disconnected() {
-    book.reconcile([])
+    for (const book of Object.values(books)) book.reconcile([])
     console.error('Pinbase Desktop · disconnected.')
     await desktop?.hooks?.disconnected()
   }
@@ -351,6 +394,7 @@ export async function runDevice(config, option, desktop) {
         errors=0
       } catch {
         desktop?.admin?.authorize(false)
+        desktop?.reported(() => false)
         desktop?.notify({type:'offline'})
         if (!errors++) console.error('Pinbase Desktop · offline. Retrying…')
         const backoff=Math.min(60000,errors*5000)
@@ -386,6 +430,7 @@ export async function runDevice(config, option, desktop) {
       }
     }
     if (desktop?.stopping && !await finishRuns(device, token, targets, wait)) await disconnected()
+    if (desktop) finishing()
     await finishTasks(device)
   } finally { channel.close(); desktop?.admin?.authorize(false); desktop?.hooks?.close(); device.close() }
 }

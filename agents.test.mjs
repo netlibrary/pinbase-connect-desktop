@@ -137,6 +137,43 @@ test('im selben Ordner läuft ein Auftrag nach dem anderen, und wer zuletzt dran
   }
 })
 
+test('das Lebenszeichen nennt beide Agenten, und jede Störung gehört zu ihrem', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(name => ({...place(name), claude:randomUUID()}))
+  const config = {anchor:a.id, tool:'codex', taskApprovals:[a.id], claude:{[a.id]:'read', [b.id]:'edit'},
+    places:[a, b, c].map(({id,projectId,folder}) => ({id,projectId,folder}))}
+  const beats = [], asks = [], started = [], tickets = []
+  const channel = {needsTicket:grants => { tickets.push(grants); return false }}
+  let enabled = [a, b, c]
+  const desktop = {declined:() => [], sync:() => {}, retain:ids => { desktop.kept = ids }, stopping:false}
+  const device = receiver(config, async p => { started.push([p.agent, p.id, p.grant]); if (p.agent === 'claude' && p.id === b.id) throw Error('claude_login'); return agent() }, async (_, options) => {
+    const data = JSON.parse(options.body)
+    if (data.device) { beats.push(data); return Response.json({enabled, desktop:'windows'}) }
+    asks.push([data.tool, data.connectionId, data.grant])
+    return Response.json({task:null})
+  }, desktop, {channel})
+  assert.equal(device.interval, 1100)
+  for (let i = 0; i < 3; i++) await device.poll('test')
+  assert.deepEqual([beats[0].approved, beats[0].claude], [[], {}])
+  assert.deepEqual([beats[2].approved, beats[2].claude], [[a.grant], {[a.claude]:'read', [b.claude]:'edit'}])
+  // In c darf niemand arbeiten. In b fehlt Codex nicht, denn dort arbeitet Claude Code.
+  assert.deepEqual(beats[2].diagnostics, {[b.claude]:'claude_login', [c.id]:'permission'})
+  assert.deepEqual(beats[2].problems.toSorted(), [b.claude, c.id].toSorted())
+  assert.deepEqual(tickets[2], [a.grant, a.claude, b.claude])
+  assert.deepEqual(started.slice(0, 3), [['codex', a.id, a.grant], ['claude', a.id, a.claude], ['claude', b.id, b.claude]])
+  assert.deepEqual(asks.slice(0, 2), [['codex', a.id, a.grant], ['claude', a.id, a.claude]])
+  // Sechs Plätze, jeder mit halber Sekunde Abstand
+  assert.deepEqual([device.interval, desktop.kept], [3500, [a.id, b.id, c.id]])
+  // Eine andere Kennung für das Projekt ist nicht derselbe Ordner.
+  enabled = [{...a, projectId:randomUUID()}, b]
+  await device.poll('test')
+  assert.deepEqual([desktop.kept, device.interval], [[b.id], 1500])
+  // Ein älterer Server nennt keine Kennung für Claude Code.
+  enabled = [{...a, claude:undefined}]
+  await device.poll('test')
+  await device.poll('test')
+  assert.deepEqual([beats.at(-1).approved, beats.at(-1).claude, beats.at(-1).diagnostics, device.interval], [[a.grant], {}, {}, 2200])
+})
+
 test('hält ein Agent den Ordner nur kurz auf, meldet sich der andere danach', async t => {
   t.mock.timers.enable({apis:['setTimeout']})
   const a = place('a'), b = {...place('b'), folder:a.folder}
@@ -352,7 +389,7 @@ for (const way of ['quit', 'revoke']) test('die ganze App: ' + (way === 'quit' ?
     assert.ok(existsSync(join(dir, 'kid.txt')))
     stopped = true
     send({action:'stop'})
-    if (way === 'revoke') send({action:'revoke', id:slot.id})
+    if (way === 'revoke') send({action:'folderSave', id:slot.id, codex:false, claude:null})
   }
   assert.equal((await over)[0], 0)
   assert.throws(() => process.kill(Number(readFileSync(join(dir, 'kid.txt'), 'utf8')), 0), {code:'ESRCH'})

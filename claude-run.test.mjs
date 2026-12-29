@@ -30,7 +30,7 @@ const line = event => JSON.stringify(event) + '\n'
 function fake(folder, options) {
   const starts = []
   const client = claudeClient(folder, (_cmd, args, {env}) => {
-    const child = Object.assign(new EventEmitter(), {stdin:new PassThrough(), stdout:new PassThrough()})
+    const child = Object.assign(new EventEmitter(), {stdin:new PassThrough(), stdout:new PassThrough(), kill() {}})
     starts.push({args, env, child, get prompt() { return this.text ??= String(child.stdin.read()) }})
     return child
   }, options)
@@ -98,7 +98,7 @@ test('sind die Verbote nicht lesbar, startet nichts', async t => {
 })
 
 test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur beim Lesen heißt ein Versuch READ_ONLY', async t => {
-  let mode = 'read'
+  let mode = 'read', stops = 0
   const {client, starts, end} = fake(project(t), {app:{mode:() => mode, access:'C:\\a.bin', grant:randomUUID()}})
   const first = task()
   await client.dispatch(first)
@@ -180,6 +180,25 @@ test('ein Anmeldefehler im Lauf und die Bereitschaft kommen als bekannte Codes a
   await client.dispatch(task())
   assert.equal(await end([], 1, line({type:'assistant', error:'overloaded', message:{content:[]}})), 'AGENT')
   assert.equal(refused, 1)
+})
+
+test('weniger Rechte beenden den laufenden Auftrag, mehr Rechte gelten ab dem nächsten', async t => {
+  let mode = 'read', stops = 0
+  const {client, starts, end} = fake(project(t), {stop:async () => { stops++ }, app:{mode:() => mode, access:'a', grant:randomUUID()}})
+  await client.dispatch(task())
+  mode = 'edit'
+  client.enforce()
+  assert.equal(stops, 0)
+  await end([])
+  await client.dispatch(task())
+  assert.ok(!starts[0].args.includes('acceptEdits') && starts[1].args.includes('acceptEdits'))
+  client.enforce()
+  assert.equal(stops, 0)
+  mode = 'read'
+  client.enforce()
+  client.enforce()
+  assert.equal(stops, 1)
+  assert.equal(await end([], 1), 'AGENT')
 })
 
 test('der Helfer gibt den Zugang nur mit gültiger Datei und Freigabe aus', {skip:process.platform !== 'win32'}, async t => {

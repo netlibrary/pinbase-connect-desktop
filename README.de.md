@@ -21,19 +21,19 @@ Codex braucht ein vertrauenswürdiges Projekt und verwendet `.codex/config.toml`
 
 ## Vorbereitung
 
-Du brauchst eine Anmeldung bei Codex oder Claude Code. Pinbase Desktop für Windows bringt Node.js mit. Für das Terminal installierst du Node.js ab Version 22. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Bei einer neuen Installation starte Pinbase Desktop neu. Du musst den Windows-Suchpfad für die App nicht ändern.
+Du brauchst eine Anmeldung bei Codex oder Claude Code. Pinbase Desktop für Windows bringt Node.js mit. Für das Terminal installierst du Node.js ab Version 22. Die CLI muss im Suchpfad des Benutzers liegen, der den Agenten startet. Unter Windows sucht Pinbase Desktop ab 1.3.1 zuerst nach einer codex.exe im Suchpfad und dann in der für diesen Benutzer registrierten Codex-App. Installierst du Codex oder Claude Code später, öffne das Menü von Pinbase Desktop. Dann findet es sie ohne Neustart. Du musst den Windows-Suchpfad für die App nicht ändern.
 
-Unter Windows richtet Pinbase Desktop ab 1.9.2 den Zugang von Codex zu Pinbase selbst ein, sobald du einen Ordner aktivierst. Die Variable `PINBASE_MEMORY_KEY_CODEX` brauchst du dort nicht mehr. Ist sie gesetzt, gilt sie weiter und hat Vorrang.
+Unter Windows richtet Pinbase Desktop ab 1.9.2 den Zugang von Codex zu Pinbase selbst ein, sobald du einen Ordner aktivierst. Die Variable `PINBASE_MEMORY_KEY_CODEX` brauchst du dort nicht mehr. Ist sie gesetzt, nutzt Codex sie weiter. Claude Code nutzt immer den Zugang der App.
 
 Richte Pinbase Agents unter **Agents → Agenten-Zugang** ein. Starte im Projektordner auf dem Zielrechner eine Sitzung und bestätige den Arbeitsort in Pinbase Agents.
 
 Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ändern. Welche Ressourcen auch außerhalb des Arbeitsordners erreichbar sind, hängt von den Rechten der CLI ab.
 
-## Windows mit Codex
+## Windows mit Codex und Claude Code
 
 1. Lade [Pinbase Desktop für Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) herunter und bestätige die Installation für dein Windows-Konto. Die App startet danach automatisch. Später öffnest du sie über das Startmenü. Sie benötigt Windows 10 oder 11 (64 Bit).
 2. Klicke auf **Mit Pinbase verbinden**. Melde dich bei Bedarf im Browser an und bestätige den Namen deines PCs mit **Verbindung bestätigen**. Bestätige nur eine Verbindung, die du auf diesem PC gestartet hast. Die App übernimmt die Projekte. Eine gültige gespeicherte Kopplung im selben Windows-Konto erkennt sie beim Start automatisch.
-3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Bestätige den angezeigten Pfad auf dem PC innerhalb von zwei Minuten. Weitere Arbeitsordner findest du unter dem Projektnamen.
+3. Wähle **Zu meinen Projekten**. Klicke beim gewünschten Ordner auf **Aktivieren** oder **Freigeben**. Prüfe innerhalb von zwei Minuten den Pfad auf dem PC und wähle, wer dort arbeiten darf: Codex, Claude Code oder beide. Für Claude Code wählst du außerdem **Nur lesen** oder **Dateien ändern**. Weitere Arbeitsordner findest du unter dem Projektnamen.
 4. Sobald **Einsatzbereit** erscheint, kannst du optional einen echten Testauftrag senden. Die Prüfung davor verbraucht kein KI-Kontingent.
 
 Nach der ersten Verbindung fragt die App, ob sie mit Windows starten soll. Im Menü änderst du das jederzeit unter **Mit Windows starten**.
@@ -45,7 +45,9 @@ Nach einer neuen Kopplung bekommst du eine Bestätigung. Beim Neustart und nach 
 
 **Stoppen** im Chat beendet ab Version 1.9.2 die laufende Antwort samt den Befehlen, die der Agent gestartet hat. Schon gemachte Änderungen bleiben. Danach kannst du im selben Chat weiterschreiben.
 
-**Deaktivieren** beendet die Zustellung neuer Aufträge. Unter **Lokale Freigaben** im Infobereich kannst du den Zugriff auf einen Ordner widerrufen. Die App muss laufen, damit Aufträge ankommen.
+In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner wartet einer, bis der andere fertig ist.
+
+**Deaktivieren** in Pinbase beendet auch die Freigabe am PC. Aktivierst du den Ordner wieder, fragt der PC neu. Wer in einem Ordner arbeiten darf, änderst oder beendest du im Infobereich unter **Ordner** → **Ändern**. Die App muss laufen, damit Aufträge ankommen.
 
 **Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Pinbase Agents, prüfe dort den bestätigten Arbeitsort. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
 
@@ -77,7 +79,7 @@ Prüfe für Codex Anmeldung und Pinbase Agents unter demselben Betriebssystemkon
 
 Pinbase Desktop 1.8.0 verbindet sich ausgehend mit `wss://api.pinbase.app/graphql/agents`. Über diese Verbindung erfährt der Rechner, für welche Freigabe er neue Arbeit abrufen soll. Auftrag und Antwort laufen weiterhin über die angemeldete HTTPS-Verbindung. Wenn das Netzwerk WebSockets sperrt, ruft der Rechner regelmäßig selbst ab.
 
-Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale Codex- oder Claude-Code-Chat zum Auftrag gehört. Im Terminal gilt das für gespeicherte Kopplungen (`--remember`). Die Datei `~/.pinbase/connect/<id>.chats` enthält Kennungen und Prüfwerte. Sie enthält weder Nachrichten noch Schlüssel. Beim nächsten Abgleich entfallen Zuordnungen für abgeschlossene Aufträge und aufgehobene Freigaben.
+Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale Codex- oder Claude-Code-Chat zum Auftrag gehört. Im Terminal gilt das für gespeicherte Kopplungen (`--remember`). Die Datei `~/.pinbase/connect/<id>.chats` enthält Kennungen und Prüfwerte. In der Windows-App hat Claude Code eine eigene, `<id>.claude.chats`. Nachrichten und Schlüssel stehen in keiner davon. Beim nächsten Abgleich entfallen Zuordnungen für abgeschlossene Aufträge und aufgehobene Freigaben.
 
 Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
 

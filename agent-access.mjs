@@ -34,6 +34,8 @@ export function agentAccess(folder, anchor, token, { seal = protect, write = ato
     return key
   }
   return {
+    /** Die verschlüsselte Datei. Claude Code liest den Zugang über access-helper.mjs daraus. */
+    file,
     /** Liefert {key, hash} oder wirft „access_store“. Nach einem Fehler dauert es eine Minute bis zum nächsten Versuch. */
     async read() {
       if (!loading) {

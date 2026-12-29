@@ -21,16 +21,16 @@ Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses lo
 
 ## Before you begin
 
-- Sign in to Codex or Claude Code as the user who will run the agent. Pinbase Desktop for Windows brings Node.js along. For the terminal, install Node.js 22 or newer. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. Restart Pinbase Desktop after installing Codex. The Windows app does not require any changes to PATH.
-- On Windows, Pinbase Desktop 1.9.2 and later set up Codex's access to Pinbase themselves once you enable a folder. You no longer need the variable `PINBASE_MEMORY_KEY_CODEX` there. If it is set, it still applies and takes precedence.
+- Sign in to Codex or Claude Code as the user who will run the agent. Pinbase Desktop for Windows brings Node.js along. For the terminal, install Node.js 22 or newer. The CLI must be on that user's PATH. On Windows, Pinbase Desktop 1.3.1 and later look for codex.exe on PATH first, then in the Codex app registered for that user. If you install Codex or Claude Code later, open the menu of Pinbase Desktop and it finds them without a restart. The Windows app does not require any changes to PATH.
+- On Windows, Pinbase Desktop 1.9.2 and later set up Codex's access to Pinbase themselves once you enable a folder. You no longer need the variable `PINBASE_MEMORY_KEY_CODEX` there. If it is set, Codex still uses it. Claude Code always uses the access of the app.
 - Connect the CLI to Pinbase Agents using **Agents → Agent access**. Start a session in the project folder on the target machine and confirm the workspace in Pinbase Agents.
 - Use only machines and folders you trust. Tasks may edit files under the CLI's existing permissions. The CLI can access resources outside the working folder if its permissions allow this.
 
-## Windows with Codex
+## Windows with Codex and Claude Code
 
 1. Download [Pinbase Desktop for Windows](https://github.com/netlibrary/pinbase-connect-desktop/releases/latest/download/Pinbase-Connect-Desktop.exe) and confirm the installation for your Windows account. The app opens automatically. Use the Start menu to open it again. It requires 64-bit Windows 10 or 11.
 2. Click **Connect to Pinbase**. Sign in if needed and check the PC name before you select **Confirm connection** in your browser. Only confirm connections you started on this PC. The app loads your projects. It automatically detects a valid saved connection in the same Windows account.
-3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then confirm the path on your PC within two minutes. Expand a project to see more folders.
+3. Select **Go to my projects**. Choose **Enable** or **Allow** next to a folder, then check the path on your PC within two minutes and choose who can work there: Codex, Claude Code or both. For Claude Code you also choose **Read only** or **Change files**. Expand a project to see more folders.
 4. When the folder shows **Ready**, you can send an optional real test task. The readiness check uses no AI credits.
 
 After the first connection the app asks whether it should start with Windows. You can change this at any time in the menu under **Start with Windows**.
@@ -42,7 +42,9 @@ You'll get a confirmation when you pair a new computer. On restart and after bri
 
 **Stop** in the chat ends the current reply in version 1.9.2 and later, along with the commands the agent started. Changes already made remain. You can then continue in the same chat.
 
-**Disable** stops new deliveries. To revoke access to a folder, select it under **Local approvals** in the system tray. Keep the app running to receive tasks.
+Both agents can work at the same time in different folders. In the same folder, one waits until the other has finished.
+
+**Disable** in Pinbase ends the approval on the PC as well. If you enable the folder again, the PC asks again. To change who can work in a folder, or to end its approval, select **Folders** and then **Change** in the system tray. Keep the app running to receive tasks.
 
 **If the connection stalls** – Reopen your browser from the desktop app. The browser uses a one-time return address on `127.0.0.1` on your PC. The window stays open until you confirm. If the PC is missing, verify your workspace in Pinbase Agents. Disconnect an existing PC only if you intend to replace its connection.
 
@@ -74,7 +76,7 @@ For Codex, check the CLI sign-in and Pinbase Agents tools under the same OS user
 
 Pinbase Desktop 1.8.0 opens an outbound connection to `wss://api.pinbase.app/graphql/agents`. It receives a signal to check a specific approved workspace. The task and reply still travel over authenticated HTTPS. If the network blocks WebSockets, Desktop checks for work periodically.
 
-For new tasks, the Windows app remembers the local Codex or Claude Code chat in your user profile. The terminal version does this for saved pairings (`--remember`). The file `~/.pinbase/connect/<id>.chats` contains IDs and verification data. It contains no messages or credentials. The next sync removes entries for completed tasks and revoked workspaces.
+For new tasks, the Windows app remembers the local Codex or Claude Code chat in your user profile. The terminal version does this for saved pairings (`--remember`). The file `~/.pinbase/connect/<id>.chats` contains IDs and verification data. In the Windows app, Claude Code has its own file, `<id>.claude.chats`. They contain no messages or credentials. The next sync removes entries for completed tasks and revoked workspaces.
 
 After a restart, a reply can reach the same chat once Pinbase Desktop is running again and the original chat is still available to the same user in the approved folder. If the association is missing, for instance on a task from an older version, you decide whether to hand it over to a new chat in Pinbase Agents.
 
