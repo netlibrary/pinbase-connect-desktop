@@ -24,7 +24,7 @@ if(!$WithoutNode){$nodeVersion=Copy-PinbaseNode $NodeFolder $TrialNodeExe $Trial
 $null=New-Item -ItemType Directory -Force 'dist\app'
 $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
-$files=@('connect.mjs','device.mjs','task-channel.mjs','process-tree.mjs','agent-access.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
+$files=@('connect.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agent-access.mjs','codex-client.mjs','desktop.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 $resources += '/resource:windows\pinbase.ico,pinbase.ico'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'

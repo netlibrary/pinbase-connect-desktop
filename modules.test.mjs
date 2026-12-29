@@ -36,3 +36,10 @@ test('npm test führt jede Testdatei aus', () => {
   const script = JSON.parse(read('./package.json')).scripts.test.split(' ')
   assert.deepEqual(readdirSync(new URL('.', import.meta.url)).filter(f => f.endsWith('.test.mjs') && !script.includes(f)), [])
 })
+
+test('Adresse, Servername und Werkzeugnamen von Pinbase stehen nur in pinbase.mjs', () => {
+  const own = readdirSync(new URL('.', import.meta.url)).filter(f => f.endsWith('.mjs') && !f.endsWith('.test.mjs') && f !== 'pinbase.mjs')
+  const named = f => read(f).match(/(?:https|wss):\/\/[\w.]*pinbase\.app[\w/]*|(?<=['"])(?:pinbase-memory|memory_session_start|memory_task)(?=['"])/g) ?? []
+  // Die Brücke wird als einzelne Datei kopiert und kann nichts daneben laden.
+  assert.deepEqual(own.flatMap(f => named(f).map(name => f + ' ' + name)), ['mcp-bridge.mjs https://api.pinbase.app/connect/v1/mcp'])
+})

@@ -2,9 +2,9 @@ import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { connectCodex } from './codex-client.mjs'
+import { site } from './pinbase.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
-const origin = 'https://pinbase.app'
 
 export function validTask(input, projectId) {
   return input?.projectId === projectId && uuid(projectId) && uuid(input.id) && uuid(input.version)
@@ -24,9 +24,9 @@ export async function listen(projectId, codex) {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(data))
     }
-    if (req.headers.host !== '127.0.0.1:' + server.address().port || req.headers.origin !== origin
+    if (req.headers.host !== '127.0.0.1:' + server.address().port || req.headers.origin !== site
       || !['/check', '/start'].includes(req.url)) return end(403)
-    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Access-Control-Allow-Origin', site)
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'POST')
       res.setHeader('Access-Control-Allow-Headers', 'content-type, x-pinbase-pair')

@@ -3,10 +3,11 @@ import { createServer } from 'node:http'
 import { hostname, homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { computerUrl, site } from './pinbase.mjs'
 
 const id = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 const fileName = new RegExp('^('+id+')\\.machine$')
-const connect = 'https://pinbase.app/app/connect'
+const connect = site+'/app/connect'
 const hex = () => randomBytes(32).toString('hex')
 const home = () => join(homedir(),'.pinbase','connect')
 
@@ -55,7 +56,7 @@ export async function browserRequest({machine=hostname(), now=Date.now}={}) {
 }
 
 export async function discover({anchor,token},fetcher=fetch) {
-  const response=await fetcher('https://api.pinbase.app/mcp/computer',{
+  const response=await fetcher(computerUrl,{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
     headers:{authorization:'Bearer '+token,'content-type':'application/json'},
     body:JSON.stringify({device:anchor,machine:hostname(),tool:'codex',desktop:'windows',discover:true})

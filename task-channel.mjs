@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { channelUrl } from './pinbase.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -83,7 +84,7 @@ export function chatBook(home, anchor, token) {
 
 // The socket can only wake an already approved receiver. Polling remains
 // responsible for credentials, workspace validation and claiming work.
-export function taskChannel(wake, create = () => new WebSocket('wss://api.pinbase.app/graphql/agents', 'pinbase.tasks.v1')) {
+export function taskChannel(wake, create = () => new WebSocket(channelUrl, 'pinbase.tasks.v1')) {
   let socket, timeout, scope = '', online = false, retryAt = 0, backoff = 1000
   function close() {
     clearTimeout(timeout)

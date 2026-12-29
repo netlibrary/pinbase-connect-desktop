@@ -4,9 +4,10 @@ import { hostname, homedir } from 'node:os'
 import { isAbsolute, join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { connectCodex, memoryUrl, sameFolder } from './codex-client.mjs'
+import { connectCodex, sameFolder } from './codex-client.mjs'
 export { sameFolder } from './codex-client.mjs'
 import { claudeClient, receive } from './connect.mjs'
+import { computerUrl, memoryUrl, serverName } from './pinbase.mjs'
 import { runBook } from './process-tree.mjs'
 
 import { chatBook, taskChannel } from './task-channel.mjs'
@@ -34,7 +35,7 @@ export function validate(config) {
 /** access ist der eigene Zugang von Pinbase Desktop. Er gilt nur ohne Variable und steht nie in den Argumenten. */
 export async function readyCodex(folder, connect = connectCodex, platform = process.platform, projectId, access) {
   const args = ['app-server','--listen','stdio://']
-  const server = 'mcp_servers.pinbase-memory.'
+  const server = 'mcp_servers.' + serverName + '.'
   let env
   // Nur der Variablenname wird konfiguriert. Codex liest seinen Zugang selbst.
   if (memoryVariable()) {
@@ -250,7 +251,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
       const takeOrders = desktop?.hooks?.accept === true
       // Gemeldet wird nur der Fingerabdruck eines Zugangs, der schon sicher gespeichert ist.
       credential = access ? await access.read().catch(() => undefined) : undefined
-      const response = await fetcher('https://api.pinbase.app/mcp/computer', {
+      const response = await fetcher(computerUrl, {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({device:anchor,machine,tool,...(watch ? {watch:true} : {}),desktop:desktop?'windows':'console',desktopVersion,approved,declined,

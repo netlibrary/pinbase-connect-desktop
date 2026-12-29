@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
 import { connectCodex, taskPrompt } from './codex-client.mjs'
+import { computerUrl, memoryUrl, serverName, taskTool, taskTools } from './pinbase.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
@@ -48,12 +49,11 @@ function findClaude() {
   throw Error('claude')
 }
 
-const pinbaseUrl = 'https://api.pinbase.app/mcp'
 // So heißt Pinbase in Claude Code nach der üblichen Einrichtung: als Connector aus claude.ai oder als eigener Eintrag.
-const usualServers = ['claude.ai Pinbase', 'pinbase', 'Pinbase', 'pinbase-memory']
+const usualServers = ['claude.ai Pinbase', 'pinbase', 'Pinbase', serverName]
 
 /** Namen der Server, die Claude Code in diesem Ordner unter der Adresse von Pinbase kennt. Leer, wenn sie sich nicht ermitteln lassen. */
-export function pinbaseServers(claude, cwd, { address = pinbaseUrl, signal } = {}) {
+export function pinbaseServers(claude, cwd, { address = memoryUrl, signal } = {}) {
   return new Promise(resolve => {
     // Die Liste kann Zugänge fremder Server enthalten. Sie bleibt im Speicher, weiter geht nur der Name.
     execFile(claude, ['mcp', 'list'], { cwd, windowsHide: true, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal }, (_error, out) => {
@@ -71,10 +71,12 @@ export function pinbaseTools(servers) {
     // Dieselbe Umschreibung wie in Claude Code. Bei Connectoren aus claude.ai fasst es Unterstriche zusammen.
     let id = name.replace(/[^a-zA-Z0-9_-]/g, '_')
     if (name.startsWith('claude.ai ')) id = id.replace(/_+/g, '_').replace(/^_|_$/g, '')
-    return ['memory_session_start', 'memory_task'].map(tool => `mcp__${id}__${tool}`)
+    return taskTools.map(tool => `mcp__${id}__${tool}`)
   })
 }
 
+const taskCall = new RegExp('^mcp__.+__' + taskTool + '$')
+const ownCall = new RegExp('__(?:' + taskTools.join('|') + ')$')
 const LONGEST_LINE = 16 * 1024 * 1024
 /**
  * Liest die Ausgabe von Claude Code mit. Behalten werden nur die letzte Antwort und die Namen abgelehnter Werkzeuge,
@@ -89,7 +91,7 @@ export function readRun(stream) {
     const content = Array.isArray(event?.message?.content) ? event.message.content : []
     if (event?.type === 'assistant') {
       for (const c of content) {
-        if (c?.type === 'tool_use' && /^mcp__.+__memory_task$/.test(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
+        if (c?.type === 'tool_use' && taskCall.test(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
       }
     } else if (event?.type === 'user') {
       if (content.some(c => c?.type === 'tool_result' && !c.is_error && calls.has(c.tool_use_id))) replied = true
@@ -184,7 +186,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           runs?.drop(run)
           const {report} = output
           // Heißt Pinbase inzwischen anders, fragt der nächste Lauf neu nach.
-          if (report.denied.some(name => /__memory_(?:session_start|task)$/.test(name))) names = undefined
+          if (report.denied.some(name => ownCall.test(name))) names = undefined
           if (input.delivery) ended.push({version:input.version, report,
             failure:status ? 'AGENT' : report.denied.length ? 'APPROVAL' : 'UNCONFIRMED'})
           if (status) console.error('Claude Code · check the task in Pinbase')
@@ -210,7 +212,7 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
   const failure = local.failed ? local.failure : client.endedFailure
-  const response = await fetcher('https://api.pinbase.app/mcp/computer', {
+  const response = await fetcher(computerUrl, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant,

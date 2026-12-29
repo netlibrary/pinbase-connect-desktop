@@ -12,6 +12,7 @@ import { hookOrders } from './hook-orders.mjs'
 import { version } from './hook-rules.mjs'
 import { addRun, dropRuns, openRuns, readRuns, runsDir } from './hook-runs.mjs'
 import { atomic } from './mcp-bridge.mjs'
+import { computerUrl } from './pinbase.mjs'
 
 // Reads hooks and local schedules of Claude Code and Codex after the user turned
 // this on here. Nothing in this module writes to a file of either app; hook-orders.mjs does.
@@ -818,7 +819,7 @@ export function hookView(config, file, token, notify, overrides = {}) {
     return true
   }
   const post = async (message, signal) => {
-    const response = await io.fetch('https://api.pinbase.app/mcp/computer', {
+    const response = await io.fetch(computerUrl, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15000)]),

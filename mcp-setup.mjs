@@ -7,6 +7,7 @@ import { join, relative, resolve } from 'node:path'
 import { mkdir, lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { windowsCodex } from './codex-client.mjs'
 import { atomic, profiles, profile, storeProfile, rpc, run } from './mcp-bridge.mjs'
+import { computerUrl } from './pinbase.mjs'
 
 const sha = (value) => createHash('sha256').update(value).digest('hex')
 const uuid = (value) =>
@@ -293,7 +294,7 @@ export function installer(config, notify, overrides = {}) {
   }
   async function report(job, t, key, state) {
     ensure(job === current && credential && job.expires > Date.now(), 'expired')
-    const response = await io.fetch('https://api.pinbase.app/mcp/computer', {
+    const response = await io.fetch(computerUrl, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
