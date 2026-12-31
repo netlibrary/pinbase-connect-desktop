@@ -1,0 +1,47 @@
+/** Why a run or a download ended, in the words of the user. "answer" needs none. */
+export const reasons = {
+  de: {
+    answer: '',
+    stopped: 'Angehalten.',
+    full: 'Dieser Chat ist voll. Lass ihn zusammenfassen oder beginne einen neuen.',
+    input: 'Diese Nachricht ist zu lang. Kürze sie bitte.',
+    steps: 'Nach zu vielen Schritten angehalten. Eine kleinere Aufgabe hilft oft.',
+    time: 'Die KI hat zu lange gebraucht und wurde angehalten.',
+    repeat: 'Die KI hat mehrmals dasselbe getan und wurde angehalten.',
+    loop: 'Die KI hat sich im Text wiederholt und wurde angehalten.',
+    thinking: 'Die KI kam beim Nachdenken zu keinem Ergebnis.',
+    empty: 'Die KI hat nichts geantwortet. Versuch es noch einmal.',
+    long: 'Die Antwort wurde zu lang und ist nicht vollständig.',
+    offline: 'Ollama antwortet nicht. Läuft es noch?',
+    missing: 'Dieses Modell ist nicht mehr da.',
+    remote: 'Dieses Modell läuft nicht auf diesem PC.',
+    tools: 'Dieses Modell kann nicht mit Dateien arbeiten.',
+    space: 'Auf der Festplatte ist zu wenig Platz für dieses Modell.',
+    internet: 'Das Modell ließ sich nicht laden. Prüfe die Internetverbindung.',
+    unknown: 'Dieses Modell gibt es nicht.',
+    old: 'Dieses Modell braucht ein neueres Ollama. Aktualisiere es und versuch es noch einmal.',
+    failed: 'Das hat nicht geklappt. Versuch es noch einmal.'
+  },
+  en: {
+    answer: '',
+    stopped: 'Stopped.',
+    full: 'This chat is full. Have it summarized or start a new one.',
+    input: 'This message is too long. Please shorten it.',
+    steps: 'Stopped after too many steps. A smaller task often helps.',
+    time: 'The AI took too long and was stopped.',
+    repeat: 'The AI did the same thing several times and was stopped.',
+    loop: 'The AI kept repeating its text and was stopped.',
+    thinking: 'The AI reached no result while thinking.',
+    empty: 'The AI gave no answer. Please try again.',
+    long: 'The answer became too long and is incomplete.',
+    offline: 'Ollama does not respond. Is it still running?',
+    missing: 'This model is no longer there.',
+    remote: 'This model does not run on this computer.',
+    tools: 'This model cannot work with files.',
+    space: 'There is not enough space on the disk for this model.',
+    internet: 'The model could not be downloaded. Check the internet connection.',
+    unknown: 'This model does not exist.',
+    old: 'This model needs a newer Ollama. Update it and try again.',
+    failed: 'That did not work. Please try again.'
+  }
+}
