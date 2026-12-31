@@ -14,7 +14,7 @@ using System.Windows.Forms.Integration;
 using Forms = System.Windows.Forms;
 
 namespace Pinbase {
-    sealed class TrayMenu : IDisposable {
+    sealed partial class TrayMenu : IDisposable {
         readonly Window window;
         readonly Func<string,string,string> T;
         readonly Action<string> request;
@@ -58,7 +58,9 @@ namespace Pinbase {
             Bind("Disconnect","",delegate { request("adminClose"); });
             Bind("Quit",T("Beenden","Quit"),delegate { window.Hide(); quit(); });
             window.PreviewKeyDown += (_,e) => {
-                if (e.Key == Key.Escape) { window.Hide(); e.Handled = true; }
+                if (Shown("NotificationMenu") && (e.Key==Key.Escape || e.Key==Key.Left || e.Key==Key.Back)) {
+                    ShowNotifications(false); e.Handled=true;
+                } else if (e.Key == Key.Escape) { window.Hide(); e.Handled = true; }
                 if (e.Key == Key.Up || e.Key == Key.Down) {
                     var current = Keyboard.FocusedElement as UIElement ?? window;
                     current.MoveFocus(new TraversalRequest(e.Key==Key.Up ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
@@ -136,9 +138,20 @@ namespace Pinbase {
             ShowPart("Folders",true);
             Fill("Folders",T("Ordner","Folders"),count>0 ? HooksDialog.Text(count.ToString(),13,"#54637B") : null,count>0 ? count.ToString() : null);
         }
+        public void Disconnected(Action restart) {
+            SetStatus(false,T("Getrennt","Disconnected"));
+            SetAdmin("hidden",null);
+            SetAgents(new Agent[0]);
+            SetHooks(null,null);
+            Get<StackPanel>("Approvals").Children.Clear();
+            ShowPart("Folders",false);
+            Bind("Reconnect",T("Erneut verbinden","Reconnect"),restart);
+            ShowPart("Reconnect",true);
+        }
         // Quitting waits for running tasks. Nothing can be changed in the meantime.
         public void Finish() {
-            foreach(string name in new[]{"Codex","Claude","Folders","Hooks","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
+            if(Shown("NotificationMenu"))ShowNotifications(false);
+            foreach(string name in new[]{"Codex","Claude","Folders","Hooks","Notifications","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
             // An update that is not ready yet no longer comes.
             if(!restarts) ShowPart("UpdateGroup",false);
         }
@@ -241,6 +254,7 @@ namespace Pinbase {
         bool initialized, disposing;
         public void Toggle() {
             if (Visible) { window.Hide(); return; }
+            ShowNotifications(false);
             anchor = Forms.Cursor.Position;
             if (!initialized) {
                 ElementHost.EnableModelessKeyboardInterop(window);
@@ -254,6 +268,7 @@ namespace Pinbase {
         }
         public void Dispose() {
             disposing = true;
+            pauseTimer.Stop();
             window.Close();
         }
         public bool Check() {

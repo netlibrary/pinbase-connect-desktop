@@ -43,7 +43,7 @@ namespace Pinbase {
         public readonly string Id;
         public string Name;
         public Action RemoveRow;
-        public bool Shown,Seen;
+        public bool Shown,AutoOpen=true;
         // Waits for an answer from the user
         public bool Waiting{get{return state=="ask" && !ended;}}
         // Has nothing more to say once its window is closed
@@ -76,7 +76,7 @@ namespace Pinbase {
             };
         }
         public void Open(bool visible){
-            Shown=Seen=true;
+            Shown=true;AutoOpen=false;
             Guard();
             if(!visible)return;
             if(!prepared){ElementHost.EnableModelessKeyboardInterop(win);prepared=true;}
@@ -87,7 +87,7 @@ namespace Pinbase {
         public void Put(){
             Shown=false;win.Hide();
             if(again==null)return;
-            var msg=again;again=null;Seen=false;
+            var msg=again;again=null;AutoOpen=true;
             Render(msg);
         }
         // A click that was meant for the window or the button before must not answer this order.
@@ -673,7 +673,7 @@ namespace Pinbase {
                     if(!notice)Details(targets,"after");
                 }else{
                     Warn(T("Läuft künftig automatisch mit deinen Rechten auf diesem PC.","Will run automatically with your rights on this PC."));
-                    Facts(msg,targets,notice?T("Zeigt eine Meldung, solange Pinbase Desktop geöffnet ist. Der Chat wird nicht gelesen.","Shows a message while Pinbase Desktop is open. The chat is not read."):
+                    Facts(msg,targets,notice?T("Welche Meldungen du siehst, wählst du in Pinbase Desktop unter „Benachrichtigungen“. Der Chat wird nicht gelesen.","Choose which alerts you see under Notifications in Pinbase Desktop. The chat is not read."):
                         T("Startet ein Programm. Was es ausgibt, auch Fehler, kann der Agent lesen.","Starts a program. The agent can read what it outputs, including errors."));
                     Add(T("Das wird ausgeführt","This is what runs"),18,14.5,Ink,true);
                     var runs=targets.Where(t=>Value(t,"after")!=null).ToList();

@@ -39,8 +39,17 @@ Verwende nur vertrauenswürdige Rechner und Ordner. Aufträge können Dateien ä
 
 Nach der ersten Verbindung fragt die App, ob sie mit Windows starten soll. Im Menü änderst du das jederzeit unter **Mit Windows starten**.
 
-**Windows-Meldungen ab Version 1.6.3**
-Beim Neustart und nach kurzen Unterbrechungen siehst du den Status am Pinbase-Symbol im Infobereich. Hast du Ordner freigegeben und bleibt Pinbase mindestens fünf Minuten unerreichbar, warnt der Connector einmal pro Ausfall. Er versucht weiter, die Verbindung herzustellen. Offene Ordnerfreigaben haben Vorrang.
+**Benachrichtigungen in Windows**
+
+Klicke im Infobereich auf das Pinbase-Symbol und dann auf **Benachrichtigungen**. Die Auswahl gilt für dein Windows-Konto auf diesem Rechner.
+
+- **Nur wichtige** ist voreingestellt. Du siehst Rückfragen, Freigaben und Probleme.
+- **Alle** meldet zusätzlich fertige Antworten, wenn der Hook **Bescheid geben** eingerichtet ist.
+- **Stumm** schaltet Pop-ups und Töne von Pinbase Desktop aus. Offene Freigaben findest du bis zum Ablauf im Menü.
+
+Mit **Für 1 Stunde pausieren** kehrt die gewählte Stufe zur angezeigten Uhrzeit zurück, auch nach einem Neustart. **Pause beenden** schaltet sie sofort wieder ein. Stille Meldungen werden nie nachgeholt. Die Hooks bleiben unverändert.
+
+Den Verbindungsstatus siehst du am Pinbase-Symbol. Wenn du Ordner freigegeben hast und Pinbase mindestens fünf Minuten unerreichbar bleibt, warnt die App einmal pro Ausfall, sofern Meldungen eingeschaltet sind. Sie versucht weiter, die Verbindung herzustellen. Ordnerfreigaben haben Vorrang.
 
 **Fenster nicht sichtbar?** Klicke ab Version 1.6.2 auf die Windows-Meldung oder wähle beim Pinbase-Symbol im Infobereich **Ordnerfreigabe öffnen** für dein Projekt. Prüfe den Pfad im Fenster und bestätige ihn dort. Schließt du das Fenster ohne Freigabe, gilt die Anfrage als abgelehnt. Bei älteren Versionen findest du das Fenster über **Alt + Tab**. Nach Ablauf der zwei Minuten kannst du in Pinbase erneut **Freigeben** wählen.
 
@@ -107,7 +116,7 @@ Mit **Hooks aus Pinbase annehmen** im selben Fenster kannst du in Pinbase eigene
 - **Was nicht geht:** Nicht verwalten kann Pinbase Hooks aus Projekten, aus Plugins und aus der `config.toml` von Codex, Einträge, die doppelt in einer Datei stehen, und in Codex einen Hook, der in derselben Gruppe vor anderen steht, weil diese ihre Erlaubnis verlieren würden. Pinbase nennt den Grund und wo du ihn ändern kannst.
 - **Von Hand geändert:** Hat jemand einen Hook aus Pinbase in der App geändert, zeigt **Vergleichen** den Unterschied. Du kannst den Stand aus Pinbase wiederherstellen, das bestätigst du am PC. Die Fassung von dort ist danach weg. Ein zweiter Befehl, den jemand dazugesetzt hat, bleibt als eigener Eintrag. Oder du übernimmst den Stand vom PC. Die Datei bleibt, wie sie ist. Am PC bestätigst du das, wenn Pinbase nicht alles zeigen kann oder es ein Schutz-Hook ist. Das geht nur mit einem Stand, den Pinbase auch selbst so einrichten könnte. Wer etwas geändert hat und wann, weiß Pinbase nicht. Verglichen werden nur Hooks, die an sind.
 - In Codex startet ein neuer, geänderter oder wiederhergestellter Hook erst, wenn du ihn auch dort erlaubst. Hast du genau diesen Hook dort schon einmal erlaubt, gilt das weiter und Codex fragt nicht noch einmal. Nach einer Änderung an einem Schutz-Hook wirkt er in neuen Chats von Codex erst wieder, wenn du ihn dort erlaubst. Offene Chats in Codex behalten den alten Stand, bis du Codex neu startest. Bei einem eigenen Befehl fragt Codex nach zwei Einträgen: dem Befehl und einem kleinen, der nur die Uhrzeit für den Verlauf festhält.
-- **Bescheid geben** zeigt eine Windows-Meldung, wenn der Agent geantwortet hat oder auf dein Ja wartet. Dafür muss Pinbase Desktop geöffnet sein. Der Chat wird nicht gelesen. In Chats, die du in Pinbase schreibst, wartet Codex nie auf ein Ja am PC, dort kommt nur die Meldung zur fertigen Antwort. Prüft Codex Erlaubnisse automatisch, kann die andere Meldung kommen, obwohl dich niemand fragt.
+- **Bescheid geben** meldet, wenn der Agent auf dein Ja wartet. Für fertige Antworten wähle zusätzlich **Benachrichtigungen → Alle**. Pinbase Desktop muss geöffnet sein. Der Chat wird nicht gelesen. In Chats, die du in Pinbase schreibst, wartet Codex nie auf ein Ja am PC. Prüft Codex Erlaubnisse automatisch, kann die Meldung auch ohne Rückfrage erscheinen.
 - Ein eigener Befehl läuft mit deinen Rechten. Er ist eine Zeile. Als Leerraum sind nur normale Leerzeichen erlaubt, unsichtbare Zeichen nicht. Was er ausgibt, kann der Agent lesen. Schreibe keine Passwörter oder Schlüssel hinein. Pinbase speichert den Befehl verschlüsselt, bis du ihn bestätigst, höchstens sieben Tage. In Sicherungen bleibt er verschlüsselt rund 14 Tage länger. Danach steht er nur noch auf deinem PC.
 - Lösche die Hooks, die du in Pinbase angelegt hast, bevor du den Rechner trennst oder Pinbase Desktop entfernst. Sonst bleiben sie in Claude Code und Codex stehen und laufen weiter. Verbindest du dich wieder, zeigt Pinbase einen alten Schutz-Hook an. Richtest du ihn neu ein, wird er ersetzt. Das Fenster am PC nennt dann, was die alte Liste abgedeckt hat und die neue nicht. Hooks, die nicht aus Pinbase kommen, bleiben einfach stehen. Ist einer davon aus, schalte ihn vorher ein oder hole ihn später im Fenster am PC zurück.
 - Speichert ein anderes Programm dieselbe Datei genau im selben Moment, kann dessen Änderung verloren gehen. Ein Editor, der noch die alte Datei offen hat, kann einen gelöschten Hook zurückbringen. Pinbase zeigt, was in der Datei steht.

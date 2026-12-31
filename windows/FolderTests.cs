@@ -54,7 +54,7 @@ namespace Pinbase {
                 do { System.Threading.Thread.Sleep(5);Forms.Application.DoEvents(); } while(DateTime.UtcNow<end);
             };
             Action settle=()=>pump(100),read=()=>pump(1150);
-            var tray=(Forms.NotifyIcon)Field(app,"tray");
+            var notices=new RecordedNotices(app);
             var menu=(Window)Field(Field(app,"menu"),"window");
             Func<string,Button> row=name=>(Button)menu.FindName(name);
             var rows=((StackPanel)menu.FindName("Approvals")).Children;
@@ -165,9 +165,9 @@ namespace Pinbase {
                 settle();
                 Expect(((IList)Field(app,"prompts")).Count==0,"gone after "+error);
             }
-            tray.BalloonTipText="";
+            notices.Text="";
             send(new {type="saveError"});
-            Expect(tray.BalloonTipText!="","without a window in a balloon");
+            Expect(notices.Text!="","without a window in a notification");
             agents("ready","missing");
             sent.Clear();
             request("e",false,true,60000);

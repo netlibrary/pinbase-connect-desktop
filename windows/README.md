@@ -4,7 +4,7 @@ Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm,
 
 The installed executable embeds the receiver and extracts the modules under the current user's local application data. It runs the Node.js in `Program Files\nodejs` if that is version 22 or later, otherwise the included one, see [Included Node.js](#included-nodejs). The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
-The Windows build exercises the notification click, the tray buttons and all windows on the compiled app without showing them (`ApprovalTests.cs`, `FolderTests.cs`). Each request owns its own entry until confirmation, cancellation or expiry.
+The Windows build exercises notification preferences, activation, tray buttons and windows on the compiled app with an isolated registry and a recording notification sink (`NotificationTests.cs`, `ApprovalTests.cs`, `FolderTests.cs`). Each request owns its own entry until confirmation, cancellation or expiry.
 
 The app puts the worker into a Windows job object that ends with the app (`Job.cs`). However the app ends, the worker and everything it started end too. Sign-in windows and the installer of an update are started by the app itself and stay outside. `JobTests.cs` kills a stand-in for the app and expects no process to be left.
 
@@ -95,7 +95,13 @@ An entry changed by hand is sent with the ID of its hook as long as it is certai
 
 `hook-compare.mjs` tells how such an entry differs from the recorded one. The list only names what Pinbase already shows of a hook, and `hidden` for the rest: a changed argument is said to have changed, never shown. `restore` puts the recorded entry back at its place; what somebody else added to it goes on as an entry of its own. `keep` writes nothing into the file. It takes the entry into the record, but only if `groupsFor` would write exactly the same for some definition, so that switching it off and on or a later change loses nothing. For a check only its list and its time limit may differ, with at least 10 seconds. `mark` ties a `keep` to the content that was shown. It is an HMAC with a key that stays on this PC.
 
-The ready-made notice hook runs `node` with a one-line script that writes two words, such as `claude done`, to a local named pipe. The app shows a balloon for them. An open folder approval keeps its balloon.
+The ready-made notice hook runs `node` with a one-line script that writes two words, such as `claude done`, to a local named pipe. Folder approvals take priority. The worker receives `noticed` only when Desktop hands an allowed message to Windows. Windows may still silence it, for example during Do not disturb.
+
+### Windows notifications
+
+The Start menu shortcut, the running process and the toast notifier share the app ID `Pinbase.Desktop`. The shortcut supplies the Pinbase Desktop name and icon. The x64 build uses the Windows Runtime metadata from `System32\WinMetadata`. On an installed test system, verify that the sender and icon match the shortcut after both a fresh installation and an upgrade. Test activation while the app is running.
+
+The local `Notifications` value under `HKCU\Software\Pinbase\Agent Connector` stores the mode and pause deadline in UTC milliseconds. A missing value means important only. Muting and pausing suppress background prompts as well as toasts. Pending requests remain accessible from the menu until they expire. No message is queued for replay. Uninstall removes the value and upgrades preserve it.
 
 `ApprovalTests.cs` also covers these dialogs without showing a window. The self-check draws every state once.
 

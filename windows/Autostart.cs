@@ -14,6 +14,7 @@ namespace Pinbase {
         internal const string SwitchKey=@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         internal const string OwnKey=@"Software\Pinbase\Agent Connector",AskedValue="AutostartAsked";
         readonly RegistryKey user;
+        internal RegistryKey User {get {return user;}}
         readonly string command;
         internal Autostart(RegistryKey user,string program) {
             this.user=user;
@@ -46,6 +47,7 @@ namespace Pinbase {
         internal void Clear() {
             Drop(RunKey,Entry);
             Drop(OwnKey,AskedValue);
+            Drop(OwnKey,NotificationPreferences.ValueName);
         }
     }
 

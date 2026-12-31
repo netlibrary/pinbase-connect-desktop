@@ -25,6 +25,9 @@ namespace Pinbase {
         readonly NotifyIcon tray = new NotifyIcon();
         readonly TrayMenu menu;
         readonly Autostart autostart;
+        readonly NotificationPreferences notifications;
+        readonly WindowsNotifications windows;
+        Func<string,string,Action,bool> notify;
         AutostartDialog autostartQuestion;
         // Started by Windows: the welcome window waits until the user clicks the icon.
         bool quiet;
@@ -57,16 +60,17 @@ namespace Pinbase {
             if(local && (first || clicked)){clicked=false;OpenHook(order);}
             SyncHooks();
         }
-        // Every order that waits for an answer has a row. Closing a dialog brings up the next one not seen yet.
+        // A request received in quiet mode stays in the menu without popping up later.
         void SyncHooks(){
             foreach(var order in orders.ToArray()){
                 var each=order;
+                if(notifications.Quiet)each.AutoOpen=false;
                 if(each.Waiting && each.RemoveRow==null) each.RemoveRow=menu.AddHook(each.Name,()=>OpenHook(each));
                 if(!each.Waiting && each.RemoveRow!=null){each.RemoveRow();each.RemoveRow=null;}
                 if(each.Over && !each.Shown){orders.Remove(each);each.Dispose();}
             }
             if(stopping || orders.Any(o=>o.Shown))return;
-            var next=orders.FirstOrDefault(o=>o.Waiting && !o.Seen);
+            var next=orders.FirstOrDefault(o=>o.Waiting && o.AutoOpen);
             if(next!=null)next.Open(tray.Visible);
         }
         void OpenHook(HookDialog order){
@@ -86,7 +90,7 @@ namespace Pinbase {
             }
             setup.Render(msg);
             menu.SetMcp(setup.Label,setup.Description,setup.Open);
-            if(first)setup.Open();
+            if(first && !notifications.Quiet)setup.Open();
         }
         readonly Agents agents=new Agents();
         AgentsDialog agentsWindow;
@@ -100,10 +104,9 @@ namespace Pinbase {
         bool ClaudeAvailable { get { return claudeKnown ?? agents.Of("claude")!=null; } }
         // After a new connection the agents come next, once no request is in the way.
         bool greet;
-        string approvalNotice;
         readonly Process worker = new Process();
         Job job;
-        bool stopping, checking, downloading;
+        bool stopping, checking, downloading, disconnected;
         readonly System.Windows.Forms.Timer updates=new System.Windows.Forms.Timer {Interval=4*60*60*1000};
         static readonly string UpdateFolder=Path.Combine(Root,"Updates");
         DateTime nextCheck;
@@ -128,7 +131,7 @@ namespace Pinbase {
             bool byWindows=args.Length==1 && args[0]==Autostart.Argument;
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
-                using(var test=new ConnectDesktop(OwnAutostart())) {
+                using(var test=new ConnectDesktop(new Autostart(null,""))) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
                     using(var sample=new McpDialog("setup",T,ProductIcon,s=>{},delegate{})) {
@@ -150,6 +153,7 @@ namespace Pinbase {
                 }
                 return 0;
             }
+            WindowsNotifications.Identify();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
@@ -206,15 +210,14 @@ namespace Pinbase {
 
         ConnectDesktop(Autostart start) {
             autostart=start;
+            notifications=new NotificationPreferences(start.User,()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             ui.CreateControl();
             tray.Icon=ProductIcon;
-            tray.BalloonTipTitle=Product;
-            tray.BalloonTipIcon=ToolTipIcon.Info;
-            tray.BalloonTipClicked+=(s,e)=> {
-                if(approvalNotice!=null) OpenApproval(approvalNotice);
-            };
+            windows=new WindowsNotifications(Post);
+            notify=(title,text,open)=>tray.Visible && windows.Show(title,text,open);
             menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),()=>AgentWindow().Open(tray.Visible,false),
                 ()=>FolderWindow().Open(tray.Visible),OpenComputers,Stop,ApplyUpdate,ToggleAutostart);
+            menu.BindNotifications(notifications,Silence);
         }
         ConnectDesktop(bool byWindows) : this(OwnAutostart()) {
             quiet=byWindows;
@@ -243,6 +246,7 @@ namespace Pinbase {
             worker.ErrorDataReceived+=(s,e)=>{};
             worker.EnableRaisingEvents=true;
             worker.Exited+=(s,e)=> Post(()=> {
+                if(!stopping && notifications.Quiet) {WaitForReconnect();return;}
                 if(pendingUpdate!=null && worker.ExitCode!=0) {
                     pendingUpdate.Dispose();
                     pendingUpdate=null;
@@ -358,7 +362,7 @@ namespace Pinbase {
         }
         // Once per Windows user, after the connection stands. Every other window goes first.
         void AskAutostart() {
-            if(autostartQuestion!=null || greet || prompts.Count>0 || change!=null || orders.Count>0 || setup!=null) return;
+            if(notifications.Quiet || autostartQuestion!=null || greet || prompts.Count>0 || change!=null || orders.Count>0 || setup!=null) return;
             if(agentsWindow!=null && agentsWindow.Shown || folders!=null && folders.Shown) return;
             try {
                 if(!autostart.Open) return;
@@ -372,9 +376,26 @@ namespace Pinbase {
             if(tray.Visible) autostartQuestion.Open();
         }
 
+        // A lost worker normally asks about restarting. In quiet mode the choice waits in the menu.
+        void WaitForReconnect() {
+            disconnected=true;
+            // Release the worker's child processes even if the user never opens the menu again.
+            if(job!=null){job.Dispose();job=null;}
+            held=null;
+            if(pairing!=null){pairing.Dispose();pairing=null;}
+            EndSetup();
+            CloseFolders();
+            if(hooks!=null){hooks.Dispose();hooks=null;}
+            foreach(var order in orders)order.Dispose();
+            orders.Clear();
+            tray.Text=Product+T(" · Getrennt"," · Disconnected");
+            menu.Disconnected(()=>{reload=true;Stop();});
+        }
         bool reload;
         void Post(Action callback) {
-            if(!ui.IsDisposed && ui.IsHandleCreated) ui.BeginInvoke(callback);
+            if(ui.IsDisposed || !ui.IsHandleCreated)return;
+            try {ui.BeginInvoke(callback);}
+            catch(InvalidOperationException) {if(!ui.IsDisposed && ui.IsHandleCreated)throw;}
         }
         Action<string> write;
         void Send(object message) {
@@ -388,6 +409,7 @@ namespace Pinbase {
         void Stop() {
             if(stopping) return;
             stopping=true;
+            if(disconnected){ExitThread();return;}
             menu.SetAdmin("hidden",null);
             menu.SetStatus(false,T("Beenden …","Stopping…"));
             // The worker takes no more answers, it only finishes what is running.
@@ -396,6 +418,7 @@ namespace Pinbase {
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
+            windows.Hide();
             EndSetup();
             if(autostartQuestion!=null) autostartQuestion.Dispose();
             if(hooks!=null) hooks.Dispose();
@@ -409,26 +432,25 @@ namespace Pinbase {
             if(job!=null) job.Dispose();
             base.ExitThreadCore();
         }
-        // Hands the message to Windows. False without an icon it could come from.
-        Func<NotifyIcon,bool> balloon=icon=>{
-            if(!icon.Visible) return false;
-            icon.ShowBalloonTip(7000);
-            return true;
-        };
-        bool Info(string text, string request=null, string title=Product) {
-            approvalNotice=request;
-            tray.BalloonTipTitle=title;
-            tray.BalloonTipText=text;
-            return balloon(tray);
+        void Silence() {
+            windows.Hide();
+            greet=false;
+            foreach(var prompt in prompts)prompt.AutoOpen=false;
+            foreach(var order in orders)order.AutoOpen=false;
+        }
+        bool Info(string text,string request=null,string title=Product,bool answer=false) {
+            if(!notifications.Allows(answer))return false;
+            return notify(title,text,request==null ? null : (Action)(()=>OpenApproval(request)));
         }
         void OnMessage(string line) {
+            if(disconnected)return;
             var m=json.Deserialize<Dictionary<string,object>>(line);
             if((string)m["type"]=="finishing") menu.SetFinishing((System.Collections.IEnumerable)m["items"]);
             if(stopping) return;
             string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
                 case "welcome": case "retry": case "expired":
-                    if(!quiet) { ShowWelcome((string)m["type"]); break; }
+                    if(!quiet && (pairing!=null || !notifications.Quiet)) { ShowWelcome((string)m["type"]); break; }
                     held=(string)m["type"];
                     menu.SetStatus(false,T("Nicht verbunden","Not connected"));
                     break;
@@ -443,7 +465,7 @@ namespace Pinbase {
                     menu.SetStatus(true,T("Verbunden","Connected"));
                     quiet=false;held=null;
                     if(pairing!=null) {pairing.Dispose();pairing=null;}
-                    if(m.ContainsKey("notice") && m["notice"] as string=="paired") {greet=true;SyncPrompts();}
+                    if(!notifications.Quiet && m.ContainsKey("notice") && m["notice"] as string=="paired") {greet=true;SyncPrompts();}
                     AskAutostart();
                     break;
                 case "offline":
@@ -477,9 +499,10 @@ namespace Pinbase {
                     if(ended!=null) {ended.End();SyncHooks();}
                     break;
                 case "notice":
-                    // Only one balloon is visible. An open folder approval keeps it. Only what was shown counts as a run.
-                    if(prompts.Count==0 && Info((string)m["moment"]=="done" ? T("Der Agent hat geantwortet.","The agent has answered.")
-                        : T("Der Agent wartet auf dein Ja.","The agent is waiting for your yes."),null,HookDialog.ToolName((string)m["tool"])))
+                    // Folder approvals take priority. Only messages handed to Windows count as a run.
+                    bool answer=(string)m["moment"]=="done";
+                    if(prompts.Count==0 && Info(answer ? T("Der Agent hat geantwortet.","The agent has answered.")
+                        : T("Der Agent wartet auf dein Ja.","The agent is waiting for your yes."),null,HookDialog.ToolName((string)m["tool"]),answer))
                         Send(new {action="noticed",tool=m["tool"],moment=m["moment"]});
                     break;
                 case "mcpEnd": if(setup!=null && setup.Id==(string)m["id"]) EndSetup();break;
@@ -576,18 +599,19 @@ namespace Pinbase {
             change=new FolderDialog(T,ProductIcon,agents,item,ClaudeAvailable,Send,PickFolder,OpenComputers,SyncPrompts);
             change.Open(tray.Visible);
         }
-        // Every request that waits for an answer has a row. Closing a dialog brings up the next one not seen yet.
+        // Manual access is independent of permission to open a dialog automatically.
         void SyncPrompts() {
             if(stopping) return;
             if(change!=null && change.Over) {change.Dispose();change=null;}
             foreach(var prompt in prompts.ToArray()) {
                 var each=prompt;
+                if(notifications.Quiet)each.AutoOpen=false;
                 if(each.Waiting && each.RemoveRow==null) each.RemoveRow=menu.AddApproval(each.Name,each.Folder,()=>OpenApproval(each.Request));
                 if(!each.Waiting && each.RemoveRow!=null) {each.RemoveRow();each.RemoveRow=null;}
                 if(each.Over) {prompts.Remove(each);each.Dispose();}
             }
             if(prompts.Any(p=>p.Shown)) return;
-            var next=prompts.FirstOrDefault(p=>p.Waiting && !p.Seen);
+            var next=prompts.FirstOrDefault(p=>p.Waiting && p.AutoOpen);
             if(next!=null) next.Open(tray.Visible);
             else if(greet && prompts.Count==0) {greet=false;AgentWindow().Open(tray.Visible,true);}
         }

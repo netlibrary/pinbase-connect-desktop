@@ -32,12 +32,14 @@ namespace Pinbase {
             Func<object,IDisposable> create=start=>(IDisposable)Activator.CreateInstance(type,Private,null,new object[]{start},null);
             AutostartTests.Check(type.Assembly,create,(target,m)=>type.GetMethod("OnMessage",Private).Invoke(target,new object[]{json.Serialize(m)}));
             AutostartTests.CheckNode(type,args[1]);
+            NotificationTests.Check(type.Assembly,create);
             JobTests.Check(args[0],args[1]);
             using(var registry=new TestRegistry())
             using(var app=create(AutostartTests.Create(type.Assembly,registry.Root))) {
                 Action<object> send=m=>type.GetMethod("OnMessage",Private).Invoke(app,new object[]{json.Serialize(m)});
                 var tray=(Forms.NotifyIcon)Field(app,"tray");
-                Action click=()=>typeof(Forms.NotifyIcon).GetMethod("OnBalloonTipClicked",Private).Invoke(tray,null);
+                var notices=new RecordedNotices(app);
+                Action click=notices.Click;
                 var menu=(Window)Field(Field(app,"menu"),"window");
                 var buttons=((StackPanel)menu.FindName("Approvals")).Children;
                 var prompts=(IList)Field(app,"prompts");
@@ -49,20 +51,20 @@ namespace Pinbase {
                 });
                 var status=(TextBlock)menu.FindName("Status");
                 send(new {type="online"});
-                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent restored connection");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && notices.Text=="","silent restored connection");
                 send(new {type="offline"});
-                Expect(status.Text=="Offline" && tray.BalloonTipText=="","silent interruption");
+                Expect(status.Text=="Offline" && notices.Text=="","silent interruption");
                 send(new {type="online"});
-                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent reconnect");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && notices.Text=="","silent reconnect");
                 send(new {type="offline",notice="unavailable"});
-                Expect(status.Text=="Offline" && tray.BalloonTipText.Contains("5"),"sustained outage");
-                tray.BalloonTipText="";
+                Expect(status.Text=="Offline" && notices.Text.Contains("5"),"sustained outage");
+                notices.Text="";
                 send(new {type="online"});
-                Expect((status.Text=="Verbunden" || status.Text=="Connected") && tray.BalloonTipText=="","silent recovery after warning");
+                Expect((status.Text=="Verbunden" || status.Text=="Connected") && notices.Text=="","silent recovery after warning");
                 send(new {type="online",notice="paired"});
                 var agentsWindow=Field(app,"agentsWindow");
                 Func<bool> greets=()=>(bool)agentsWindow.GetType().GetField("Shown").GetValue(agentsWindow);
-                Expect(greets() && !((Window)Field(agentsWindow,"win")).IsVisible && tray.BalloonTipText=="","a new connection leads to the agents");
+                Expect(greets() && !((Window)Field(agentsWindow,"win")).IsVisible && notices.Text=="","a new connection leads to the agents");
                 ((Window)Field(agentsWindow,"win")).Close();
                 send(new {type="online"});
                 Expect(!greets(),"only once");
@@ -71,10 +73,10 @@ namespace Pinbase {
                 Expect(buttons.Count==0 && prompts.Count==0,"no expired prompt");
                 ask("alpha",60000);
                 ask("alpha",60000);
-                string approvalText=tray.BalloonTipText;
+                string approvalText=notices.Text;
                 send(new {type="offline",notice="unavailable"});
                 send(new {type="online",notice="paired"});
-                Expect(approvalText.Length>0 && tray.BalloonTipText==approvalText && !greets(),"approval takes priority");
+                Expect(approvalText.Length>0 && notices.Text==approvalText && !greets(),"approval takes priority");
                 click();
                 Expect(front("alpha") && buttons.Count==1,"keep approval during connect");
                 Expect(!((Window)Field(prompt("alpha"),"win")).IsVisible && !tray.Visible && !menu.IsVisible,"no window during the test");
@@ -87,7 +89,7 @@ namespace Pinbase {
                 Expect(front("alpha") && prompts.Count==2,"reopen exact request");
                 send(new {type="cancel",request="beta"});
                 click();
-                Expect(front("alpha") && buttons.Count==1 && tray.BalloonTipText!=approvalText,"old notification must not select a different request");
+                Expect(front("alpha") && buttons.Count==1 && notices.Text!=approvalText,"old notification must not select a different request");
                 send(new {type="cancel",request="alpha"});
                 first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Expect(buttons.Count==0 && prompts.Count==0,"no reopening after cancellation");
@@ -132,6 +134,18 @@ namespace Pinbase {
                 };
                 send(hook("none","done","x",false));
                 Expect(orders.Count==0 && buttons.Count==0,"no dialog without a question");
+                NotificationTests.Choose(menu,"Muted");
+                send(hook("quiet","ask","h0",false));
+                Expect(buttons.Count==1 && !shown(0) && sent.Count==0,"muting leaves an unanswered hook in the menu");
+                NotificationTests.Choose(menu,"Important");
+                send(hook("quiet","ask","h0",false));
+                Expect(buttons.Count==1 && !shown(0),"refresh does not replay a muted hook");
+                NotificationTests.Choose(menu,"Muted");
+                ((Button)buttons[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Expect(shown(0) && sent.Count==0,"open a hook by hand while muted");
+                send(new {type="hookEnd",id="quiet"});
+                NotificationTests.Choose(menu,"Important");
+                Expect(orders.Count==0 && buttons.Count==0,"withdrawn silent hook removed");
                 send(hook("one","ask","h1",false));
                 send(hook("two","ask","h2",false));
                 Expect(orders.Count==2 && buttons.Count==2 && shown(0) && !shown(1),"one dialog at a time, one row for each order");
@@ -192,7 +206,7 @@ namespace Pinbase {
                 string off=text(0);
                 Expect(off!=wait && off!=unsaved && shown(0),"claims it only after the worker confirmed");
                 send(new {type="refuseError"});
-                Expect(text(0)==off && tray.BalloonTipText!="","a later error is told in a balloon");
+                Expect(text(0)==off && notices.Text!="","a later error is told in a notification");
                 window(0).Close();
                 settle();
                 Expect(orders.Count==0 && sent.Count==3,"nothing left");
@@ -346,31 +360,30 @@ namespace Pinbase {
                 Expect(told.Contains("wann Hooks aus Pinbase gelaufen sind und mit welchem Ergebnis") || told.Contains("when hooks from Pinbase ran and with which result"),"the note names runs and results");
                 Expect(told.Contains("sieht Pinbase auch das neue Zeitlimit und die neue Liste") || told.Contains("Pinbase also sees the new time limit and the new list"),"the note names what an edit here sends");
 
-                // Notices never take the balloon from a folder approval. The worker hears only of those that were shown.
-                var balloons=type.GetField("balloon",Private);
-                var none=balloons.GetValue(app);
-                int balloon=0;
-                balloons.SetValue(app,(Func<Forms.NotifyIcon,bool>)(icon=>{balloon++;return true;}));
+                // Folder approvals take priority. The worker hears only of messages handed to Windows.
+                NotificationTests.Choose(menu,"All");
+                notices.Count=0;
                 ask("gamma",60000);
-                approvalText=tray.BalloonTipText;
+                approvalText=notices.Text;
                 send(new {type="notice",tool="codex",moment="done"});
-                Expect(tray.BalloonTipText==approvalText && balloon==1 && sent.Count==3,"approval keeps its balloon");
+                Expect(notices.Text==approvalText && notices.Count==1 && sent.Count==3,"approval keeps its notification");
                 click();
-                Expect(front("gamma"),"approval still opens from its balloon");
+                Expect(front("gamma"),"approval still opens from its notification");
                 send(new {type="cancel",request="gamma"});
                 send(new {type="notice",tool="codex",moment="done"});
-                string finished=tray.BalloonTipText;
-                Expect(tray.BalloonTipTitle=="Codex" && finished!=approvalText,"notice names the app");
+                string finished=notices.Text;
+                Expect(notices.Title=="Codex" && finished!=approvalText,"notice names the app");
                 Expect(sent.Count==4 && (string)sent[3]["action"]=="noticed" && (string)sent[3]["tool"]=="codex" && (string)sent[3]["moment"]=="done","a shown notice is told");
                 sent.RemoveAt(3);
-                balloons.SetValue(app,none);
+                notices.Enabled=false;
                 send(new {type="notice",tool="claude",moment="permission"});
-                Expect(tray.BalloonTipTitle=="Claude Code" && tray.BalloonTipText!=finished,"notice tells what happened");
-                Expect(sent.Count==3,"without an icon nothing was shown");
+                Expect(notices.Title=="Claude Code" && notices.Text!=finished,"notice tells what happened");
+                Expect(sent.Count==3,"blocked by Windows, nothing shown");
                 click();
                 Expect(prompts.Count==0,"a notice opens nothing");
+                notices.Enabled=true;
                 ask("delta",60000);
-                Expect(tray.BalloonTipTitle=="Pinbase Desktop","own title for approvals");
+                Expect(notices.Title=="Pinbase Desktop","own title for approvals");
                 send(new {type="cancel",request="delta"});
 
                 send(new {type="hooks",show=true,accept=false});

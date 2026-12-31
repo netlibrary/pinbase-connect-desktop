@@ -22,7 +22,7 @@ namespace Pinbase {
         readonly StackPanel buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         readonly DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         const string ink="#101E41",muted="#42516D",blue="#2456DC",green="#146C37",amber="#885207";
-        bool closing, complete;
+        bool closing, complete, prepared;
         long expires;
         public string Id,Label,Description;
 
@@ -69,7 +69,7 @@ namespace Pinbase {
             timer.Tick+=(s,e)=>{if(!complete && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>expires)finish();};
         }
         public void Open(){
-            if(!timer.IsEnabled){ElementHost.EnableModelessKeyboardInterop(win);timer.Start();}
+            if(!prepared){ElementHost.EnableModelessKeyboardInterop(win);prepared=true;}
             win.Show();win.Activate();
         }
         public void Dispose(){closing=true;timer.Stop();win.Close();}
@@ -102,6 +102,7 @@ namespace Pinbase {
             bool busy=states.Any(x=>x=="installing"||x=="testing");
             bool conflict=states.Contains("conflict");
             complete=states.All(x=>x=="verified"||x=="listed");
+            timer.IsEnabled=!complete;
             bool retry=!busy&&!complete&&states.Any(x=>x!="ready"&&x!="listed"&&x!="verified");
             bool reset=states.Contains("expired")||states.Contains("lost");
             string project=(string)msg["title"];

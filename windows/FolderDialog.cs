@@ -42,7 +42,7 @@ namespace Pinbase {
         bool closing,prepared;
         public readonly string Id,Request;
         public Action RemoveRow;
-        public bool Shown,Seen;
+        public bool Shown,AutoOpen=true;
         public bool Waiting{get{return state=="ask" || state=="end";}}
         public bool Saving{get{return state=="saving";}}
         public bool Over{get{return state=="over";}}
@@ -87,7 +87,7 @@ namespace Pinbase {
             return agent==null || !agent.Unusable && agent.State!="login";
         }
         internal void Open(bool visible) {
-            Shown=Seen=true;
+            Shown=true;AutoOpen=false;
             Guard();
             if(!visible)return;
             if(!prepared){ElementHost.EnableModelessKeyboardInterop(win);prepared=true;}

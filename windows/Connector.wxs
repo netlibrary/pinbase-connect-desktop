@@ -20,7 +20,9 @@
             <File Id="ConnectorExe" Name="Pinbase Agent Connector.exe" Source="dist\app\Pinbase Agent Connector.exe"/>
             <File Id="ConnectorLicense" Name="LICENSE.txt" Source="LICENSE"/>
             <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="Pinbase Desktop"
-                      Target="[#ConnectorExe]" WorkingDirectory="InstallFolder" Icon="Connector.ico"/>
+                      Target="[#ConnectorExe]" WorkingDirectory="InstallFolder" Icon="Connector.ico">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="Pinbase.Desktop"/>
+            </Shortcut>
             <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Version"
                            Type="string" Value="[ProductVersion]" KeyPath="yes"/>
             <!-- Name of the shortcut up to 1.6.3. The component stays shared during an update, so Windows leaves it behind. -->
@@ -51,7 +53,7 @@
       <ComponentRef Id="Connector"/>
       <?if $(var.Node) = "yes" ?><ComponentRef Id="Node"/><?endif?>
     </Feature>
-    <!-- The app writes its entry for the start with Windows itself, so it also takes it away. Not for an update. -->
+    <!-- The app removes its own autostart and notification preferences only on uninstall. -->
     <CustomAction Id="ForgetAutostart" FileKey="ConnectorExe" ExeCommand="--forget-autostart" Execute="deferred" Impersonate="yes" Return="ignore"/>
     <InstallExecuteSequence>
       <Custom Action="ForgetAutostart" Before="RemoveRegistryValues">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>

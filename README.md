@@ -36,8 +36,17 @@ Codex needs a trusted project and uses `.codex/config.toml`. Claude Code uses lo
 
 After the first connection the app asks whether it should start with Windows. You can change this at any time in the menu under **Start with Windows**.
 
-**Windows notifications in version 1.6.3 and later**
-On restart and after brief interruptions, check the Pinbase icon in the system tray for the connection status. If you have approved folders and Pinbase remains unreachable for at least five minutes, the connector warns you once per outage and keeps trying to reconnect. Pending folder requests take priority.
+**Windows notifications**
+
+Click the Pinbase icon in the system tray and select **Notifications**. Your choice applies to your Windows account on this computer.
+
+- **Important only** is the default. You see questions, approvals and problems.
+- **All** also tells you when an agent has replied if you have set up the **Let me know** hook.
+- **Muted** turns off pop-ups and sounds from Pinbase Desktop. You can still open pending approvals in the menu until they expire.
+
+Select **Pause for 1 hour** to return to your chosen setting at the time shown, even after a restart. Choose **Resume notifications** to end the pause early. Skipped messages are never replayed. Your hooks stay as they are.
+
+Check the Pinbase icon for connection status. If you have approved folders and Pinbase remains unreachable for at least five minutes, the app warns you once per outage when notifications are on. It keeps trying to reconnect. Folder approvals take priority.
 
 **Can’t see the window?** In version 1.6.2 or later, click the Windows notification or select **Open folder approval** for your project from the Pinbase icon in the system tray. Check the path and confirm it in the window. Closing the window without allowing declines the request. On earlier versions, use **Alt + Tab** to find the window. If the two minutes have passed, select **Allow** again in Pinbase.
 
@@ -104,7 +113,7 @@ With **Accept hooks from Pinbase** in the same window, you can create, change, t
 - **What doesn’t work:** Pinbase can’t manage hooks from projects, plugins or the `config.toml` of Codex, entries that stand in a file twice, and in Codex a hook in front of others in the same group, because those would lose their permission. Pinbase says why, and where you can change it.
 - **Changed by hand:** If somebody has changed a hook from Pinbase in the app, **Compare** shows the difference. You can restore the version from Pinbase, which you confirm on the PC. The version from there is then gone. A second command that somebody added stays as an entry of its own. Or you keep the version from the PC. The file stays as it is, and you confirm it on the PC if Pinbase can’t show everything or if it is a protection hook. That only works for versions that Pinbase could have set up itself. Pinbase doesn’t know who changed something, or when, and compares only hooks that are on.
 - In Codex, a new, changed or restored hook only starts once you allow it there too. If you have allowed exactly this hook there before, that still applies and Codex doesn’t ask again. After a change to a protection hook, it does not protect new chats in Codex until you allow it there again. Open chats in Codex keep the old state until you restart Codex. For a command of your own, Codex asks about two entries: the command, and a small one that only notes the time for the history.
-- **Let me know** shows a Windows message when the agent has answered or waits for your yes. Pinbase Desktop must be open for this. The chat is not read. In chats you write in Pinbase, Codex never waits for a yes at the PC, so only the message about the finished answer appears there. If Codex reviews approvals automatically, the other message can appear although nobody asks you.
+- **Let me know** tells you when the agent needs your approval. To hear about completed replies too, choose **Notifications → All**. Pinbase Desktop must be running. The chat is never read. In chats you write in Pinbase, Codex never waits for approval on the PC. If Codex reviews approvals automatically, you may get a notification even when there is no question to answer.
 - Your own command runs with your rights. It is one line. Normal spaces are the only blanks it can contain, and invisible characters are not allowed. The agent can read what it outputs. Don’t put passwords or keys in it. Pinbase stores the command encrypted until you confirm it, for seven days at most. It stays encrypted in backups for about 14 more days. After that, it is only on your PC.
 - Delete the hooks you created in Pinbase before you disconnect the computer or remove Pinbase Desktop. Otherwise they stay in Claude Code and Codex and keep running. If you connect again, Pinbase shows an old protection hook, and setting it up again replaces it. The window on the PC names what the old list covered and the new one does not. Hooks that don’t come from Pinbase simply stay. If one of them is off, turn it on first, or bring it back later in the window on the PC.
 - If another program saves the same file at the very same moment, its change can be lost. An editor that still has the old file open can bring back a deleted hook. Pinbase shows what is in the file.

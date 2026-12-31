@@ -80,7 +80,7 @@
   </Window.Resources>
   <Border Name="Panel" Margin="16" Padding="9,0,9,9" Background="White" CornerRadius="17">
     <Border.Effect><DropShadowEffect BlurRadius="15" ShadowDepth="4" Direction="270" Color="#102253" Opacity=".24"/></Border.Effect>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+    <ScrollViewer Name="MenuScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
       <StackPanel>
         <StackPanel Margin="14,20,14,12">
           <StackPanel Orientation="Horizontal">
@@ -102,6 +102,8 @@
           </DockPanel>
         </StackPanel>
         <Separator/>
+        <StackPanel Name="MainMenu">
+        <Button Name="Reconnect" Visibility="Collapsed" Tag="M20,9A8,8 0 1 0 20,15 M20,4V10H14" Background="#EAF0FF" Foreground="#2456DC"/>
         <StackPanel Name="Approvals"/>
         <Button Name="Mcp" Visibility="Collapsed" Height="63" Background="#EAF0FF" Foreground="#2456DC" Margin="0,6" Tag="M12,6Q7,3 2,5V19Q7,17 12,20Q17,17 22,19V5Q17,3 12,6V20" CommandParameter="M9,6L15,12 9,18"/>
         <StackPanel Name="AgentGroup" Visibility="Collapsed">
@@ -111,6 +113,7 @@
         </StackPanel>
         <Button Name="Folders" Tag="M3,7Q3,5 5,5H10L12,7H19Q21,7 21,9V17Q21,19 19,19H5Q3,19 3,17Z" CommandParameter="M9,6L15,12 9,18"/>
         <Button Name="Hooks" Visibility="Collapsed" Tag="M13,2L4,14H11L10,22 20,10H13Z" CommandParameter="M9,6L15,12 9,18"/>
+        <Button Name="Notifications" Tag="M5,10A7,7 0 0 1 19,10V13L21,17H3L5,13Z M9,20Q12,23 15,20" CommandParameter="M9,6L15,12 9,18"/>
         <Button Name="Connect" Tag="M4,4H20Q21,4 21,5V16Q21,17 20,17H4Q3,17 3,16V5Q3,4 4,4 M12,17V21 M8,21H16" CommandParameter="M11,5H6Q5,5 5,6V18Q5,19 6,19H18Q19,19 19,18V13 M14,4H20V10 M20,4L10.5,13.5"/>
         <Button Name="Autostart" Tag="M12,2V11 M6.5,5.8A9,9 0 1 0 17.5,5.8"/>
         <StackPanel Name="AdminGroup" Visibility="Collapsed">
@@ -158,6 +161,15 @@
         </StackPanel>
         <TextBlock Name="Finishing" Visibility="Collapsed" Margin="13,6,13,6" FontSize="13" Foreground="#42516D" TextWrapping="Wrap"/>
         <Button Name="Quit" Tag="M6,6L18,18 M18,6L6,18"/>
+        </StackPanel>
+        <StackPanel Name="NotificationMenu" Visibility="Collapsed">
+          <Button Name="NotificationBack" Tag="M20,12H4 M11,5L4,12 11,19"/>
+          <StackPanel Name="NoticeChoices"/>
+          <Separator/>
+          <TextBlock Name="NoticeHint" Margin="14,5,14,7" FontSize="13" Foreground="#42516D" TextWrapping="Wrap"/>
+          <TextBlock Name="NoticeError" Visibility="Collapsed" Margin="14,5,14,7" FontSize="13" Foreground="#963A13" TextWrapping="Wrap"/>
+          <Button Name="PauseNotifications" Background="#EAF0FF" Foreground="#2456DC"/>
+        </StackPanel>
       </StackPanel>
     </ScrollViewer>
   </Border>
