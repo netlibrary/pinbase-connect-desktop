@@ -104,7 +104,9 @@ test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur be
   await client.dispatch(first)
   const {args, env, prompt} = starts[0]
   assert.equal(args[args.indexOf('--allowedTools') + 1], 'mcp__pinbase-memory__memory_session_start,mcp__pinbase-memory__memory_task')
-  assert.ok(Object.entries(claudeEnv).every(([name, value]) => value === '1' && env[name] === value) && env.PATH === process.env.PATH)
+  assert.ok(Object.entries(claudeEnv).every(([name, value]) => value === '1' && env[name] === value))
+  assert.equal(env.PATH ?? env.Path, process.env.PATH)
+  assert.equal(env.PINBASE_DESKTOP_TASK, '1')
   assert.match(prompt, /read AGENTS\.md in the project folder if it exists/)
   assert.match(prompt, /only the MCP server pinbase-memory \(tools mcp__pinbase-memory__memory_session_start and mcp__pinbase-memory__memory_task\)/)
   assert.match(prompt, /Commands cannot run here/)

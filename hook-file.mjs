@@ -107,7 +107,7 @@ const eolOf = (text) => (text.includes('\r\n') ? '\r\n' : '\n')
 const unitOf = (text) => /[{[]\r?\n([ \t]+)/.exec(text)?.[1] ?? '  '
 
 /** Adds to an array or object in the style of the entries around it */
-function insert(text, node, label, value) {
+export function insert(text, node, label, value) {
   const { items } = node
   const indentAt = (at) => /^[ \t]*/.exec(text.slice(text.lastIndexOf('\n', at - 1) + 1))[0]
   const last = items.at(-1)
@@ -178,21 +178,26 @@ export async function readTarget(tool, env, home) {
   // The folder belongs to the app. Without it the app is not in use here.
   if (!(await lstat(dir).catch((e) => { if (!gone(e)) throw e }))) throw Object.assign(Error('missing'), { file })
   try {
-    const bytes = await bytesOf(file)
-    if (!bytes) return { tool, file, bytes, bom: false, text: '{}\n', hooks: {} }
-    let text
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-    } catch {
-      throw Error('damaged')
-    }
-    const bom = text.startsWith('\uFEFF')
-    if (bom && tool === 'codex') throw Error('damaged')
-    if (bom) text = text.slice(1)
-    return { tool, file, bytes, bom, text, hooks: hooksOf(text, tool).hooks }
+    const target = await readJsonTarget(file)
+    if (target.bom && tool === 'codex') throw Error('damaged')
+    return { ...target, tool, hooks: hooksOf(target.text, tool).hooks }
   } catch (e) {
     throw Object.assign(e, { file })
   }
+}
+
+export async function readJsonTarget(file) {
+  const bytes = await bytesOf(file)
+  if (!bytes) return { file, bytes, bom: false, text: '{}\n' }
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw Error('damaged')
+  }
+  const bom = text.startsWith('\uFEFF')
+  if (bom) text = text.slice(1)
+  return { file, bytes, bom, text }
 }
 
 const same = (a, b) => (a === null || b === null ? a === b : a.equals(b))

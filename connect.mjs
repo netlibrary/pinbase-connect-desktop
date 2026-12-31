@@ -294,7 +294,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
         input.reply ? '--resume' : '--session-id', session]
       route?.remember(session)
       const started = born(() => launch(app?.starter ?? executable, app?.starter ? ['--run', executable, ...args] : args,
-        {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, ...claudeEnv}}))
+        {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+          env: {...process.env, ...claudeEnv, ...(app ? { PINBASE_DESKTOP_TASK: '1' } : {})}}))
       child = started.child
       const output = readRun(child.stdout)
       run = started.run

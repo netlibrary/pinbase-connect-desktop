@@ -32,6 +32,7 @@ test('das Fenster erfährt jede Änderung einmal, den Weg zur Anmeldung und nich
   const codex = source('ready', 'C:/x/codex.exe'), claude = source('login', 'C:/y/claude.exe')
   const states = agentStates(e => events.push(e), {waits:tool => waiting.has(tool), hidden:tool => hidden.has(tool)}, {codex, claude})
   const last = () => events.at(-1).items
+  assert.equal(states.ready('claude'), false)
   // Vor der ersten Frage des Fensters gibt es nichts zu melden.
   states.update()
   assert.equal(events.length, 0)
@@ -57,4 +58,10 @@ test('das Fenster erfährt jede Änderung einmal, den Weg zur Anmeldung und nich
   ages.length = 0
   await states.check()
   assert.equal(ages.length, 1)
+  hidden.delete('claude')
+  claude.state = 'ready'
+  await states.check()
+  assert.equal(states.ready('claude'), true)
+  hidden.add('claude')
+  assert.equal(states.ready('claude'), false)
 })

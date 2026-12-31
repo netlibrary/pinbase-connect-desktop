@@ -15,6 +15,10 @@ namespace Pinbase {
         readonly Func<string,string,string> T;
         readonly Agents agents;
         readonly Action check,computers,changed;
+        readonly Action<string> configure;
+        readonly Func<bool> managed;
+        string setup;
+        bool folders;
         readonly Window win;
         readonly StackPanel body=new StackPanel{Margin=new Thickness(24,20,24,22)};
         readonly DockPanel buttons=new DockPanel{LastChildFill=false};
@@ -32,8 +36,10 @@ namespace Pinbase {
         public bool Shown;
 
         // check asks the worker for the current state, computers opens the page in Pinbase.
-        internal AgentsDialog(Func<string,string,string> translate,System.Drawing.Icon icon,Agents list,Action check,Action computers,Action changed) {
+        internal AgentsDialog(Func<string,string,string> translate,System.Drawing.Icon icon,Agents list,Action check,Action computers,Action changed,
+            Action<string> configure=null,Func<bool> managed=null) {
             T=translate;agents=list;this.check=check;this.computers=computers;this.changed=changed;
+            this.configure=configure;this.managed=managed;
             win=HooksDialog.WindowOf(icon,600,body,buttons);
             win.SizeChanged+=(s,e)=>Ui.KeepOnScreen(win);
             win.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;win.Close();}};
@@ -42,6 +48,8 @@ namespace Pinbase {
                 again.Stop();
                 if(closing)return;
                 e.Cancel=true;
+                if(setup=="saving")return;
+                if(setup!=null) {configure("cancel");setup=null;}
                 Shown=first=step=false;login=null;
                 win.Hide();
                 win.Dispatcher.BeginInvoke(changed);
@@ -120,6 +128,15 @@ namespace Pinbase {
             var lines=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             lines.Children.Add(HooksDialog.Text(agent.Name,14,Ui.Ink,true));
             lines.Children.Add(says==null?(UIElement)Ui.Status(Ui.Warning,T("Version zu alt","Version too old"),Ui.Amber):HooksDialog.Text(says,13,Ui.Muted));
+            if(agent.Tool=="claude" && configure!=null) {
+                bool exists=managed!=null && managed();
+                if(agent.Ready || exists) {
+                    string label=exists?T("Pinbase-Zugang verwalten","Manage Pinbase access"):T("Pinbase einrichten","Set up Pinbase");
+                    var link=Ui.Link(label,"Claude Code · "+label,()=>BeginSetup("inspect"));
+                    link.HorizontalAlignment=HorizontalAlignment.Left;link.Margin=new Thickness(-7,1,0,-6);
+                    lines.Children.Add(link);
+                }
+            }
             row.Children.Add(lines);
             return row;
         }
@@ -132,10 +149,84 @@ namespace Pinbase {
             var box=HooksDialog.Box(rows);box.Margin=new Thickness(0,18,0,0);
             body.Children.Add(box);
         }
+        internal bool AwaitingBrowser {get{return Shown && setup=="waiting";}}
+        void BeginSetup(string step) {
+            setup=step=="install"?"waiting":step=="remove"?"saving":"checking";
+            Render();
+            configure(step);
+        }
+        internal void SetupState(string state,bool allowed) {
+            if(setup==null)return;
+            setup=state;folders=allowed;
+            Render();
+        }
+        void Back() {
+            if(setup=="waiting" || setup=="checking" || setup=="preview" || setup=="managed" || setup=="incomplete")configure("cancel");
+            setup=null;Render();
+        }
+        string Reason() {
+            switch(setup) {
+                case "conflict":return T("Es gibt bereits einen Pinbase-Zugang oder Hooks. Prüfe /mcp und /hooks in Claude Code. Deine Einrichtung bleibt erhalten.","Pinbase access or hooks already exist. Check /mcp and /hooks in Claude Code. Your setup is unchanged.");
+                case "changed":return T("Einstellungen wurden zwischenzeitlich geändert. Öffne die Einrichtung erneut.","Settings changed. Open setup again to review them.");
+                case "locked":return T("Claude Code kann die Einstellungen gerade nicht speichern. Schließe Claude Code und versuche es erneut.","Settings are locked. Close Claude Code and try again.");
+                case "disabled":return T("Hooks sind in Claude Code gesperrt. Prüfe die Einstellungen.","Hooks are disabled in Claude Code. Check your settings.");
+                case "damaged":case "profile":return T("Prüfe dein Claude-Profil und die Einstellungen. Pinbase kann sie nicht sicher ändern.","Check your Claude profile and settings. Pinbase cannot safely update them.");
+                case "missing":return T("Installiere Claude Code und melde dich dort an.","Install Claude Code and sign in first.");
+                case "timeout":case "expired":return T("Die Anmeldung ist abgelaufen. Starte die Einrichtung erneut.","Sign-in expired. Start setup again.");
+                case "denied":case "cancelled":return T("Keine Freigabe erteilt. Deine Einstellungen bleiben erhalten.","Access was not granted. Your settings are unchanged.");
+                case "project":return T("Wähle im Browser dasselbe Konto und mindestens ein Projekt mit freigegebenem Ordner.","Choose the same account and at least one project with an approved folder.");
+                case "revoke":return T("Der Widerruf ist nicht bestätigt. Sperre den Zugang in Pinbase unter Agentensysteme.","Revocation could not be confirmed. Revoke access under Agent systems in Pinbase.");
+                case "partial":return T("Prüfe /mcp und /hooks in Claude Code. Entferne unvollständige Einträge über „Pinbase-Zugang verwalten“.","Check /mcp and /hooks in Claude Code. Use Manage Pinbase access to remove incomplete entries.");
+                default:return T("Prüfe die Internetverbindung und die Claude-Einstellungen. Versuche es erneut.","Check your connection and Claude settings, then try again.");
+            }
+        }
+        void SetupPage() {
+            const string app="Claude Code";
+            if(setup=="preview") {
+                Head(Ui.Terminal,app,T("Pinbase einrichten","Set up Pinbase"));
+                Add(T("Wähle im Browser, auf welche Projekte Claude Code zugreifen darf.","Choose which projects Claude Code can access in your browser."),18,14);
+                Add(T("Desktop ergänzt in deinem Claude-Profil den Pinbase-Zugang und drei Hooks. Sie laden beim ersten Beitrag die Projektregeln und melden den letzten Kontakt. Deine Ordnerrechte bleiben gleich.",
+                    "Desktop adds Pinbase access and three hooks to your Claude profile. They load project rules on your first message and report the last contact. Folder permissions stay the same."),12);
+                FolderHint();
+                buttons.Children.Add(Ui.ButtonOf(T("Abbrechen","Cancel"),false,Dock.Left,Back));
+                buttons.Children.Add(Ui.ButtonOf(T("Im Browser freigeben","Approve in browser"),true,Dock.Right,()=>BeginSetup("install"),true));
+            } else if(setup=="managed" || setup=="incomplete") {
+                bool ok=setup=="managed";
+                Head(ok?Ui.Done:Ui.Warning,app,ok?T("Pinbase ist eingerichtet","Pinbase is set up"):T("Einrichtung prüfen","Check setup"));
+                FolderHint();
+                Add(T("Beim Entfernen widerruft Desktop diesen Zugang und entfernt nur die eigenen, unveränderten Einträge. Deine Chats bleiben erhalten.",
+                    "Removing revokes this access and removes only unchanged Desktop entries. Your chats stay available."),14);
+                buttons.Children.Add(Ui.ButtonOf(T("Zurück","Back"),false,Dock.Left,Back));
+                buttons.Children.Add(Ui.ButtonOf(T("Zugang und Hooks entfernen","Remove access and hooks"),false,Dock.Right,()=>BeginSetup("remove")));
+            } else if(setup=="checking" || setup=="waiting" || setup=="saving") {
+                Head(Ui.Terminal,app,T("Pinbase-Zugang","Pinbase access"));
+                var wait=Ui.Spinner(setup=="checking"?T("Einstellungen prüfen …","Checking settings…"):setup=="saving"?
+                    T("Zugang und Hooks entfernen …","Removing access and hooks…"):T("Bestätige die Freigabe im Browser.","Approve access in your browser."));
+                wait.Margin=new Thickness(0,18,0,0);body.Children.Add(wait);
+                if(setup!="saving")buttons.Children.Add(Ui.ButtonOf(T("Abbrechen","Cancel"),false,Dock.Left,Back));
+            } else {
+                bool added=setup=="installed",removed=setup=="removed" || setup=="retained";
+                Head(added || removed?Ui.Done:Ui.Warning,app,added?T("Pinbase ist eingerichtet","Pinbase is set up"):removed?
+                    T("Zugang entfernt","Access removed"):T("Einrichtung nicht abgeschlossen","Setup not completed"));
+                if(added) {
+                    if(!folders)Add(T("Gib zuerst einen Projektordner für Claude Code frei.","First, approve a project folder for Claude Code."),18,14);
+                    Add(T("Öffne in einem freigegebenen Ordner einen neuen Chat in Claude Code. Deine erste Nachricht lädt die Projektregeln.","Start a new Claude Code chat in an approved folder. Your first message loads the project rules."),folders?18:12,14);
+                } else if(removed)Add(setup=="removed"?T("Öffne Claude Code erneut. Deine Chats bleiben erhalten.","Restart Claude Code. Your chats stay available."):
+                    T("Geänderte Einträge bleiben erhalten. Prüfe /mcp und /hooks in Claude Code.","Edited entries were kept. Check /mcp and /hooks in Claude Code."),18,14);
+                else Add(Reason(),18,14);
+                buttons.Children.Add(Ui.ButtonOf(T("Zurück","Back"),false,Dock.Left,Back));
+                if(added && !folders)buttons.Children.Add(Ui.ButtonOf(T("Ordner auswählen","Choose folder"),true,Dock.Right,()=>{win.Close();computers();}));
+            }
+        }
+        void FolderHint() {
+            Add(folders?T("Nur in Ordnern, die du auf diesem PC für Claude Code freigegeben hast.","Only in folders you approved for Claude Code on this PC."):
+                T("Du brauchst noch einen für Claude Code freigegebenen Projektordner.","You still need to approve a project folder for Claude Code."),14);
+        }
         // Checks come in every few seconds. Only a change draws the window anew, so the focus stays where it is.
         internal void Render() {
             if(login!=null && login.State!="login")login=null;
             string state=string.Join("|",agents.Items.Select(a=>a.Tool+a.State+a.Waiting+a.CanSignIn))+first+step+blocked+(login==null?"":login.Tool);
+            if(setup!=null)state=setup+folders;
             if(state==drawn)return;
             drawn=state;
             bool focused=body.IsKeyboardFocusWithin || buttons.IsKeyboardFocusWithin;
@@ -143,7 +234,8 @@ namespace Pinbase {
             string machine=Environment.MachineName,connected=String.Format(T("{0} ist verbunden","{0} is connected"),machine);
             var ready=agents.Items.Where(a=>a.Ready).ToList();
             var missing=agents.Items.Where(a=>a.State=="missing").ToList();
-            if(login!=null) {
+            if(setup!=null) SetupPage();
+            else if(login!=null) {
                 var agent=login;
                 Head(Ui.Terminal,null,String.Format(T("Melde dich bei {0} an","Sign in to {0}"),agent.Account));
                 if(blocked)Add(T("Die Anmeldung ließ sich nicht öffnen. Versuche es noch einmal.","The sign-in could not be opened. Please try again."),18,14);
@@ -183,6 +275,15 @@ namespace Pinbase {
                 if(agents.Of("claude").State!=state || buttons.Children.Count!=(state=="ready" && now?2:1))return false;
             }
             first=false;
+            foreach(bool allowed in new[]{false,true}) {
+                setup="checking";
+                foreach(string state in new[]{"checking","preview","waiting","installed","managed","incomplete","saving","removed","changed","denied","conflict","revoke"}) {
+                    SetupState(state,allowed);
+                    bool choice=state=="preview" || state=="managed" || state=="incomplete" || (state=="installed" && !allowed);
+                    if(buttons.Children.Count!=(choice?2:state=="saving"?0:1))return false;
+                }
+            }
+            setup=null;Render();
             return !win.IsVisible && !Shown;
         }
     }

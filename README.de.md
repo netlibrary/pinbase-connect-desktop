@@ -61,6 +61,16 @@ In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner w
 
 **Falls die Verbindung ausbleibt** – Öffne den Browser erneut über die Desktop-App. Der kurze Wechsel zum lokalen Rechner erfolgt über eine einmalige Adresse auf `127.0.0.1`. Das Fenster bleibt bis zur Bestätigung geöffnet. Fehlt der PC in Pinbase Agents, prüfe dort den bestätigten Arbeitsort. Trenne eine bestehende Verbindung nur, wenn du sie wirklich ersetzen möchtest.
 
+### Projektregeln in Claude Code laden
+
+1. Öffne das Pinbase-Symbol im Windows-Infobereich und wähle **Claude Code**. Sobald du in Claude Code angemeldet bist, wähle unter **Agenten auf diesem PC** den Link **Pinbase einrichten**.
+2. Prüfe, was Desktop ergänzen möchte. Wähle **Im Browser freigeben** und bestätige in Pinbase die gewünschten Projekte. Windows schützt den Zugang für dein Benutzerkonto. Du musst keinen Schlüssel kopieren.
+3. Gib unter **Ordner** den passenden Projektordner für Claude Code frei, falls das noch fehlt. Öffne dort einen neuen Claude-Code-Chat. Mit der ersten Nachricht lädt Pinbase die Regeln. Beim Fortsetzen bleibt es dieselbe Sitzung.
+
+Desktop trägt den MCP-Server `pinbase-memory` und drei Hooks in dein Claude-Profil ein. Die Hooks melden unter anderem den Rechner, den freigegebenen Ordner und den Zeitpunkt des letzten Kontakts. Sie übertragen keine Eingaben oder Chatverläufe. Die Freigabe im Browser regelt den Projektzugriff. Deine Ordnerrechte bleiben gleich.
+
+Ist Pinbase schon eingerichtet, prüfe in Claude Code mit `/mcp` und `/hooks` die vorhandenen Einträge. Desktop überschreibt sie nicht. Über **Pinbase-Zugang verwalten** → **Zugang und Hooks entfernen** widerrufst du den von Desktop angelegten Zugang. Andere und nachträglich bearbeitete Einträge bleiben erhalten.
+
 ## Agentenchat, Terminal und Server
 
 **Claude Code im Terminal:** Richte Pinbase in Claude Code für alle Projekte ein. Ein Eintrag nur für ein Projekt gilt bei Aufträgen nicht. Meldet das Terminal so einen Eintrag, führe `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp` aus, öffne `claude` und melde dich dort unter `/mcp` an. Mit dem Connector aus claude.ai ist das nicht nötig.

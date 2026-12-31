@@ -58,6 +58,16 @@ Both agents can work at the same time in different folders. In the same folder, 
 
 **If the connection stalls** – Reopen your browser from the desktop app. The browser uses a one-time return address on `127.0.0.1` on your PC. The window stays open until you confirm. If the PC is missing, verify your workspace in Pinbase Agents. Disconnect an existing PC only if you intend to replace its connection.
 
+### Load project rules in Claude Code
+
+1. Open the Pinbase icon in the Windows system tray and choose **Claude Code**. Once you are signed in to Claude Code, choose **Set up Pinbase** under **Agents on this PC**.
+2. Review the changes, select **Approve in browser** and confirm the projects in Pinbase. Windows protects access for your user account. You do not need to copy a key.
+3. Under **Folders**, approve the project folder for Claude Code if you have not already done so. Start a new Claude Code chat in that folder. Your first message loads project rules. Resuming the chat keeps the same session.
+
+Desktop adds the `pinbase-memory` MCP server and three hooks to your Claude profile. The hooks report the computer, approved folder and last contact time. They do not send your prompts or transcripts. The browser approval controls project access. Folder permissions stay the same.
+
+If Pinbase is already set up, check the existing entries with `/mcp` and `/hooks` in Claude Code. Desktop leaves them in place. Choose **Manage Pinbase access** → **Remove access and hooks** to revoke the access created by Desktop. Other entries and any entries you edited are kept.
+
 ## Agent chat, terminal and server
 
 **Claude Code in the terminal:** Set Pinbase up in Claude Code for all projects. An entry for a single project does not count for tasks. If the terminal reports such an entry, run `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp`, open `claude` and sign in there under `/mcp`. With the connector from claude.ai you do not need this.

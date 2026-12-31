@@ -17,7 +17,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs", "pairing.mjs", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-states.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs","hook-foreign.mjs","hook-kept.mjs","hook-compare.mjs"};
+        static readonly string[] Modules = {"desktop.mjs","claude-setup.mjs","claude-access.mjs","pinbase-claude-link.mjs", "pairing.mjs", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-states.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs","hook-foreign.mjs","hook-kept.mjs","hook-compare.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -449,6 +449,18 @@ namespace Pinbase {
             if(stopping) return;
             string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
+                case "claudeSetup":
+                    if(agentsWindow!=null) agentsWindow.SetupState((string)m["state"],m.ContainsKey("folders") && (bool)m["folders"]);
+                    break;
+                case "claudeBrowser":
+                    if(agentsWindow==null || !agentsWindow.AwaitingBrowser)break;
+                    string consent=m["url"] as string;
+                    if(consent==null || !consent.StartsWith("https://api.pinbase.app/mcp/oauth/authorize?",StringComparison.Ordinal))break;
+                    try {Process.Start(consent);} catch {
+                        Send(new {action="claudeSetup",step="cancel"});
+                        agentsWindow.SetupState("failed",false);
+                    }
+                    break;
                 case "welcome": case "retry": case "expired":
                     if(!quiet && (pairing!=null || !notifications.Quiet)) { ShowWelcome((string)m["type"]); break; }
                     held=(string)m["type"];
@@ -558,10 +570,11 @@ namespace Pinbase {
             if(first) pairing.Open(); else pairing.Activate();
         }
 
-        static void OpenComputers() { Process.Start("https://pinbase.app/app/memory/systems/computers"); }
+        static void OpenComputers() { Process.Start("https://pinbase.app/app/agents/systems/computers"); }
         void CheckAgents() { Send(new {action="agentsCheck",path=Agents.SearchPath()}); }
         AgentsDialog AgentWindow() {
-            return agentsWindow??(agentsWindow=new AgentsDialog(T,ProductIcon,agents,CheckAgents,OpenComputers,SyncPrompts));
+            return agentsWindow??(agentsWindow=new AgentsDialog(T,ProductIcon,agents,CheckAgents,OpenComputers,SyncPrompts,
+                step=>Send(new {action="claudeSetup",step}),()=>File.Exists(Path.Combine(Root,"claude-code","setup.json"))));
         }
         FoldersDialog FolderWindow() {
             return folders??(folders=new FoldersDialog(T,ProductIcon,ChangeFolder,OpenComputers,SyncPrompts));

@@ -1,4 +1,5 @@
 import { installer } from './mcp-setup.mjs'
+import { claudeSetup } from './claude-setup.mjs'
 import { keptHooks } from './hook-kept.mjs'
 import { hookOrders, noticeServer } from './hook-orders.mjs'
 import { dropRuns, runsDir } from './hook-runs.mjs'
@@ -269,11 +270,12 @@ async function main() {
   void alone.tend()
   const tending=setInterval(()=>{if(!desktop?.hooks)void alone.tend()},60000)
   let desktop,states,wake,request,stopping=false,clicked=false
+  const claude=claudeSetup(root,notify,()=>states?.ready('claude'))
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}
   })
-  const stop=()=>{stopping=true; admin?.authorize(false); if(desktop) desktop.stopping=true; desktop?.finishing?.(); desktop?.hooks?.close(); request?.close(); wake?.()}
+  const stop=()=>{stopping=true; claude.cancel(); admin?.authorize(false); if(desktop) desktop.stopping=true; desktop?.finishing?.(); desktop?.hooks?.close(); request?.close(); wake?.()}
   input.on('close',stop)
   input.on('line',line=>{
     let msg
@@ -282,6 +284,7 @@ async function main() {
       if(msg.action==='stop'){stop();return}
       // Withdrawing an approval still ends running work while the app waits for it.
       if(stopping && msg.action!=='folderSave') return
+      if(msg.action==='claudeSetup'){void claude.handle(msg.step);return}
       if(msg.action==='agentsCheck'){
         // A running app keeps the PATH it was started with. This one names what was installed since then as well.
         if(typeof msg.path==='string' && msg.path && msg.path.length<32768 && !/\p{Cc}/u.test(msg.path)) process.env.PATH=msg.path
@@ -365,6 +368,7 @@ async function main() {
       if(event.type==='folders') states?.update()
     })
     states=agentStates(notify,{waits:desktop.allows,hidden:tool=>tool==='claude' && desktop.claudeAvailable===false})
+    claude.pair(config)
     desktop.installer=installer(config,notify)
     const token=await pairingToken(config.anchor)
     desktop.access=agentAccess(join(root,'access'),config.anchor,token)
@@ -376,7 +380,7 @@ async function main() {
     desktop.wake=()=>wake?.()
     desktop.display()
     await runDevice(config,'--remember',desktop)
-  } finally {clearInterval(tending);admin?.authorize(false);request?.close();notices.close();input.close();process.stdin.pause()}
+  } finally {claude.cancel();clearInterval(tending);admin?.authorize(false);request?.close();notices.close();input.close();process.stdin.pause()}
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(()=>{process.exitCode=1})

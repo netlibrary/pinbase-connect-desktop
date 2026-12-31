@@ -1,0 +1,269 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdir, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative } from 'node:path'
+import { isDeepStrictEqual as same } from 'node:util'
+import { memoryUrl, serverName } from './pinbase.mjs'
+import { commit, edit, groupsOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
+import { grantStore, revoke, signIn } from './claude-access.mjs'
+import { checkProject, connection } from './pinbase-claude-link.mjs'
+
+const events = ['SessionStart', 'UserPromptSubmit', 'PostToolUse']
+const modules = ['pinbase-claude-link.mjs', 'claude-access.mjs', 'pinbase.mjs', 'mcp-bridge.mjs']
+const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
+const digest = value => createHash('sha256').update(value).digest('hex')
+const missing = e => { if (e.code !== 'ENOENT') throw e }
+const ownPath = /(?:pinbase-memory-(?:hook|start|handover)|pinbase-claude-link)\.mjs/i
+const linked = row => ownPath.test([row?.command, ...(Array.isArray(row?.args) ? row.args : [])].join(' '))
+const usesPinbase = servers => object(servers) && Object.entries(servers).some(([name, row]) =>
+  /^(?:pinbase|pinbase-memory)$/i.test(name) || linked(row) ||
+  (typeof row?.url === 'string' && row.url.split(/[?#]/)[0].replace(/\/+$/, '') === memoryUrl))
+const parse = text => {
+  try { const data = JSON.parse(text); if (object(data)) return data } catch { /* refuse to edit */ }
+  throw Error('damaged')
+}
+
+function command(info, dir, mode) {
+  return { command: info.node, args: [join(dir, modules[0]), mode] }
+}
+
+// Keep every unrelated setting byte-for-byte, including entries edited since setup.
+function serverPlan(text, desired, remove) {
+  const data = parse(text)
+  const servers = Object.hasOwn(data, 'mcpServers') ? data.mcpServers : {}
+  if (!object(servers)) throw Error('damaged')
+  const root = scan(text)
+  const section = member(root, 'mcpServers')
+  const found = section && member(section, serverName)
+  if (!remove) {
+    if (usesPinbase(servers) || Object.values(data.projects ?? {}).some(project => usesPinbase(project?.mcpServers)))
+      throw Error('conflict')
+    return section ? insert(text, section, serverName, desired) : insert(text, root, 'mcpServers', { [serverName]: desired })
+  }
+  if (!found || !same(servers[serverName], desired)) return text
+  const i = section.items.findIndex(p => p.key === serverName)
+  const { start, end } = section.items[i]
+  const left = section.items[i - 1], right = section.items[i + 1]
+  const next = text.slice(0, left?.end ?? start) + text.slice(!left && right ? right.start : end)
+  delete servers[serverName]
+  if (!same(parse(next), data)) throw Error('changed')
+  return next
+}
+
+function hooksPlan(target, cmd, remove) {
+  const data = parse(target.text)
+  if (!remove && (data.disableAllHooks || data.allowManagedHooksOnly)) throw Error('disabled')
+  const node = member(scan(target.text), 'hooks')
+  let text = target.text, found = 0
+  for (const event of events) {
+    const groups = groupsOf(target.hooks, event)
+    if (node) member(node, event)
+    const group = { hooks: [{ type: 'command', ...cmd, timeout: 15, ...(event === 'PostToolUse' ? { async: true } : {}) }] }
+    if (!remove) {
+      if (groups.some(g => g.hooks.some(linked))) throw Error('conflict')
+      text = edit(text, event, null, group, 'claude')
+    } else {
+      const matches = groups.flatMap((g, i) => same(g, group) ? [i] : [])
+      if (matches.length === 1) {
+        text = edit(text, event, matches[0], null, 'claude')
+        found++
+      }
+    }
+  }
+  return { text, found }
+}
+
+async function location(path) {
+  if (!isAbsolute(path) || relative(path, await realpath(path))) throw Error('damaged')
+}
+
+export async function inspect({ root, home = homedir(), env = process.env, node = process.execPath, anchor }) {
+  const base = join(root, 'claude-code')
+  const file = join(base, 'setup.json')
+  const settingsDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
+  const user = join(env.CLAUDE_CONFIG_DIR || home, '.claude.json')
+  await location(root)
+  await location(settingsDir)
+  await location(base).catch(missing)
+  const manifest = await readJsonTarget(file)
+  const installed = !!manifest.bytes
+  const profile = digest(JSON.stringify([user, settingsDir]))
+  const info = installed ? parse(manifest.text) : { id: randomUUID(), anchor, node, profile }
+  if (!uuid(info.id) || !uuid(info.anchor) || !isAbsolute(info.node) || info.profile !== profile ||
+      /\$\{|\p{Cc}/u.test(info.node + base)) throw Error('profile')
+  const dir = join(base, info.id)
+  if (installed) await location(dir).catch(missing)
+  const hooks = await readTarget('claude', env, home)
+  const mcp = await readJsonTarget(user)
+  const server = { type: 'stdio', ...command(info, dir, '--stdio') }
+  const nextUser = serverPlan(mcp.text, server, installed)
+  const nextHooks = hooksPlan(hooks, command(info, dir, '--hook'), installed)
+  const revision = digest(JSON.stringify([manifest.text, hooks.text, mcp.text, profile, anchor, node]))
+  const complete = installed && nextUser !== mcp.text && nextHooks.found === events.length &&
+    info.anchor === anchor && (await Promise.all([...modules, 'access.bin'].map(name =>
+      lstat(join(dir, name)).then(s => s.isFile() && s.nlink === 1, () => false)))).every(Boolean)
+  return { info, dir, manifest, installed, complete, revision, changes: [[mcp, nextUser], [hooks, nextHooks.text]] }
+}
+
+// Only undo a write that is still exactly ours. No backup copies of other account settings.
+async function writeChanges(changes, signal) {
+  const undo = []
+  try {
+    for (const [target, text] of changes) {
+      if (target.text === text) continue
+      await commit(target, text)
+      undo.push(async () => {
+        const after = await readJsonTarget(target.file)
+        if (after.text !== text || after.bom !== target.bom) throw Error('changed')
+        if (target.bytes) await commit(after, target.text)
+        else await unlink(target.file)
+      })
+      signal?.throwIfAborted()
+    }
+  } catch (e) {
+    let restored = !e.written
+    for (const rollback of undo.reverse()) await rollback().catch(() => { restored = false })
+    if (!restored) throw Error('partial')
+    throw e
+  }
+}
+
+async function tidy(dir) {
+  // The program files are private copies in a directory created only for this installation.
+  for (const name of modules) await unlink(join(dir, name)).catch(missing)
+  const sessions = join(dir, 'sessions')
+  if (await lstat(sessions).then(s => s.isDirectory() && !s.isSymbolicLink(), missing)) {
+    await location(sessions)
+    for (const name of await readdir(sessions))
+      if (/^[a-f0-9]{64}\.json$/.test(name)) await unlink(join(sessions, name)).catch(missing)
+    await rmdir(sessions).catch(e => { if (!['ENOENT', 'ENOTEMPTY'].includes(e.code)) throw e })
+  }
+  await rmdir(dir).catch(e => { if (!['ENOENT', 'ENOTEMPTY'].includes(e.code)) throw e })
+}
+
+export async function install(options, revision, open, signal, deps = {}) {
+  const { fetcher = fetch, login = signIn, store = grantStore } = deps
+  const plan = await inspect(options)
+  if (plan.installed) {
+    if (!plan.complete) throw Error('partial')
+    return 'installed'
+  }
+  if (plan.revision !== revision) throw Error('changed')
+  const grant = await login(open, signal, fetcher)
+  const vault = store(plan.dir, deps)
+  let made, saved, registered
+  try {
+    signal.throwIfAborted()
+    // Verify read-only access. No session is created and no folder names are sent by this check.
+    const { call } = connection(async () => grant.access, fetcher)
+    await call()
+    const projects = [...new Set(options.projects)]
+    if (projects.length) {
+      let ok = false
+      for (const id of projects) {
+        signal.throwIfAborted()
+        try { await checkProject(call, id); ok = true; break }
+        catch (e) { if (e.message !== 'project') throw e }
+      }
+      if (!ok) throw Error('project')
+    }
+    if ((await inspect(options)).revision !== revision) throw Error('changed')
+    signal.throwIfAborted()
+    await mkdir(dirname(plan.dir), { recursive: true })
+    await location(dirname(plan.dir))
+    await mkdir(plan.dir)
+    made = true
+    for (const file of modules)
+      await copyFile(new URL('./' + file, import.meta.url), join(plan.dir, file), constants.COPYFILE_EXCL)
+    await commit(plan.manifest, JSON.stringify(plan.info))
+    registered = true
+    await vault.install({ ...plan.info, grant })
+    saved = true
+    signal.throwIfAborted()
+    await writeChanges(plan.changes, signal)
+    return 'installed'
+  } catch (e) {
+    let revoked = true
+    if (saved) revoked = await vault.remove(plan.info.id).catch(() => false)
+    else await revoke(grant, fetcher).catch(() => { revoked = false })
+    if (e.message !== 'partial') {
+      if (registered) await unlink(plan.manifest.file).catch(missing)
+      if (made) await tidy(plan.dir)
+    }
+    if (!revoked) throw Error('revoke')
+    throw e
+  }
+}
+
+export async function remove(options, revision, deps = {}) {
+  const plan = await inspect(options)
+  if (!plan.installed) return 'removed'
+  if (plan.revision !== revision) throw Error('changed')
+  await writeChanges(plan.changes)
+  const vault = (deps.store ?? grantStore)(plan.dir, deps)
+  const revoked = await vault.remove(plan.info.id).catch(e => { missing(e); return false })
+  await unlink(plan.manifest.file)
+  await tidy(plan.dir)
+  return !revoked ? 'revoke' : plan.complete ? 'removed' : 'retained'
+}
+
+const reasons = new Set(['missing', 'damaged', 'changed', 'conflict', 'disabled', 'profile', 'busy', 'timeout',
+  'denied', 'cancelled', 'expired', 'partial', 'network', 'login', 'project', 'revoke'])
+
+// Only the local dialog can accept its last review. The device channel has no install action.
+export function claudeSetup(root, notify, ready, deps = {}) {
+  let config, review, pending, reopen = false
+  const show = (state, extra = {}) => notify({ type: 'claudeSetup', state, ...extra })
+  const cancel = () => { review = undefined; reopen = false; pending?.abort() }
+  const current = () => ({ root, anchor: config?.anchor, ...deps.profile, projects: [...new Set(
+    (config?.places ?? []).filter(p => ['read', 'edit'].includes(config.claude?.[p.id])).map(p => p.projectId))] })
+  const setup = {
+    pair(value) { cancel(); config = value },
+    cancel,
+    async handle(step) {
+      if (step === 'cancel') return cancel()
+      if (pending) {
+        if (step === 'inspect' && pending.signal.aborted) reopen = true
+        return
+      }
+      const offered = review
+      review = undefined
+      pending = new AbortController()
+      const { signal } = pending
+      try {
+        const options = current()
+        if (step === 'inspect') {
+          const plan = await inspect(options)
+          if (signal.aborted) return
+          if (!plan.installed && !ready()) return show('missing')
+          review = { revision: plan.revision, remove: plan.installed, projects: options.projects }
+          return show(plan.installed ? (plan.complete ? 'managed' : 'incomplete') : 'preview',
+            { folders: options.projects.length > 0 })
+        }
+        if (!offered || step !== (offered.remove ? 'remove' : 'install') ||
+            !same(offered.projects, options.projects)) return show('changed')
+        if (offered.remove) return show(await remove(options, offered.revision, deps))
+        if (!ready()) return show('missing')
+        const open = url => {
+          signal.throwIfAborted()
+          notify({ type: 'claudeBrowser', url })
+        }
+        const result = await install(options, offered.revision, open, signal, deps)
+        show(result, { folders: options.projects.length > 0 })
+      } catch (e) {
+        if (['revoke', 'partial'].includes(e.message)) reopen = false
+        if (!reopen) show(signal.aborted && !['revoke', 'partial'].includes(e.message) ? 'cancelled'
+          : reasons.has(e.message) ? e.message : ['EPERM', 'EACCES', 'EBUSY'].includes(e.code) ? 'locked' : 'failed')
+      } finally {
+        pending = undefined
+        if (reopen) {
+          reopen = false
+          await setup.handle('inspect')
+        }
+      }
+    }
+  }
+  return setup
+}

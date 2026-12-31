@@ -33,6 +33,7 @@ export function agentStates(notify, { waits, hidden }, { codex = codexReadiness(
     told = text
   }
   return {
+    ready(tool) { return !hidden(tool) && agents.some(a => a.tool === tool && a.state === 'ready') },
     /** Something about the folders has changed. Before the first check there is nothing to tell. */
     update() { if (told) tell() },
     /** The window asks every few seconds while it is open, so whoever just signed in is seen soon. */

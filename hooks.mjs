@@ -210,7 +210,7 @@ const filter = (matcher) =>
       : '…'
 
 const own = (file, program) =>
-  /^pinbase-memory-(?:hook|start|handover)\.mjs$/.test(file ?? program ?? '') ? 'memory' : null
+  /^pinbase-(?:memory-(?:hook|start|handover)|claude-link)\.mjs$/.test(file ?? program ?? '') ? 'memory' : null
 
 function claudeHooks(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw Error('format')
