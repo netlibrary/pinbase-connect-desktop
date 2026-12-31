@@ -1,0 +1,21 @@
+{"in":{"type":"control_request","request_id":"id-1-"}}
+{"out":{"type":"control_response","response":{"subtype":"success","request_id":"id-1-","response":{}}}}
+{"in":{"type":"user","uuid":"id-2-"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"assistant","error":"rate_limit","parent_tool_use_id":null,"message":{"id":"id-3-","model":"<synthetic>","content":[{"type":"text","text":"API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":429,"num_turns":1,"user_message_uuids":["id-2-"],"result":"API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."}}
+{"in":{"type":"user","uuid":"id-4-"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe1","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hallo, ic"}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"h bin das nachgestellte Modell."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Hallo, ich bin das nachgestellte Modell."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":1,"user_message_uuids":["id-4-"]}}
+{"exit":0}

@@ -113,6 +113,12 @@ namespace Pinbase {
         ConnectorUpdate offer;
         ConnectorUpdate.Package pendingUpdate;
         ConnectDialog pairing;
+        // The chats go on when this instance ends and the next one takes over. null only in checks
+        static ChatHost chats;
+        // A start by hand opens the chats once it is known that this PC is connected.
+        bool byHand;
+        bool paired;
+        RegisteredWaitHandle listening;
         static readonly Icon ProductIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
         static Autostart OwnAutostart() { return new Autostart(Microsoft.Win32.Registry.CurrentUser,Application.ExecutablePath); }
@@ -131,6 +137,7 @@ namespace Pinbase {
             bool byWindows=args.Length==1 && args[0]==Autostart.Argument;
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;
+                if(!ChatHost.Check()) return 19;
                 using(var test=new ConnectDesktop(new Autostart(null,""))) {
                     if(!test.ui.IsHandleCreated) return 2;
                     if(!test.menu.Check()) return 8;
@@ -145,7 +152,7 @@ namespace Pinbase {
                         using(var sample=new FolderDialog(T,ProductIcon,new Agents(),test.json.Deserialize<Dictionary<string,object>>("{\"id\":\"a\",\"title\":\"demo\",\"folder\":\"C:\\\\Test\","+item+"}"),true,m=>{},(w,f)=>null,delegate{},delegate{}))
                             if(!sample.Check()) return 17;
                     using(var sample=new FoldersDialog(T,ProductIcon,m=>{},delegate{},delegate{})) if(!sample.Check()) return 18;
-                    using(var sample=new ConnectDialog(T,ProductIcon,delegate{},delegate{})) if(!sample.Check()) return 6;
+                    using(var sample=new ConnectDialog(T,ProductIcon,delegate{},delegate{},delegate{})) if(!sample.Check()) return 6;
                     test.OnMessage("{\"type\":\"folders\",\"items\":[{\"id\":\"a\",\"title\":\"demo\",\"folder\":\"C:\\\\Test\",\"codex\":true,\"claude\":null}]}");
                     if(test.FolderWindow().Items.Count!=1) return 3;
                     if(ProductIcon==null || test.tray.Icon!=ProductIcon) return 5;
@@ -157,12 +164,24 @@ namespace Pinbase {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
+            using (var again = new EventWaitHandle(false,EventResetMode.AutoReset,ChatHost.OpenSignal))
             using (var mutex = new Mutex(true, @"Local\Pinbase.ConnectDesktop",out first)) {
                 if (!first && byWindows) return 0;
-                if (!first) { MessageBox.Show(T("Pinbase Desktop läuft bereits im Infobereich.","Pinbase Desktop is running in the system tray."), Product); return 0; }
+                if (!first) {
+                    // The running app may come to the front in place of this one.
+                    Native.AllowSetForegroundWindow(-1);
+                    again.Set();
+                    return 0;
+                }
+                bool launch=!byWindows;
                 try {
+                    string node=Node(),folder=Unpack();
+                    chats=new ChatHost(T,ProductIcon,Root,folder,node,Application.ExecutablePath);
                     do {
-                        using (var app = new ConnectDesktop(byWindows)) {
+                        using (var app = new ConnectDesktop(byWindows,node,folder)) {
+                            app.Listen(again);
+                            if(launch) app.Launch();
+                            launch=false;
                             Application.Run(app);
                             if(app.pendingUpdate!=null) {
                                 using(var update=app.pendingUpdate) {
@@ -186,7 +205,7 @@ namespace Pinbase {
                     MessageBox.Show(T("Pinbase Desktop konnte nicht starten. Installiere es neu. Verbindung und Freigaben bleiben erhalten.",
                                       "Pinbase Desktop could not start. Install it again. Your connection and approvals are kept."),Product);
                     return 1;
-                }
+                } finally { if(chats!=null) chats.Dispose(); }
             }
         }
 
@@ -208,6 +227,17 @@ namespace Pinbase {
             return path;
         }
 
+        static string Unpack() {
+            string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+            Directory.CreateDirectory(folder);
+            foreach (string m in Modules) {
+                using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
+                using (var output=File.Create(Path.Combine(folder,m))) source.CopyTo(output);
+            }
+            ChatHost.Unpack(folder);
+            return folder;
+        }
+
         ConnectDesktop(Autostart start) {
             autostart=start;
             notifications=new NotificationPreferences(start.User,()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -215,22 +245,17 @@ namespace Pinbase {
             tray.Icon=ProductIcon;
             windows=new WindowsNotifications(Post);
             notify=(title,text,open)=>tray.Visible && windows.Show(title,text,open);
-            menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),()=>AgentWindow().Open(tray.Visible,false),
+            menu=new TrayMenu(T,actionName=>Send(new {action=actionName}),OpenChats,()=>AgentWindow().Open(tray.Visible,false),
                 ()=>FolderWindow().Open(tray.Visible),OpenComputers,Stop,ApplyUpdate,ToggleAutostart);
             menu.BindNotifications(notifications,Silence);
+            // Folder approvals take priority here as well.
+            if(chats!=null) chats.Enter((title,text,answer,open)=>{ if(prompts.Count==0 && notifications.Allows(answer)) notify(title,text,open); },menu.SetChats);
         }
-        ConnectDesktop(bool byWindows) : this(OwnAutostart()) {
+        ConnectDesktop(bool byWindows,string node,string folder) : this(OwnAutostart()) {
             quiet=byWindows;
-            string node=Node();
-            string folder=Path.Combine(Root,Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
-            Directory.CreateDirectory(folder);
-            foreach (string m in Modules) {
-                using (var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(m))
-                using (var output=File.Create(Path.Combine(folder,m))) source.CopyTo(output);
-            }
             tray.Text=Product;
             tray.MouseClick+=(s,e)=> {
-                if(e.Button==MouseButtons.Left && held!=null) ShowWelcome(held);
+                if(e.Button==MouseButtons.Left && held!=null && !Chatting) ShowWelcome(held);
                 else if(e.Button==MouseButtons.Left && pairing!=null) pairing.Activate();
                 else { ShowAutostart(); menu.Toggle(); if(menu.Visible) { CheckUpdate(); CheckAgents(); } }
             };
@@ -256,7 +281,8 @@ namespace Pinbase {
                 }
                 if(!stopping) {
                     var retry=MessageBox.Show(T("Die Verbindung wurde getrennt. Erneut verbinden?", "Disconnected. Connect again?"),Product,MessageBoxButtons.YesNo);
-                    reload=retry==DialogResult.Yes;
+                    reload=reconnect=retry==DialogResult.Yes;
+                    if(!reload && Chatting) {WaitForReconnect();return;}
                 }
                 ExitThread();
             });
@@ -273,6 +299,34 @@ namespace Pinbase {
             updates.Tick+=(s,e)=>CheckUpdate();
             updates.Start();
             Post(CheckUpdate);
+        }
+
+        // ---- Chats
+
+        // Somebody who uses the chats does not need a connection. For everybody else, the app is only there for that.
+        static bool Chatting { get { return chats!=null && chats.Known; } }
+        static void OpenChats() { if(chats!=null) chats.Open(); }
+        void Listen(EventWaitHandle again) {
+            listening=ThreadPool.RegisterWaitForSingleObject(again,(state,timedOut)=>Post(Launch),null,Timeout.Infinite,false);
+        }
+        // The user started the app, or started it once more. Without a connection, the first time leads to one.
+        void Launch() {
+            if(stopping) return;
+            if(Chatting || paired || disconnected) OpenChats();
+            else if(pairing!=null || held!=null) ShowWelcome(held);
+            else {byHand=true;quiet=false;}
+        }
+        void Connected() {
+            paired=true;reconnect=false;
+            menu.SetConnect(null,null);
+            if(!byHand) return;
+            byHand=false;
+            OpenChats();
+        }
+        void Hold(string state) {
+            held=state;
+            menu.SetStatus(false,T("Nicht verbunden","Not connected"));
+            if(Chatting) menu.SetConnect(T("Mit Pinbase verbinden","Connect to Pinbase"),()=>ShowWelcome(held));
         }
 
         async void CheckUpdate() {
@@ -300,6 +354,11 @@ namespace Pinbase {
             try {
                 var ready=await target.Fetch(UpdateFolder);
                 if(stopping) { ready.Dispose(); return; }
+                if(chats!=null && !chats.MayEnd()) {
+                    ready.Dispose();
+                    menu.SetUpdate(target.Version.ToString(3),"available");
+                    return;
+                }
                 pendingUpdate=ready;
                 menu.SetUpdate(target.Version.ToString(3),"waiting");
                 Stop();
@@ -389,9 +448,11 @@ namespace Pinbase {
             foreach(var order in orders)order.Dispose();
             orders.Clear();
             tray.Text=Product+T(" · Getrennt"," · Disconnected");
-            menu.Disconnected(()=>{reload=true;Stop();});
+            menu.Disconnected(()=>{reload=reconnect=true;Stop();});
         }
         bool reload;
+        // The user asked for a connection. The next loop shows what it needs.
+        static bool reconnect;
         void Post(Action callback) {
             if(ui.IsDisposed || !ui.IsHandleCreated)return;
             try {ui.BeginInvoke(callback);}
@@ -408,6 +469,12 @@ namespace Pinbase {
         }
         void Stop() {
             if(stopping) return;
+            // A new connection leaves the chats alone. For an update they were asked about before.
+            if(chats!=null && !reload) {
+                if(pendingUpdate==null && !chats.MayEnd()) return;
+                stopping=true;
+                chats.End();
+            }
             stopping=true;
             if(disconnected){ExitThread();return;}
             menu.SetAdmin("hidden",null);
@@ -418,6 +485,8 @@ namespace Pinbase {
             Send(new {action="stop"});
         }
         protected override void ExitThreadCore() {
+            if(listening!=null) listening.Unregister(null);
+            if(chats!=null) chats.Leave();
             windows.Hide();
             EndSetup();
             if(autostartQuestion!=null) autostartQuestion.Dispose();
@@ -462,9 +531,9 @@ namespace Pinbase {
                     }
                     break;
                 case "welcome": case "retry": case "expired":
-                    if(!quiet && (pairing!=null || !notifications.Quiet)) { ShowWelcome((string)m["type"]); break; }
-                    held=(string)m["type"];
-                    menu.SetStatus(false,T("Nicht verbunden","Not connected"));
+                    byHand=false;
+                    if(reconnect || !quiet && (pairing!=null || !notifications.Quiet && !Chatting)) ShowWelcome((string)m["type"]);
+                    else Hold((string)m["type"]);
                     break;
                 case "browser":
                     string link=(string)m["url"];
@@ -476,11 +545,13 @@ namespace Pinbase {
                     if(!menu.Online) CheckAgents();
                     menu.SetStatus(true,T("Verbunden","Connected"));
                     quiet=false;held=null;
+                    Connected();
                     if(pairing!=null) {pairing.Dispose();pairing=null;}
                     if(!notifications.Quiet && m.ContainsKey("notice") && m["notice"] as string=="paired") {greet=true;SyncPrompts();}
                     AskAutostart();
                     break;
                 case "offline":
+                    Connected();
                     menu.SetStatus(false,"Offline");
                     menu.SetAdmin("hidden",null);
                     if(notice=="unavailable") Info(T("Seit mindestens 5 Minuten keine Verbindung zu Pinbase. Prüfe deine Internetverbindung. Der Connector versucht es weiter.",
@@ -562,12 +633,21 @@ namespace Pinbase {
             return transparent>image.Width*image.Height*0.4 && bottom-top+1>=image.Height*0.8;
         }
 
+        // state: null leaves the open window as it is
         void ShowWelcome(string state) {
-            quiet=false;held=null;
+            if(state!=null) lastWelcome=state;
+            quiet=reconnect=false;held=null;
             bool first=pairing==null;
-            if(first) pairing=new ConnectDialog(T,ProductIcon,()=>Send(new {action="connect"}),()=>{pairing=null;if(!menu.Online) Stop();});
-            pairing.Update(state);
+            if(first) pairing=new ConnectDialog(T,ProductIcon,()=>Send(new {action="connect"}),EndWelcome,
+                chats==null ? null : (Action)(()=>{chats.Use();OpenChats();pairing.Dispose();EndWelcome();}));
+            if(state!=null) pairing.Update(state);
             if(first) pairing.Open(); else pairing.Activate();
+        }
+        string lastWelcome;
+        void EndWelcome() {
+            pairing=null;
+            if(menu.Online) return;
+            if(Chatting) Hold(lastWelcome=="waiting" ? "welcome" : lastWelcome); else Stop();
         }
 
         static void OpenComputers() { Process.Start("https://pinbase.app/app/agents/systems/computers"); }

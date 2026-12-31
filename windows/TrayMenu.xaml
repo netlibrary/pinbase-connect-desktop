@@ -103,6 +103,7 @@
         </StackPanel>
         <Separator/>
         <StackPanel Name="MainMenu">
+        <Button Name="Chats" Tag="M5,4H19Q21,4 21,6V15Q21,17 19,17H11L6,21V17H5Q3,17 3,15V6Q3,4 5,4Z"/>
         <Button Name="Reconnect" Visibility="Collapsed" Tag="M20,9A8,8 0 1 0 20,15 M20,4V10H14" Background="#EAF0FF" Foreground="#2456DC"/>
         <StackPanel Name="Approvals"/>
         <Button Name="Mcp" Visibility="Collapsed" Height="63" Background="#EAF0FF" Foreground="#2456DC" Margin="0,6" Tag="M12,6Q7,3 2,5V19Q7,17 12,20Q17,17 22,19V5Q17,3 12,6V20" CommandParameter="M9,6L15,12 9,18"/>

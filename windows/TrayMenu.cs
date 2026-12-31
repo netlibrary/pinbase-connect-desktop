@@ -23,7 +23,7 @@ namespace Pinbase {
         public bool Online { get { return online; } }
         public bool Visible { get { return window.IsVisible; } }
 
-        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action agents, Action folders, Action connect, Action quit, Action update, Action autostart) {
+        public TrayMenu(Func<string,string,string> translate, Action<string> send, Action chats, Action agents, Action folders, Action connect, Action quit, Action update, Action autostart) {
             T = translate;
             request = send;
             var assembly = Assembly.GetExecutingAssembly();
@@ -45,6 +45,9 @@ namespace Pinbase {
             Get<TextBlock>("Checking").Text = T("Admin-Verbindung wird geprüft …","Checking Admin connection…");
             Get<TextBlock>("Connected").Text = T("Admin-Verbindung steht","Admin connected");
             Get<TextBlock>("ErrorTitle").Text = T("Pinbase Admin nicht erreichbar","Pinbase Admin unavailable");
+            Bind("Chats","",delegate { window.Hide(); chats(); });
+            SetChats(0);
+            Bind("Reconnect","",delegate { if(connects!=null)connects(); });
             Bind("Codex","",delegate { window.Hide(); agents(); });
             Bind("Claude","",delegate { window.Hide(); agents(); });
             Bind("Connect",T("Rechner in Pinbase öffnen","Open computers in Pinbase"),delegate { window.Hide(); connect(); });
@@ -138,6 +141,18 @@ namespace Pinbase {
             ShowPart("Folders",true);
             Fill("Folders",T("Ordner","Folders"),count>0 ? HooksDialog.Text(count.ToString(),13,"#54637B") : null,count>0 ? count.ToString() : null);
         }
+        // waiting: how many chats need an answer
+        public void SetChats(int waiting) {
+            Get<Button>("Chats").Content=waiting==0 ? T("Chats öffnen","Open chats") : waiting==1 ? T("Chats öffnen, 1 wartet auf dich","Open chats, 1 is waiting for you") :
+                string.Format(T("Chats öffnen, {0} warten auf dich","Open chats, {0} are waiting for you"),waiting);
+        }
+        Action connects;
+        // A row that leads to a connection as long as there is none
+        public void SetConnect(string label, Action open) {
+            connects=open;
+            Get<Button>("Reconnect").Content=label;
+            ShowPart("Reconnect",open!=null);
+        }
         public void Disconnected(Action restart) {
             SetStatus(false,T("Getrennt","Disconnected"));
             SetAdmin("hidden",null);
@@ -145,13 +160,12 @@ namespace Pinbase {
             SetHooks(null,null);
             Get<StackPanel>("Approvals").Children.Clear();
             ShowPart("Folders",false);
-            Bind("Reconnect",T("Erneut verbinden","Reconnect"),restart);
-            ShowPart("Reconnect",true);
+            SetConnect(T("Erneut verbinden","Reconnect"),restart);
         }
         // Quitting waits for running tasks. Nothing can be changed in the meantime.
         public void Finish() {
             if(Shown("NotificationMenu"))ShowNotifications(false);
-            foreach(string name in new[]{"Codex","Claude","Folders","Hooks","Notifications","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
+            foreach(string name in new[]{"Chats","Reconnect","Codex","Claude","Folders","Hooks","Notifications","Mcp","Quit"}) Get<Button>(name).IsEnabled=false;
             // An update that is not ready yet no longer comes.
             if(!restarts) ShowPart("UpdateGroup",false);
         }
@@ -282,6 +296,14 @@ namespace Pinbase {
             SetUpdate("2.0.0","waiting");
             if(Get<Button>("Update").IsEnabled || Get<Button>("Quit").IsEnabled) return false;
             SetUpdate(null,null);
+            string none=(string)Get<Button>("Chats").Content;
+            SetChats(1);
+            if(!Shown("Chats") || (string)Get<Button>("Chats").Content==none) return false;
+            SetChats(0);
+            if((string)Get<Button>("Chats").Content!=none || Shown("Reconnect")) return false;
+            SetConnect("Test",delegate {});
+            if(!Shown("Reconnect")) return false;
+            SetConnect(null,null);
             SetAdmin("idle",null);
             if (!Shown("AdminGroup") || !Shown("OpenAdmin") || Shown("Warning")) return false;
             SetAdmin("checking",null);

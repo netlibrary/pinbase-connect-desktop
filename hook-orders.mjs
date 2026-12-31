@@ -187,8 +187,9 @@ export async function groupsFor(tool, definition, { env, home, file, lang, node 
   }
   const { recipe, rules } = definition
   const handler = async (moment) => {
+    // The chat window of Pinbase Desktop tells the user itself, see chat/main.mjs.
     // Codex reports a request before it is clear who answers it. In Pinbase Remote that is never the user, see connectCodex.
-    const quiet = tool === 'codex' && moment === 'permission' ? 'process.env.PINBASE_REMOTE||' : ''
+    const quiet = 'process.env.PINBASE_CHAT||' + (tool === 'codex' && moment === 'permission' ? 'process.env.PINBASE_REMOTE||' : '')
     if (recipe === 'notify') return inline(`${quiet}require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`, usual.notify)
     if (isGuard(recipe)) return inline(guardCode({ tool, hook, recipe, rules, lang, also: recipe === 'protect' ? await alwaysFor({ file, home, node }) : [] }), usual[recipe])
     const [first, ...args] = wordsOf(definition.command)

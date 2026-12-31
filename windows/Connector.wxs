@@ -29,6 +29,10 @@
             <RemoveFile Id="FormerShortcut" Directory="ProgramMenuFolder" Name="Pinbase Agent Connector.lnk" On="both"/>
             <RemoveFolder Id="RemoveConnector" On="uninstall"/>
           </Component>
+          <Component Id="Licenses" Guid="96078A20-51E6-456E-9F32-3B9EA36F84D0" Win64="yes">
+            <File Id="ChatLicenses" Name="LICENSES-Chats.txt" Source="chat\ui\vendor\licenses.txt"/>
+            <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Licenses" Type="integer" Value="1" KeyPath="yes"/>
+          </Component>
         </Directory>
         <?if $(var.Node) = "yes" ?>
         <!-- Hooks and project tools of the user name this path. It must stay the same in every release. -->
@@ -51,6 +55,7 @@
     </Directory>
     <Feature Id="Application" Title="Pinbase Desktop" Level="1">
       <ComponentRef Id="Connector"/>
+      <ComponentRef Id="Licenses"/>
       <?if $(var.Node) = "yes" ?><ComponentRef Id="Node"/><?endif?>
     </Feature>
     <!-- The app removes its own autostart and notification preferences only on uninstall. -->

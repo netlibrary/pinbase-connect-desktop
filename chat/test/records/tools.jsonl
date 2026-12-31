@@ -1,0 +1,131 @@
+{"in":{"type":"control_request","request_id":"i"}}
+{"out":{"type":"control_response","response":{"subtype":"success","request_id":"i","response":{}}}}
+{"in":{"type":"user","uuid":"id-1-"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe1","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe1","name":"Agent","input":{"description":"Sieht nach","prompt":"Tu das: #lesen","subagent_type":"general-purpose"}}]}}}
+{"out":{"type":"system","subtype":"task_started"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Tu das: #lesen"}]},"parent_tool_use_id":"toolu_probe1","uuid":"id-2-"}}
+{"out":{"type":"system","subtype":"task_progress"}}
+{"out":{"type":"assistant","parent_tool_use_id":"toolu_probe1","message":{"id":"msg_probe2","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe2","name":"Read","input":{"file_path":"{folder}\\notiz.txt"}}]}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe2","type":"tool_result","content":"1\talt\n2\tzweite Zeile\n3\t"}]},"parent_tool_use_id":"toolu_probe1","uuid":"id-3-"}}
+{"out":{"type":"system","subtype":"task_updated"}}
+{"out":{"type":"system","subtype":"task_notification"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_probe1","content":[{"type":"text","text":"Report of the sub agent"}]}]},"parent_tool_use_id":null,"uuid":"id-4-","tool_use_result":{"status":"completed"}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe4","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe4","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-1-"]}}
+{"in":{"type":"user","uuid":"id-5-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe5","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe5","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe5","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe5","name":"Grep","input":{"pattern":"zweite","output_mode":"content"}}]}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe5","type":"tool_result","content":"notiz.txt:2:zweite Zeile"}]},"parent_tool_use_id":null,"uuid":"id-6-","tool_use_result":{"mode":"content","numFiles":0,"filenames":[],"content":"notiz.txt:2:zweite Zeile","numLines":1,"totalLines":1}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe6","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe6","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-5-"]}}
+{"in":{"type":"user","uuid":"id-7-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe7","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe7","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe7","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe7","name":"Glob","input":{"pattern":"**/*.txt"}}]}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe7","type":"tool_result","content":"notiz.txt\nprod\\a.txt"}]},"parent_tool_use_id":null,"uuid":"id-8-","tool_use_result":{"filenames":["notiz.txt","prod\\a.txt"],"durationMs":22,"numFiles":2,"truncated":false,"totalMatches":2,"countIsComplete":true}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe8","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe8","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-7-"]}}
+{"in":{"type":"user","uuid":"id-9-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe9","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe9","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe9","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe9","name":"mcp__probe__say","input":{"text":"Hallo","to":"alle"}}]}}}
+{"out":{"type":"control_request","request_id":"id-10-","request":{"subtype":"can_use_tool","tool_name":"mcp__probe__say","mcp_server":{"name":"probe","source":"user"},"display_name":"Say","input":{"text":"Hallo","to":"alle"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"mcp__probe__say"}],"behavior":"allow","destination":"localSettings"}],"server_policy_ask_only":true,"tool_use_id":"toolu_probe9"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe9","type":"tool_result","content":[{"type":"text","text":"gesagt: Hallo"}]}]},"parent_tool_use_id":null,"uuid":"id-11-","tool_use_result":[{"type":"text","text":"gesagt: Hallo"}]}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe10","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe10","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-9-"]}}
+{"in":{"type":"user","uuid":"id-12-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe11","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe11","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe11","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe11","name":"Read","input":{"file_path":"{folder}\\heft.ipynb"}}]}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe11","type":"tool_result","content":[{"text":"<cell id=\"eins\">print(1)</cell id=\"eins\">","type":"text"}]}]},"parent_tool_use_id":null,"uuid":"id-13-","tool_use_result":{"type":"notebook","file":{"filePath":"{folder}\\heft.ipynb","cells":[{"cellType":"code","source":"print(1)","cell_id":"eins","language":"python"}]}}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe12","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe12","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-12-"]}}
+{"in":{"type":"user","uuid":"id-14-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe13","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe13","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe13","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe13","name":"NotebookEdit","input":{"notebook_path":"{folder}\\heft.ipynb","new_source":"print(2)","cell_id":"eins","cell_type":"code","edit_mode":"replace"}}]}}}
+{"out":{"type":"control_request","request_id":"id-15-","request":{"subtype":"can_use_tool","tool_name":"NotebookEdit","display_name":"NotebookEdit","input":{"notebook_path":"{folder}\\heft.ipynb","cell_id":"eins","new_source":"print(2)","cell_type":"code","edit_mode":"replace"},"description":"heft.ipynb","matched_ask_rule":{"source":"flagSettings","tool_name":"NotebookEdit"},"tool_use_id":"toolu_probe13"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe13","type":"tool_result","content":"Updated cell eins with print(2)"}]},"parent_tool_use_id":null,"uuid":"id-16-","tool_use_result":{"new_source":"print(2)","old_source":"print(1)","cell_type":"code","language":"python","edit_mode":"replace","cell_id":"eins","error":"","notebook_path":"{folder}\\heft.ipynb","original_file":"{\"cells\":[{\"cell_type\":\"code\",\"id\":\"eins\",\"metadata\":{},\"source\":[\"print(1)\"],\"outputs\":[],\"execution_count\":null}],\"metadata\":{},\"nbformat\":4,\"nbformat_minor\":5}","updated_file":"{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",\n   \"id\": \"eins\",\n   \"metadata\": {},\n   \"source\": \"print(2)\",\n   \"outputs\": [],\n   \"execution_count\": null\n  }\n ],\n \"metadata\": {},\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}"}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe14","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe14","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-14-"]}}
+{"in":{"type":"user","uuid":"id-17-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe15","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe15","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe15","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe15","name":"Bash","input":{"command":"node -e \"for(let i=1;i<=100000;i++)console.log(i)\"","description":"Zählt weit"}}]}}}
+{"out":{"type":"control_request","request_id":"id-18-","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"node -e \"for(let i=1;i<=100000;i++)console.log(i)\"","description":"Zählt weit"},"description":"Zählt weit","decision_reason_type":"rule","decision_reason_rule_source":"flagSettings","server_policy_ask_only":false,"tool_use_id":"toolu_probe15"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe15","type":"tool_result","content":"<persisted-output>\nOutput too large (575.1KB). Full output saved to: C:\\config\\tool-results\\b1ecv2914.txt\n\nPreview (first 2KB):\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n153\n154\n155\n156\n157\n158\n159\n160\n161\n162\n163\n164\n165\n166\n167\n168\n169\n170\n171\n172\n173\n174\n175\n176\n177\n178\n179\n180\n181\n182\n183\n184\n185\n186\n187\n188\n189\n190\n191\n192\n193\n194\n195\n196\n197\n198\n199\n200\n201\n202\n203\n204\n205\n206\n207\n208\n209\n210\n211\n212\n213\n214\n215\n216\n217\n","is_error":false}]},"parent_tool_use_id":null,"uuid":"id-19-","tool_use_result":{"stdout":"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n153\n154\n155\n156\n157\n158\n159\n160\n161\n162\n163\n164\n165\n166\n167\n168\n169\n170\n171\n172\n173\n174\n175\n176\n177\n178\n179\n180\n181\n182\n183\n184\n185\n186\n187\n188\n189\n190\n191\n192\n193\n194\n195\n196\n197\n198\n199\n200\n201\n202\n203\n204\n205\n206\n207\n208\n209\n210\n211\n212\n213\n214\n215\n216\n217\n218\n219\n220\n221\n222\n223\n224\n225\n226\n227\n228\n229\n230\n231\n232\n233\n234\n235\n236\n237\n238\n239\n240\n241\n242\n243\n244\n245\n246\n247\n248\n249\n250\n251\n252\n253\n254\n255\n256\n257\n258\n259\n260\n261\n262\n263\n264\n265\n266\n267\n268\n269\n270\n271\n272\n273\n274\n275\n276\n277\n278\n279\n280\n281\n282\n283\n284\n285\n286\n287\n288\n289\n290\n291\n292\n293\n294\n295\n296\n297\n298\n299\n300\n301\n302\n303\n304\n305\n306\n307\n308\n309\n310\n311\n312\n313\n314\n315\n316\n317\n318\n319\n320\n321\n322\n323\n324\n325\n326\n327\n","stderr":"\nShell cwd was reset to {folder}","interrupted":false,"isImage":false,"noOutputExpected":false,"persistedOutputPath":"C:\\config\\tool-results\\b1ecv2914.txt","persistedOutputSize":588895}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe16","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe16","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-17-"]}}
+{"in":{"type":"user","uuid":"id-20-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe17","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe17","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe17","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe17","name":"WebFetch","input":{"url":"https://example.com/","prompt":"Titel"}}]}}}
+{"out":{"type":"control_request","request_id":"id-21-","request":{"subtype":"can_use_tool","tool_name":"WebFetch","display_name":"WebFetch","input":{"url":"https://example.com/","prompt":"Titel"},"description":"https://example.com/","permission_suggestions":[{"type":"addRules","destination":"localSettings","rules":[{"toolName":"WebFetch","ruleContent":"domain:example.com"}],"behavior":"allow"}],"tool_use_id":"toolu_probe17"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Unable to verify if domain example.com is safe to fetch. This may be due to network restrictions or enterprise security policies blocking claude.ai.","is_error":true,"tool_use_id":"toolu_probe17"}]},"parent_tool_use_id":null,"uuid":"id-22-","tool_use_result":"Error: Unable to verify if domain example.com is safe to fetch. This may be due to network restrictions or enterprise security policies blocking claude.ai."}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe18","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe18","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-20-"]}}

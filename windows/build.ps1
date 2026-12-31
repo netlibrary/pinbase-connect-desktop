@@ -8,6 +8,8 @@ $ErrorActionPreference='Stop'
 $trial=[bool]$TrialNodeExe
 if($trial -and !$Unsigned){throw 'A trial build with another node.exe is never signed. Use -Unsigned'}
 if(@($WithoutNode,$NodeFolder,$trial | Where-Object {$_}).Count -gt 1){throw 'Choose one of -NodeFolder, -WithoutNode and -TrialNodeExe'}
+# Without WebView2 the window of the chats only shows a note, see ChatPage.cs.
+if(!$Unsigned){throw 'This build has no WebView2 and must not be published. Use -Unsigned'}
 Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $null=New-Item -ItemType Directory -Force 'dist'
@@ -26,12 +28,20 @@ $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
 $files=@('connect.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agents.mjs','agent-states.mjs','agent-access.mjs','access-helper.mjs','claude-run.mjs','codex-client.mjs','desktop.mjs','claude-setup.mjs','claude-access.mjs','pinbase-claude-link.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
+# The chats: every file below chat but the tests, named chat/... The list is too long for a command line.
+$chat=@(Get-ChildItem -LiteralPath 'chat' -Recurse -File | ForEach-Object { $_.FullName.Substring($PWD.Path.Length+1).Replace('\','/') } |
+  Where-Object { $_ -notlike '*.test.mjs' -and $_ -notlike 'chat/test/*' -and $_ -ne 'chat/PLAN.md' } | Sort-Object)
+$chat | ForEach-Object { '/resource:"{0}","{0}"' -f $_ } | Set-Content -Encoding Ascii 'dist\chat.rsp'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
 $framework=Split-Path $compiler
 $notificationRefs=@('System.Runtime','System.Runtime.WindowsRuntime','System.Runtime.InteropServices.WindowsRuntime') | ForEach-Object { "/r:$framework\$_.dll" }
 $notificationRefs+=@('Windows.UI','Windows.Data','Windows.Foundation') | ForEach-Object { "/r:$env:WINDIR\System32\WinMetadata\$_.winmd" }
-& $compiler /nologo /r:System.Xaml.dll /r:System.Net.Http.dll $refs $notificationRefs /resource:windows\TrayMenu.xaml,TrayMenu.xaml /resource:windows\wordmark.png,wordmark.png /target:winexe /codepage:65001 /optimize+ /platform:x64 /win32icon:windows\pinbase.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$app" $resources dist\Version.cs windows\ConnectDesktop.cs windows\ConnectDialog.cs windows\Agents.cs windows\AgentsDialog.cs windows\FolderDialog.cs windows\FoldersDialog.cs windows\Ui.cs windows\McpDialog.cs windows\HooksDialog.cs windows\HookDialog.cs windows\TrayMenu.cs windows\Autostart.cs windows\Job.cs windows\ConnectorUpdate.cs windows\NotificationPreferences.cs windows\NotificationMenu.cs windows\WindowsNotifications.cs
+$sources=@('ConnectDesktop','ConnectDialog','Agents','AgentsDialog','FolderDialog','FoldersDialog','Ui','McpDialog','HooksDialog','HookDialog','TrayMenu','Autostart','Job',
+  'ConnectorUpdate','NotificationPreferences','NotificationMenu','WindowsNotifications','ChatHost','ChatFrame','ChatPage','FolderPicker') | ForEach-Object { "windows\$_.cs" }
+$parts=@('/nologo','/codepage:65001','/platform:x64','/r:System.Xaml.dll','/r:System.Net.Http.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll')+$refs+$notificationRefs+
+  @('/resource:windows\TrayMenu.xaml,TrayMenu.xaml','/resource:windows\wordmark.png,wordmark.png','dist\Version.cs')+$sources
+& $compiler /target:winexe /optimize+ /win32icon:windows\pinbase.ico "/out:$app" $resources '@dist\chat.rsp' $parts
 if ($LASTEXITCODE) {throw 'Compilation failed'}
 if($Unsigned){Write-Warning 'Building without a signature. Smart App Control blocks these files.'}
 if(!$Unsigned){Set-PinbaseSignature $app}
@@ -39,8 +49,14 @@ $result=Start-Process -FilePath $app -ArgumentList '--check' -WindowStyle Hidden
 if ($result.ExitCode -ne 0) {throw "Desktop check failed ($($result.ExitCode))"}
 & $compiler /nologo /target:exe /codepage:65001 /platform:x64 /r:System.Xaml.dll $refs $notificationRefs /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:dist\ApprovalTests.exe windows\ApprovalTests.cs windows\AutostartTests.cs windows\FolderTests.cs windows\JobTests.cs windows\NotificationTests.cs
 if($LASTEXITCODE){throw 'Approval test compilation failed'}
-& .\dist\ApprovalTests.exe $app $(if($WithoutNode){(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source}else{Join-Path $PWD "dist\node\node.exe"})
+$testNode=if($WithoutNode){(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source}else{Join-Path $PWD 'dist\node\node.exe'}
+& .\dist\ApprovalTests.exe $app $testNode
 if($LASTEXITCODE){throw 'Approval checks failed'}
+# The chat window with a page and a core that stand in for the real ones, on a desktop that nobody sees
+& $compiler /target:exe /main:Pinbase.ChatTests /out:dist\ChatTests.exe $parts windows\ChatTests.cs windows\AutostartTests.cs
+if($LASTEXITCODE){throw 'Chat test compilation failed'}
+& .\dist\ChatTests.exe $app $testNode
+if($LASTEXITCODE){throw 'Chat checks failed'}
 & (Join-Path $wix 'candle.exe') -nologo -arch x64 "-dVersion=$version" "-dNode=$(if($WithoutNode){'no'}else{'yes'})" "-dNodeVersion=$nodeVersion" -out dist\Connector.wixobj windows\Connector.wxs
 if($LASTEXITCODE){throw 'Windows Installer compilation failed'}
 # ICE91 flags per-user paths in machine-wide packages. This package is per-user only.

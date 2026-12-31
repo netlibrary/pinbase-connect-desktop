@@ -1,0 +1,82 @@
+{"in":{"type":"control_request","request_id":"id-1-"}}
+{"out":{"type":"control_response","response":{"subtype":"success","request_id":"id-1-","response":{}}}}
+{"in":{"type":"user","uuid":"id-2-"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe92","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe92","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe92","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe92","name":"Bash","input":{"command":"npm --version && echo ausgabe && echo fehlertext >&2","description":"Zeigt die Version"}}]}}}
+{"out":{"type":"control_request","request_id":"id-3-","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"npm --version && echo ausgabe && echo fehlertext >&2","description":"Zeigt die Version"},"description":"Zeigt die Version","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm --version"}],"behavior":"allow","destination":"localSettings"}],"decision_reason_type":"subcommandResults","tool_use_id":"toolu_probe92"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe92","type":"tool_result","content":"10.9.2\nausgabe\nfehlertext\nShell cwd was reset to {folder}","is_error":false}]},"parent_tool_use_id":null,"uuid":"id-4-","tool_use_result":{"stdout":"10.9.2\nausgabe\nfehlertext","stderr":"\nShell cwd was reset to {folder}","interrupted":false,"isImage":false,"noOutputExpected":false}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe93","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe93","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-2-"]}}
+{"in":{"type":"user","uuid":"id-5-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe94","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe94","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe94","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe94","name":"Bash","input":{"command":"node -e \"console.log(7);process.exit(3)\"","description":"Endet mit Fehler"}}]}}}
+{"out":{"type":"control_request","request_id":"id-6-","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"node -e \"console.log(7);process.exit(3)\"","description":"Endet mit Fehler"},"description":"Endet mit Fehler","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"node -e \"console.log(7);process.exit(3)\""}],"behavior":"allow","destination":"localSettings"}],"decision_reason":"This command requires approval","decision_reason_type":"other","tool_use_id":"toolu_probe94"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Exit code 3\n7","is_error":true,"tool_use_id":"toolu_probe94"}]},"parent_tool_use_id":null,"uuid":"id-7-","tool_use_result":"Error: Exit code 3\n7"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe95","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe95","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-5-"]}}
+{"in":{"type":"user","uuid":"id-8-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe96","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe96","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe96","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe96","name":"Write","input":{"file_path":"{folder}\\neu.txt","content":"Neuer Text\nzweite Zeile\n"}}]}}}
+{"out":{"type":"control_request","request_id":"id-9-","request":{"subtype":"can_use_tool","tool_name":"Write","display_name":"Write","input":{"file_path":"{folder}\\neu.txt","content":"Neuer Text\nzweite Zeile\n"},"description":"neu.txt","permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_probe96"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe96","type":"tool_result","content":"File created successfully at: {folder}\\neu.txt (file state is current in your context — no need to Read it back)"}]},"parent_tool_use_id":null,"uuid":"id-10-","tool_use_result":{"type":"create","filePath":"{folder}\\neu.txt","content":"Neuer Text\nzweite Zeile\n","structuredPatch":[],"originalFile":null,"userModified":false}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe97","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe97","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-8-"]}}
+{"in":{"type":"user","uuid":"id-11-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe98","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe98","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe98","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe98","name":"Read","input":{"file_path":"{folder}\\notiz.txt"}}]}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe98","type":"tool_result","content":"1\talt\n2\tzweite Zeile\n3\t"}]},"parent_tool_use_id":null,"uuid":"id-12-","tool_use_result":{"type":"text","file":{"filePath":"{folder}\\notiz.txt","content":"alt\nzweite Zeile\n","numLines":3,"startLine":1,"totalLines":3}}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe99","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe99","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-11-"]}}
+{"in":{"type":"user","uuid":"id-13-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe100","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe100","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe100","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe100","name":"Edit","input":{"replace_all":false,"file_path":"{folder}\\notiz.txt","old_string":"alt","new_string":"neu"}}]}}}
+{"out":{"type":"control_request","request_id":"id-14-","request":{"subtype":"can_use_tool","tool_name":"Edit","display_name":"Edit","input":{"file_path":"{folder}\\notiz.txt","old_string":"alt","new_string":"neu","replace_all":false},"description":"notiz.txt","permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_probe100"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_probe100","type":"tool_result","content":"The file {folder}\\notiz.txt has been updated successfully. (file state is current in your context — no need to Read it back)"}]},"parent_tool_use_id":null,"uuid":"id-15-","tool_use_result":{"filePath":"{folder}\\notiz.txt","oldString":"alt","newString":"neu","originalFile":"alt\nzweite Zeile\n","structuredPatch":[{"oldStart":1,"oldLines":2,"newStart":1,"newLines":2,"lines":["-alt","+neu"," zweite Zeile"]}],"userModified":false,"replaceAll":false}}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe101","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fertig."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe101","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Fertig."}]}}}
+{"out":{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","api_error_status":null,"num_turns":2,"user_message_uuids":["id-13-"]}}

@@ -65,13 +65,13 @@ test('Both apps get their own events, filters and forms', windows, async t => {
   for (const [moment, event] of [['start', 'SessionStart'], ['prompt', 'UserPromptSubmit'], ['done', 'Stop']])
     for (const tool of ['claude', 'codex']) assert.deepEqual((await of(tool, { moments: [moment] }))[0].slice(0, 2), [event, undefined])
   const notify = { recipe: 'notify', moments: ['permission', 'done'], command: null }
-  const js = (tool, moment) => `require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`
+  const js = (tool, moment, remote = '') => `process.env.PINBASE_CHAT||${remote}require('net').connect('//./pipe/${pipeName(home)}').on('error',()=>{}).end('${tool} ${moment}')`
   assert.deepEqual(await of('claude', notify), [
     ['Notification', 'permission_prompt', { type: 'command', command: node, args: ['-e', js('claude', 'permission')], timeout: 5 }],
     ['Stop', undefined, { type: 'command', command: node, args: ['-e', js('claude', 'done')], timeout: 5 }]])
   const codex = await of('codex', notify)
   assert.deepEqual(codex.map(c => c.slice(0, 2)), [['PermissionRequest', undefined], ['Stop', undefined]])
-  assert.ok(codex[0][2].command.endsWith(` -e "process.env.PINBASE_REMOTE||${js('codex', 'permission')}"`))
+  assert.ok(codex[0][2].command.endsWith(` -e "${js('codex', 'permission', 'process.env.PINBASE_REMOTE||')}"`))
   assert.ok(codex[1][2].command.endsWith(` -e "${js('codex', 'done')}"`))
   assert.match(codex[1][2].command, /^[A-Z]:\\/i)
   for (const word of ['gibt-es-nicht', '.\\lint.cmd', 'sub\\lint', 'check.mjs', '\\\\srv\\x\\a.exe', 'C:lint.cmd', join(home, 'a b')])
@@ -182,6 +182,7 @@ test('Written lines run the real program in every shell, also beside a planted n
   const env = { ...process.env, PATH: dir + ';' + process.env.PATH }
   delete env.NoDefaultCurrentDirectoryInExePath
   delete env.PINBASE_REMOTE
+  delete env.PINBASE_CHAT
   const words = '"a b" "(x86)" -foo.bar --x=y a,b @x #x C:\\x\\ "C:\\a b"\\ ü'
   const expected = ['a b', '(x86)', '-foo.bar', '--x=y', 'a,b', '@x', '#x', 'C:\\x\\', 'C:\\a b\\', 'ü']
   const run = async (name, line) => {
@@ -223,6 +224,9 @@ test('Written lines run the real program in every shell, also beside a planted n
         const child = spawn(exe, args(raw ? `"${text}"` : text), { cwd: project, env: { ...env, ...more }, windowsHide: true, windowsVerbatimArguments: raw, stdio: 'ignore' })
         assert.equal((await once(child, 'exit'))[0], 0)
       }
+      // The chat window tells the user itself.
+      await tell(asks, { PINBASE_CHAT: '1' })
+      await tell(done, { PINBASE_CHAT: '1' })
       // In Pinbase Remote nobody waits for a yes. The answer is still told.
       await tell(asks, { PINBASE_REMOTE: '1' })
       await tell(done, { PINBASE_REMOTE: '1' })

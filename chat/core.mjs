@@ -1,0 +1,469 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { unlink } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { sameFolder } from '../codex-client.mjs'
+import { limits } from './limits.mjs'
+import { attachment, projectFolder } from './paths.mjs'
+import { atMost, attach, lane, openChat } from './run.mjs'
+import { newChat, nextTitle, openStore, ranks, titleOf } from './store.mjs'
+
+// Every reason the window knows. Anything else is a fault of ours.
+const reasons = new Set(['invalid', 'unknown', 'state', 'folder', 'wide', 'agent', 'rights', 'store', 'taken',
+  'file.size', 'file.type', 'file.outside', 'file.many', 'file.total'])
+const pickTime = 30 * 60_000
+
+function check(condition) { if (!condition) throw Error('invalid') }
+function text(value, max = Infinity, min = 0) {
+  check(typeof value === 'string' && value.length >= min && value.length <= max)
+  return value
+}
+/** A name in one line */
+const label = (value, max) => text(text(value).replace(/[\s\p{Cc}]+/gu, ' ').trim(), max, 1)
+function flag(value) {
+  check(typeof value === 'boolean')
+  return value
+}
+function level(value) {
+  check(ranks.includes(value))
+  return value
+}
+function keyList(value) {
+  check(Array.isArray(value) && value.every(file => typeof file?.key === 'string'))
+  return value.map(file => file.key)
+}
+/** What the user sends: a text, attachments or both */
+function message(m) {
+  const keys = keyList(m.files ?? [])
+  text(m.text, limits.text)
+  if (keys.length > limits.files) throw Error('file.many')
+  check(m.text.trim() || keys.length)
+  return { text: m.text, keys }
+}
+
+/**
+ * The core behind the chat window. root is the folder with all chats, agents the programs by name, send gets every message as one
+ * line without its end. take() accepts one line of the window. close() saves what is running and ends the agents, closed
+ * resolves after that.
+ */
+export function startCore({ root, lang, agents, send, now = Date.now }) {
+  const say = value => send(JSON.stringify(value))
+  const chats = new Map(), keys = new Map(), picks = new Map(), missing = new Set()
+  const known = Object.fromEntries(Object.keys(agents).map(agent => [agent, { state: 'checking' }]))
+  const signing = new Set()
+  const inIndex = lane()
+  let store, opening, shownChat, toldState, toldAgents, picked = 0, closing, close
+  const closed = new Promise(resolve => { close = resolve })
+
+  // ---- Agents
+
+  const agentList = () => Object.entries(known).map(([agent, { state, account, guard, guide }]) => ({ agent,
+    state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, guard: guard ?? null, ...(guide ? { guide } : {}) }))
+  function tellAgents() {
+    const list = JSON.stringify(agentList())
+    if (list !== toldAgents) say({ on: 'agents', agents: agentList() })
+    toldAgents = list
+  }
+  async function status(agent, age) {
+    let state
+    try { state = await agents[agent].check(age) } catch { state = { state: 'failed' } }
+    if (state.state === 'ready') signing.delete(agent)
+    known[agent] = state
+    tellAgents()
+    return state
+  }
+  const checkAgents = () => Promise.all(Object.keys(agents).map(agent => status(agent, known[agent].state === 'ready' ? 10_000 : 2000)))
+  /** Throws if the agent cannot work with these rights right now. */
+  async function ready(agent, rights) {
+    const { state, guard } = await status(agent, 60_000)
+    if (state !== 'ready') throw Error('agent')
+    if (rights === 'read' && guard === false) throw Error('rights')
+  }
+  function agentOf(value) {
+    check(typeof value === 'string' && Object.hasOwn(agents, value))
+    return value
+  }
+
+  // ---- Folders and projects
+
+  const folderAt = path => projectFolder(path, { own: [root] })
+  const viewProject = ({ id, name, folders, open, drawings }) =>
+    ({ id, name, folders: folders.map(path => ({ path, missing: missing.has(path) })), open, drawings })
+  const tellProject = project => say({ on: 'project', project: viewProject(project) })
+  /** Whether the folder of a project is still the same one */
+  async function present(path) {
+    const real = await folderAt(path).catch(() => null)
+    const there = !!real && sameFolder(real, path)
+    if (there === missing.has(path)) {
+      if (there) missing.delete(path)
+      else missing.add(path)
+      store.projects.filter(p => p.folders.includes(path)).forEach(tellProject)
+    }
+    return there
+  }
+  const projectOf = id => store.projects.find(p => p.id === id) ?? refuse('unknown')
+  function refuse(code) { throw Error(code) }
+  const chatOf = id => (typeof id === 'string' && chats.get(id)) || refuse('unknown')
+  const chatsOf = project => [...chats.values()].filter(chat => chat.data.project === project)
+
+  /** The folder behind something the user has picked */
+  function pickOf(id) {
+    const pick = picks.get(id)
+    if (!pick || pick.at + pickTime < now()) throw Error('unknown')
+    return pick.path
+  }
+  /** Changes the list of projects for good or not at all. */
+  async function saveProjects(projects) {
+    const before = store.projects
+    store.projects = projects
+    try { await store.save() } catch {
+      store.projects = before
+      throw Error('store')
+    }
+  }
+  const replaced = (project, values) => store.projects.map(p => p === project ? { ...p, ...values } : p)
+  const newProject = (path, name) => ({ id: randomUUID(), name: name ?? basename(path), folders: [path], open: true, drawings: null, created: now() })
+  const owner = path => store.projects.find(p => p.folders.some(folder => sameFolder(folder, path)))
+
+  // ---- Chats
+
+  function key(file) {
+    const id = 'f-' + randomBytes(12).toString('hex')
+    keys.set(id, file)
+    return id
+  }
+  const unlinkAll = paths => paths.forEach(path => unlink(path).catch(() => {}))
+  function tellState() {
+    const count = (...states) => [...chats.values()].filter(chat => states.includes(chat.data.state)).length
+    const working = count('working', 'stopping'), asking = count('asking'), state = working + ' ' + asking
+    if (state !== toldState) say({ host: 'state', working, asking })
+    toldState = state
+  }
+  function addChat({ data, files }) {
+    const chat = openChat({ data, files, lang, agent: agents[data.agent], hub: {
+      page: say, now, key, keys, unlink: unlinkAll, status: tellState,
+      notice: kind => say({ host: 'notice', kind, chat: data.id, title: data.title }),
+      ready: rights => Object.hasOwn(agents, data.agent) ? ready(data.agent, rights) : refuse('agent'),
+      guard: () => { if (known[data.agent]?.guard === false) throw Error('rights') },
+      folder: async () => { if (!await present(data.folder)) throw Error('folder') },
+      refused: () => Object.hasOwn(agents, data.agent) && status(data.agent, 2000),
+      began() {
+        for (const other of chats.values()) {
+          if (other === chat || !other.busy || !sameFolder(other.data.folder, data.folder)) continue
+          if (other.rights !== 'read') chat.share()
+          if (data.rights !== 'read') other.share()
+        }
+      }
+    } })
+    chats.set(data.id, chat)
+    return chat
+  }
+  async function removeChat(id) {
+    await chats.get(id).remove()
+    chats.delete(id)
+    say({ on: 'chat.gone', id })
+    tellState()
+  }
+
+  async function create(m, reply) {
+    const { text: words, keys: list } = message(m)
+    const agent = agentOf(m.agent), rights = level(m.rights)
+    const from = m.from === undefined || m.from === null ? undefined : chatOf(m.from)
+    check(m.project === null || typeof m.project === 'string')
+    const byPick = typeof m.pick === 'string'
+    check(byPick || (m.project !== null && typeof m.folder === 'string'))
+    const name = byPick && m.name !== undefined && m.name !== null ? label(m.name, 80) : undefined
+    if (m.project !== null) projectOf(m.project)
+    await ready(agent, rights)
+    return inIndex(async () => {
+      let project = m.project === null ? undefined : projectOf(m.project), folder
+      if (byPick) folder = await folderAt(pickOf(m.pick))
+      else {
+        if (!project.folders.includes(m.folder)) throw Error('unknown')
+        folder = m.folder
+        if (!await present(folder)) throw Error('folder')
+      }
+      project ??= owner(folder) ?? newProject(folder, name)
+      const before = store.projects, isNew = !before.includes(project)
+      const changed = isNew || !project.folders.includes(folder)
+      if (!project.folders.includes(folder)) project = { ...project, folders: [...project.folders, folder] }
+      const id = randomUUID(), files = store.files(id), created = now()
+      const data = newChat({ id, project: project.id, folder, agent, rights, created, updated: created })
+      try {
+        await files.create(data, { id: project.id, name: project.name }).catch(() => refuse('store'))
+        const attached = await attach(list, { keys, files, folder })
+        data.title = from ? nextTitle(from.data.title) : titleOf(words) || attached.files[0]?.name || project.name
+        if (changed) await saveProjects(isNew ? [...before, project] : before.map(p => p.id === project.id ? project : p))
+        await addChat({ data, files }).first({ text: words, files: attached.files }, () => {
+          if (changed) tellProject(project)
+          unlinkAll(attached.done())
+          picks.delete(m.pick)
+          reply({ chat: chats.get(id).view() })
+        })
+      } catch (error) {
+        chats.delete(id)
+        await files.remove().catch(() => {})
+        if (store.projects !== before) {
+          store.projects = before
+          await store.save().catch(() => {})
+        }
+        throw error
+      }
+    })
+  }
+
+  // ---- What the window can ask for
+
+  const commands = {
+    hello() {
+      closeShown()
+      checkAgents()
+      Promise.all(store.projects.flatMap(p => p.folders).map(present)).catch(() => {})
+      return { v: 1, lang, limits: { text: limits.text, files: limits.files }, projects: store.projects.map(viewProject),
+        chats: [...chats.values()].map(chat => chat.view()), agents: agentList(), form: store.form }
+    },
+    'project.add': ({ pick }) => inIndex(async () => {
+      const path = await folderAt(pickOf(pick))
+      const project = owner(path) ?? newProject(path)
+      if (!store.projects.includes(project)) {
+        await saveProjects([...store.projects, project])
+        tellProject(project)
+      }
+      picks.delete(pick)
+      return { project: viewProject(project) }
+    }),
+    'project.rename': ({ project, name }) => editProject(project, { name: label(name, 80) }),
+    'project.fold': ({ project, open }) => editProject(project, { open: flag(open) }),
+    async 'project.check'({ project }) {
+      await Promise.all(projectOf(project).folders.map(present))
+      return { project: viewProject(projectOf(project)) }
+    },
+    'project.move': ({ project: id, folder, pick }) => inIndex(async () => {
+      const project = projectOf(id)
+      if (!project.folders.includes(folder)) throw Error('unknown')
+      const own = chatsOf(id).filter(chat => chat.data.folder === folder)
+      if (own.some(chat => chat.busy)) throw Error('state')
+      const path = await folderAt(pickOf(pick))
+      const moved = { ...project, folders: [...new Set(project.folders.map(at => at === folder ? path : at))] }
+      // The project knows both places until every chat has moved, so a crash in between loses nothing.
+      await saveProjects(replaced(project, { folders: [...new Set([...project.folders, path])] }))
+      for (const chat of own) await chat.move(path)
+      await saveProjects(replaced(projectOf(id), moved))
+      picks.delete(pick)
+      tellProject(moved)
+      return { project: viewProject(moved) }
+    }),
+    'project.remove': ({ project: id }) => inIndex(async () => {
+      projectOf(id)
+      if (chatsOf(id).some(chat => chat.busy)) throw Error('state')
+      for (const chat of chatsOf(id)) await removeChat(chat.data.id)
+      await saveProjects(store.projects.filter(p => p.id !== id))
+      say({ on: 'project.gone', id })
+    }),
+
+    'chat.create': create,
+    'form.save': ({ form }) => inIndex(async () => {
+      const before = store.form
+      store.form = form === null ? null : formOf(form)
+      try { await store.save() } catch {
+        store.form = before
+        throw Error('store')
+      }
+    }),
+    async 'chat.open'({ chat: id }, reply) {
+      const chat = chatOf(id)
+      if (shownChat !== chat) closeShown()
+      shownChat = chat
+      await chat.open(value => {
+        // Another chat may have been opened in the meantime.
+        if (shownChat !== chat) chat.close()
+        reply(value)
+      })
+      present(chat.data.folder).catch(() => {})
+    },
+    'chat.before'({ chat, i }) {
+      check(Number.isSafeInteger(i))
+      return chatOf(chat).before(i)
+    },
+    'chat.close'({ chat }) { if (shownChat === chatOf(chat)) closeShown() },
+    'chat.seen': ({ chat }) => chatOf(chat).seen(),
+    'chat.draft': ({ chat, text: words, files }) => chatOf(chat).draft({ text: text(words), keys: keyList(files ?? []) }),
+    'chat.send': (m, reply) => chatOf(m.chat).send(message(m), reply),
+    'chat.retry': ({ chat }, reply) => chatOf(chat).retry(reply),
+    'chat.unqueue': ({ chat }) => chatOf(chat).unqueue(),
+    'chat.stop': ({ chat }) => chatOf(chat).stop(),
+    'chat.answer'({ chat, i, yes, always = false, text: words = '', files = [] }, reply) {
+      const own = keyList(files)
+      check((Number.isSafeInteger(i) && i > 0) || (i === null && yes === false))
+      check(flag(yes) ? !words && !own.length : !flag(always))
+      if (own.length > limits.files) throw Error('file.many')
+      return chatOf(chat).answer({ i, yes, always: flag(always), text: text(words, limits.text), keys: own }, reply)
+    },
+    'chat.rights': ({ chat, rights }) => chatOf(chat).rights(level(rights)),
+    'chat.rename': ({ chat, title }) => chatOf(chat).rename(label(title, 120)),
+    async 'chat.remove'({ chat }) {
+      chatOf(chat)
+      await removeChat(chat)
+    },
+    'step.detail'({ chat, i }) {
+      check(Number.isSafeInteger(i))
+      return chatOf(chat).detail(i)
+    },
+    async find({ text: words }) {
+      const wanted = text(words, 200, 1).trim().toLowerCase()
+      const found = []
+      for (const chat of [...chats.values()].sort((a, b) => b.data.updated - a.data.updated)) {
+        const project = store.projects.find(p => p.id === chat.data.project)
+        const texts = [chat.data.title, project?.name ?? '', ...await chat.texts().catch(() => [])]
+        if (texts.some(value => value.toLowerCase().includes(wanted)) && found.push(chat.data.id) === 200) break
+      }
+      return { chats: found }
+    },
+
+    'agents.check'() { checkAgents() },
+    async 'agent.signIn'({ agent }) {
+      const { state, login } = await status(agentOf(agent), 2000)
+      if (state !== 'login' || !login) throw Error('state')
+      signing.add(agent)
+      tellAgents()
+      say({ host: 'console', agent, exe: login.exe, args: login.args })
+    },
+    'agent.cancel'({ agent }) {
+      if (!signing.delete(agentOf(agent))) return
+      tellAgents()
+      say({ host: 'console', agent })
+    }
+  }
+
+  function closeShown() {
+    shownChat?.close()
+    shownChat = undefined
+  }
+  const editProject = (id, values) => inIndex(async () => {
+    await saveProjects(replaced(projectOf(id), values))
+    tellProject(projectOf(id))
+  })
+  function formOf(form) {
+    check(form && typeof form === 'object')
+    const optional = value => value === null || value === undefined ? null : text(value, 40_000)
+    return { project: optional(form.project), folder: optional(form.folder), agent: optional(form.agent),
+      rights: level(form.rights), text: text(form.text ?? '') }
+  }
+
+  /** Reads the folder once. After a failure the next hello tries again. */
+  const open = () => opening ??= (async () => {
+    store = await openStore(root).catch(error => refuse(error.message === 'taken' ? 'taken' : 'store'))
+    const all = store.chats.map(addChat)
+    await Promise.all(all.map(chat => chat.recover()))
+    tellState()
+  })().catch(error => {
+    opening = undefined
+    throw error
+  })
+
+  // ---- Messages
+
+  async function page(line) {
+    if (Buffer.byteLength(line) > limits.line) {
+      const [, id] = /^\s*\{\s*"id"\s*:\s*(\d{1,15})\s*,/.exec(line.slice(0, 100)) ?? []
+      if (id) say({ re: Number(id), error: 'invalid' })
+      return
+    }
+    let m
+    try { m = JSON.parse(line) } catch { return }
+    if (!Number.isSafeInteger(m?.id)) return
+    await answer(m.id, reply => {
+      check(typeof m.do === 'string' && Object.hasOwn(commands, m.do))
+      return commands[m.do](m, reply)
+    }, m.do === 'hello')
+  }
+  /** Runs a request and sends exactly one answer. It may come early through reply(). */
+  async function answer(id, task, first) {
+    let done = false
+    const reply = value => {
+      if (!done) say({ re: id, ok: value === undefined ? {} : value })
+      done = true
+    }
+    try {
+      if (closing) throw Error('state')
+      if (first) await open()
+      else await (opening ?? refuse('unknown')).catch(() => refuse('unknown'))
+      reply(await task(reply))
+    } catch (error) {
+      const code = reasons.has(error?.message) ? error.message : 'invalid'
+      if (code !== error?.message) console.error('chat core', error?.code ?? error?.name)
+      if (!done) say({ re: id, error: code })
+      done = true
+    }
+  }
+
+  /** The folder an attachment has to do with: a chat, a folder of a project or one that was just picked */
+  function baseOf(place) {
+    if (chats.has(place)) return chats.get(place).data.folder
+    if (store.projects.some(p => p.folders.includes(place))) return place
+    return pickOf(place)
+  }
+  async function pickedFiles(m) {
+    const folder = baseOf(m.for), pasted = join(root, '.paste'), files = []
+    if (m.paths.length > limits.files) throw Error('file.many')
+    for (const path of m.paths) {
+      const { name, kind } = await attachment(path, folder)
+      files.push({ key: { name, path, temp: dirname(path) === pasted }, name, kind })
+    }
+    return { files: files.map(file => ({ ...file, key: key(file.key) })) }
+  }
+  async function pickedFolder([path]) {
+    const real = await folderAt(path), pick = 'p-' + ++picked
+    picks.set(pick, { path: real, at: now() })
+    return { pick, path: real, name: basename(real) }
+  }
+
+  const hosts = {
+    picked(m) {
+      if (!Number.isSafeInteger(m.id) || !Array.isArray(m.paths) || !m.paths.every(path => typeof path === 'string')) return
+      return answer(m.id, () => !m.paths.length ? null : m.kind === 'folder' ? pickedFolder(m.paths) : pickedFiles(m))
+    },
+    consoleEnd({ agent }) {
+      if (!Object.hasOwn(agents, agent)) return
+      // 0 asks anew, even if a run was refused a moment ago. After a cancel nothing has changed.
+      return status(agent, signing.delete(agent) ? 0 : 2000)
+    },
+    path({ value }) { if (typeof value === 'string') process.env.PATH = value },
+    quit: () => end()
+  }
+
+  const end = () => closing ??= (async () => {
+    await opening?.catch(() => {})
+    await Promise.all([...chats.values()].map(chat => chat.quit()))
+    await atMost(1000, inIndex(() => {}))
+    await store?.release()
+    close()
+  })()
+
+  return {
+    closed,
+    async take(line) {
+      let m
+      try { m = JSON.parse(line) } catch { return }
+      if (typeof m?.page === 'string') return page(m.page)
+      if (typeof m?.host === 'string' && Object.hasOwn(hosts, m.host)) return hosts[m.host](m)
+    },
+    close: end
+  }
+}
+
+/** Runs the core over stdin and stdout until the window says quit or is gone. */
+export function runCore(options) {
+  const core = startCore({ ...options, send: line => process.stdout.write(line + '\n') })
+  let parts = []
+  // Other separators such as U+2028 are part of a text, so only the line feed ends a message.
+  process.stdin.on('data', chunk => {
+    for (let at; (at = chunk.indexOf(10)) >= 0; chunk = chunk.subarray(at + 1)) {
+      core.take(Buffer.concat([...parts, chunk.subarray(0, at)]).toString('utf8'))
+      parts = []
+    }
+    if (chunk.length) parts.push(chunk)
+  })
+  for (const event of ['end', 'error']) process.stdin.on(event, core.close)
+  process.stdout.on('error', core.close)
+  core.closed.then(() => process.stdout.write('', () => process.exit(0)))
+}

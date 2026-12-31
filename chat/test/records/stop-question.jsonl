@@ -1,0 +1,33 @@
+{"in":{"type":"control_request","request_id":"id-1-"}}
+{"out":{"type":"control_response","response":{"subtype":"success","request_id":"id-1-","response":{}}}}
+{"in":{"type":"user","uuid":"id-2-"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"command_lifecycle"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe1","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe1","name":"Write","input":{"file_path":"{folder}\\neu.txt","content":"Neuer Text\nzweite Zeile\n"}}]}}}
+{"out":{"type":"control_request","request_id":"id-3-","request":{"subtype":"can_use_tool","tool_name":"Write","display_name":"Write","input":{"file_path":"{folder}\\neu.txt","content":"Neuer Text\nzweite Zeile\n"},"description":"neu.txt","permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"tool_use_id":"toolu_probe1"}}}
+{"in":{"type":"control_request","request_id":"id-4-"}}
+{"out":{"type":"control_cancel_request","request_id":"id-3-"}}
+{"out":{"type":"control_response","response":{"subtype":"success","request_id":"id-4-","response":{}}}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true,"tool_use_id":"toolu_probe1"}]},"parent_tool_use_id":null,"uuid":"id-5-","tool_use_result":"User rejected tool use"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]},"parent_tool_use_id":null,"uuid":"id-6-"}}
+{"out":{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","num_turns":3,"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],"user_message_uuids":["id-2-"]}}
+{"in":{"type":"user","uuid":"id-7-"}}
+{"out":{"type":"system","subtype":"init","session_id":"{session}","apiKeySource":"ANTHROPIC_API_KEY","permissionMode":"default"}}
+{"out":{"type":"system","subtype":"status"}}
+{"out":{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_probe2","role":"assistant","content":[]}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Ich sehe "}},"parent_tool_use_id":null}}
+{"out":{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nach."}},"parent_tool_use_id":null}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe2","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Ich sehe nach."}]}}}
+{"out":{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_probe2","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_probe2","name":"Bash","input":{"command":"npm --version && echo ausgabe && echo fehlertext >&2","description":"Zeigt die Version"}}]}}}
+{"out":{"type":"control_request","request_id":"id-8-","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"npm --version && echo ausgabe && echo fehlertext >&2","description":"Zeigt die Version"},"description":"Zeigt die Version","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm --version"}],"behavior":"allow","destination":"localSettings"}],"decision_reason_type":"subcommandResults","tool_use_id":"toolu_probe2"}}}
+{"in":{"type":"control_response"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true,"tool_use_id":"toolu_probe2"}]},"parent_tool_use_id":null,"uuid":"id-9-","tool_use_result":"User rejected tool use"}}
+{"out":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]},"parent_tool_use_id":null,"uuid":"id-10-"}}
+{"out":{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","num_turns":3,"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],"user_message_uuids":["id-7-"]}}
+{"exit":1}

@@ -28,6 +28,37 @@ Claude Code runs in a job object of its own inside that one. The worker starts i
 
 After a new connection `AgentsDialog` opens once no request is waiting. The question about starting with Windows comes after all of these windows are closed.
 
+## Chats
+
+The window of the chats works without a connection to Pinbase. It has three parts:
+
+| Part | Where |
+| --- | --- |
+| Window | `ChatHost.cs` with `ChatFrame.cs` (frame and title bar), `ChatPage.cs` (what it shows) and `FolderPicker.cs` |
+| Page | `chat/ui`, built into the app and shown in WebView2. `site.json` lists its files, their types and the content security policy |
+| Core | `chat/main.mjs` in a Node.js process and a job object of its own. It owns the chats and starts the agents |
+
+`build.ps1` embeds every file below `chat` except `*.test.mjs`, `chat/test` and `chat/PLAN.md`. The app extracts the core next to the other modules. The npm and ZIP archives do not contain the chats.
+
+`ChatPage.cs` shows the page only if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies. `build.ps1` does not do that yet, so the window shows a note, and a signed build stops with an error.
+
+`ConnectDesktop` starts over with every new connection. `ChatHost` lives longer: `Leave` closes the window before the message loop ends, `Enter` opens it again in the next one, and the core keeps running in between. The core starts with the first line of the page. Ten minutes after the window was closed it ends, unless a chat still works or waits. If it ends by itself, the page starts over and gets a new one. The third time within five minutes the page waits for the user, and a window that is opened again tries once more.
+
+Everything goes as one line of JSON. Lines of the page are untrusted. The app reads only those that begin with `{"host":"` and wraps the ones that begin with `{"id":` as `{"page":"…"}`. It drops everything else and lines over 1 MiB.
+
+| Direction | Message |
+| --- | --- |
+| page to app | `pick{id, kind, for}` with `folder` or `files`, `paste{id, for}`, `url{url}`, `zoom{value}`, `ready`, `retry` |
+| app to page | `{on:"core"}` after the core has ended, `{on:"down"}` if it ended too often, `{on:"show", chat}` |
+| app to core | `picked{id, kind, for, paths}`, `path{value}`, `consoleEnd{agent}`, `file{id, path}`, `quit` |
+| core to app | `state{working, asking}`, `notice{kind, chat, title}`, `console{agent, exe, args}`, `file{id, status, type, headers, body}` |
+
+All other lines of the core go to the page as they are. The page never learns a path from the app: the core checks what was picked and answers.
+
+`window.txt` in the app's data folder holds the place of the window and the size of the page. `chats.used` appears next to it with the first chat, or when somebody chooses to go without a connection. Once it exists, a start by hand opens the chats and does not ask for a connection. A second start sets the event `Local\Pinbase.ConnectDesktop.Chats`, and the running app opens the window.
+
+`ChatTests.cs` covers all of this with a page and a core that stand in for the real ones. It runs on a desktop of its own that nobody sees and never reads the clipboard.
+
 ## Project tools
 
 The paired worker receives time-limited requests through the regular device poll. After local confirmation it creates a per-system profile in `%LOCALAPPDATA%\Pinbase\Connect Desktop\mcp`, encrypted for the Windows user. The server receives a digest. The stable stdio bridge checks the working directory and uses the profile to contact the fixed Pinbase MCP endpoint. Configuration tools and tray events carry no bearer token. A successful check confirms MCP access through that bridge. Already running chats may need to reopen the project.

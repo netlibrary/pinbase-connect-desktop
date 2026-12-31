@@ -36,14 +36,7 @@ namespace Pinbase {
             exe=login["exe"] as string;
             args=((IEnumerable)login["args"]).Cast<string>().ToArray();
         }
-        // Opens the sign-in of the app itself in a console window. Pinbase reads nothing from it.
-        internal Process SignIn() {
-            if(!Path.IsPathRooted(exe) || args.Any(a=>a.Any(c=>!Char.IsLetterOrDigit(c) && c!='-' && c!='_'))) throw new InvalidOperationException();
-            var start=new ProcessStartInfo(exe,string.Join(" ",args)) {UseShellExecute=false,
-                WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)};
-            start.EnvironmentVariables["PATH"]=Agents.SearchPath();
-            return Process.Start(start);
-        }
+        internal Process SignIn() { return Agents.OpenConsole(exe,args); }
     }
 
     sealed class Agents {
@@ -58,6 +51,14 @@ namespace Pinbase {
             var rows=items.Cast<Row>().ToList();
             Items=known.Where(a=>rows.Any(r=>r["tool"] as string==a.Tool)).ToList();
             foreach(var agent in Items) agent.Read(rows.First(r=>r["tool"] as string==agent.Tool));
+        }
+        // Opens the sign-in of an app in a console window of its own. Pinbase reads nothing from it.
+        internal static Process OpenConsole(string exe,string[] args) {
+            if(exe==null || !Path.IsPathRooted(exe) || args.Any(a=>a.Any(c=>!Char.IsLetterOrDigit(c) && c!='-' && c!='_'))) throw new InvalidOperationException();
+            var start=new ProcessStartInfo(exe,string.Join(" ",args)) {UseShellExecute=false,
+                WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)};
+            start.EnvironmentVariables["PATH"]=SearchPath();
+            return Process.Start(start);
         }
         internal static string And(Func<string,string,string> T,IEnumerable<string> names) { return string.Join(T(" und "," and "),names); }
 
