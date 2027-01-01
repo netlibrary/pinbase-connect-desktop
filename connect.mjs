@@ -16,15 +16,19 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 export const pairing = (connectionId, token) =>
   createHash('sha256').update(connectionId + ':' + token).digest('hex').slice(0, 20)
 
+/** Name eines neuen Chats, nur für die Anzeige. Er enthält den Projektnamen und steht deshalb nie im Auftrag. */
+const chatTitle = title => typeof title === 'string' ? title.replace(/[\p{C}\s]+/gu,' ').trim().slice(0,120) : ''
+
 export function delivery(data, projectId) {
   if (!uuid(projectId) || data?.projectId !== projectId || !uuid(data.id) || !uuid(data.version)
     || !(data.roleId === null || uuid(data.roleId)) || typeof data.reply !== 'boolean') throw new Error('invalid')
-  const { id, version, roleId, free, repo, number, binding } = data
+  const { id, version, roleId, free, repo, number, binding, discussion, title } = data
   if (binding !== undefined && !uuid(binding)) throw Error('invalid')
   if (free !== true && !(free === false && typeof repo === 'string' && /^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repo)
     && Number.isSafeInteger(number) && number > 0)) throw new Error('invalid')
   return { id, projectId, version, roleId, free, reply: data.reply, delivery: true,
-    ...(binding ? {binding} : {}), ...(free ? {} : { repo, number }) }
+    ...(binding ? {binding} : {}), ...(free ? {} : { repo, number }), ...(discussion === true ? {discussion} : {}),
+    ...(chatTitle(title) ? {title:chatTitle(title)} : {}) }
 }
 
 // Der lokale Prozess legt Werkzeug und Ordner fest. Vom Dienst kommen ausschließlich Auftragsreferenzen.
@@ -362,7 +366,8 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
       busy: client.busy || (client.offline ?? false) || !!local.occupied,
       // Free, but another agent works in the same folder right now.
       ...(local.hold ? { hold: true } : {}),
-      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity })
+      // labels: Mit einem Auftrag sollen auch seine Art und der Name des Chats kommen.
+      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity, labels: true })
   })
   if (response.status === 401) return false
   if (!response.ok) throw new Error('offline')

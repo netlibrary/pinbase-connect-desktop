@@ -166,6 +166,14 @@ test('Codex polls still check sign-in and discard a known inventory on logout',a
   assert.equal(await client.memoryReady(),false)
 })
 
+test('a discussion asks for an answer, also when its chat continues, and never names the project', () => {
+  for (const input of [first,reply]) {
+    const prompt = taskPrompt({...input,delivery:true,discussion:true,title:'Pinbase · Geheim'},thread,place.folder)
+    assert.match(prompt,/Always answer in result/)
+    assert.doesNotMatch(prompt,/explicit user request|Do not infer a task|action ask|"action":"ask"|action suggest|Geheim/)
+  }
+})
+
 test('one locally scoped startup and one task action, with no inferred work', () => {
   const prompt = taskPrompt({...first,delivery:true},thread,place.folder)
   assert.ok(prompt.includes(JSON.stringify({action:'claim',id:first.id,version:first.version})))

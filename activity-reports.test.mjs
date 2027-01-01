@@ -131,7 +131,7 @@ test('beide Agenten melden im selben Takt nur das Wort und die Dateien, nie Befe
       assert.ok(words.includes(data.activity.now), data.activity.now)
       // Ein zusätzlicher Abruf ist ein vollständiger.
       assert.deepEqual(Object.keys(data).filter(key => key !== 'activity').sort(),
-        ['anchor', 'busy', 'connectionId', 'folder', 'grant', 'machine', 'projectId', 'receiving', 'tool'])
+        ['anchor', 'busy', 'connectionId', 'folder', 'grant', 'labels', 'machine', 'projectId', 'receiving', 'tool'])
     }
     // Je Lauf höchstens alle zwei Sekunden, nie zwei gleichzeitig, und die Folge ist gebremst statt verloren.
     during.slice(1).forEach((ask, i) => {

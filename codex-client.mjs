@@ -58,6 +58,10 @@ export function permitsTaskCall(params, context) {
   }
 }
 
+/** Ob der Nutzer oder ein Agent geschrieben hat und was dann erlaubt ist, steht bei den Nachrichten selbst. */
+const discussionTask = 'You were addressed in a discussion that the user set up for their agents in Pinbase. Always answer in result. ' +
+  'Pinbase returns the messages together with the rules for them.'
+
 /** names: siehe toolNames. Mit memoryOnly nennt der Text den einen Pinbase-Server, dessen Aufrufe hier beantwortet werden. */
 export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = false) {
   const {start:sessionTool, task:taskTool} = names
@@ -81,17 +85,18 @@ export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = f
         '. Stop unless confirmed. Omit session_id after startup.',
       input.reply
         ? 'Check the reply version matches ' + input.version + '. When resuming the authorized task call ' + taskTool + ' with ' +
-          JSON.stringify({action:'continued',id:task,version:input.version}) + '.'
-        : input.free ? 'Use only the explicit user request. Do not infer a task from prior activity.'
-          : 'Verify ' + ticket + ' is still ready, unassigned and authorized before working on it.',
-      'If a goal or decision is missing, call ' + taskTool + ' with ' + JSON.stringify({action:'ask',...run}) +
-        ' and a specific question. End the turn while waiting.',
+          JSON.stringify({action:'continued',id:task,version:input.version}) + '.' + (input.discussion ? ' ' + discussionTask : '')
+        : input.discussion ? discussionTask
+          : input.free ? 'Use only the explicit user request. Do not infer a task from prior activity.'
+            : 'Verify ' + ticket + ' is still ready, unassigned and authorized before working on it.',
+      ...(input.discussion ? [] : ['If a goal or decision is missing, call ' + taskTool + ' with ' + JSON.stringify({action:'ask',...run}) +
+        ' and a specific question. End the turn while waiting.']),
       'If a permission is missing, do not ask for it. A reply in Pinbase cannot grant it. Use finish and say what the user has to do on this computer.',
       'When done, call ' + taskTool + ' with ' + JSON.stringify({action:'finish',...run}) + ' and a verified user-facing result.',
       'This delivery is noninteractive. For Pinbase use only ' + sessionTool + ' and ' + taskTool + '. Do not send additional messages.',
-      'Only if the user asks you to pass a task to a different tool or computer, call ' + taskTool + ' with action suggest, the complete task as question, ' +
+      ...(input.discussion ? [] : ['Only if the user asks you to pass a task to a different tool or computer, call ' + taskTool + ' with action suggest, the complete task as question, ' +
         'subject, reason and the target as tool or computer. The user sends it in Pinbase, nothing starts before that. ' +
-        'To see its state use action read with the returned id. To correct it use suggest with that id and the target.',
+        'To see its state use action read with the returned id. To correct it use suggest with that id and the target.']),
       'Local tools remain subject to existing sandbox permissions and project rules. Never inspect secrets or output keys.'
     )
   } else {
@@ -402,6 +407,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         if ((thread.cwd && !sameFolder(thread.cwd,cwd)) || (input.reply && thread.id !== threadId)) throw new Error('unknown')
         if (thread.status.type !== 'idle') throw new Error('busy')
         route?.remember(thread.id)
+        // Ohne Namen zeigt Codex den Anfang des Auftrags als Titel. Ein Name, den der Nutzer später vergibt, bleibt.
+        if (!input.reply && input.title) void call('thread/name/set', { threadId: thread.id, name: input.title }).catch(() => {})
         const session = { threadId: thread.id, versions: previous?.versions ?? new Set() }
         sessions.set(input.id, session)
         // Auch bei verlorener Antwort keinen zweiten Start auslösen.

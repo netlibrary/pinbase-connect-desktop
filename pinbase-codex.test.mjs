@@ -40,6 +40,34 @@ test('Verbindung nur für den gewählten Ursprung, Code und das lokale Projekt',
   assert.equal((await post(free)).status, 200)
 })
 
+test('ein neuer Chat bekommt seinen Namen, ein fortgesetzter behält ihn', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pinbase-name-'))
+  const file = join(dir, 'names')
+  const mock = `
+    const send = x => console.log(JSON.stringify(x))
+    const thread = { id: 'thread', status: { type: 'idle' } }
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, params } = JSON.parse(line)
+      if (method === 'thread/name/set') {
+        require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify(params) + '\\n')
+        return send({ id, error: { message: 'unknown method' } })
+      }
+      if (method === 'turn/start') {
+        const turn = { id: String(id), status: 'completed' }
+        send({ method:'turn/completed', params: { turn } })
+        return send({ id, result: { turn } })
+      }
+      if (id) send({ id, result: method.startsWith('thread/') ? { thread } : { data: [] } })
+    })`
+  const client = await connectCodex(process.cwd(), process.execPath, ['-e', mock])
+  t.after(() => { client.close(); rmSync(dir, { recursive:true, force:true }) })
+  const title = 'Pinbase · rulio · Abstimmung'
+  // Auch ein Codex, das keine Namen kennt, beginnt den Lauf.
+  assert.equal(await client.dispatch({...task, title}), 'thread')
+  assert.equal(await client.dispatch({...task, version: randomUUID(), reply: true, title: 'Anders'}), 'thread')
+  assert.deepEqual(readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)), [{ threadId: 'thread', name: title }])
+})
+
 test('ein Start, keine Wiederholung und ein weiterer Durchlauf im selben Chat', async t => {
   const mock = `
     const send = x => console.log(JSON.stringify(x))
