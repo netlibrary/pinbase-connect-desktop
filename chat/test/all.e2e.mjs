@@ -96,7 +96,7 @@ async function begin() {
 function startCore() {
   const { lang = 'de', ollama } = options
   const child = spawn(process.execPath, [fileURLToPath(new URL('serve.mjs', import.meta.url)), '--root', root, '--lang', lang, '--agents', 'programs', '--config', config,
-    ...(ollama ? ['--ollama', ollama] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    ...(ollama ? ['--ollama', ollama] : []), ...(options.key ? ['--key'] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   child.stderr.on('data', data => problems.push(String(data)))
   child.stdin.on('error', () => {})
   const lines = createInterface({ input: child.stdout })
@@ -117,7 +117,8 @@ after(() => browser?.close())
 /**
  * One scenario. run gets step(name, run), every step needs the ones before it. At the end nothing may be left over: no process, and
  * no file beside the project. signedOut: agents nobody is signed in to, rules: what the user has allowed Codex for good, ollama(t) starts
- * the one for the local AI, home: what the folder of the project is called at the end, picture: the first part of the names of pictures.
+ * the one for the local AI, home: what the folder of the project is called at the end, picture: the first part of the names of pictures, key: this PC has an
+ * invented key for Claude Code.
  */
 const scenario = (title, { ollama, ...more }, run) => test(title, async t => {
   let ok = true
@@ -774,5 +775,55 @@ scenario('10 drawings', { picture: 'drawings' }, async step => {
     await page.locator('.own').getByRole('button', { name: 'Speisekarte' }).click()
     await drawing().getByText('Erster Stand').waitFor()
     await press('Zeichnungen schließen')
+  })
+})
+
+scenario('12 a key on this PC', { picture: 'key', signedOut: ['claude'], key: true }, async step => {
+  const keys = () => rows('claude', 'starts.jsonl').map(({ keys }) => keys.length)
+  await step('the first message asks, and the key works without a sign-in', async () => {
+    await press('Neuer Chat')
+    await page.locator('#folder').click()
+    await page.getByLabel('Name des Projekts').waitFor()
+    await page.getByRole('radio', { name: /^Claude Code/ }).click()
+    await field().fill('#umgebung')
+    await press('Senden')
+    await page.getByRole('radio', { name: /API-Schlüssel/ }).click()
+    await press('Speichern und senden')
+    await page.waitForSelector('.ask')
+    assert.match(await page.locator('.ask .what').innerText(), /^set •••$/)
+    await allow()
+    await sees('In der Umgebung steht ••• und sonst nichts.')
+    await rests()
+    await page.locator('.by-key').waitFor()
+    assert.deepEqual(keys(), [1])
+  })
+  await step('the key is nowhere in the window and in no file of the chats', async () => {
+    await page.locator('.steps-head').first().click()
+    await page.locator('button.step').first().click()
+    await sees(/KEY=•••/)
+    assert.equal((await page.content()).includes('sk-erfunden-'), false)
+    const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
+    assert.ok(files.length > 2)
+    for (const file of files) assert.equal(readFileSync(file, 'utf8').includes('sk-erfunden-'), false, file)
+  })
+  await step('without the key the chat says so, and goes on with the account after a click', async () => {
+    options.key = false
+    await crash()
+    await sees('Der API-Schlüssel ist nicht mehr auf diesem PC')
+    await field().fill('#erinnern')
+    await press('Senden')
+    await page.waitForTimeout(300)
+    assert.deepEqual([keys(), await field().inputValue()], [[1], '#erinnern'])
+    await press('Mit deinem Claude-Abo weiter')
+    await page.locator('.by-key').waitFor({ state: 'detached' })
+    await field().press('Enter')
+    await page.locator('.notice').getByRole('button', { name: 'Anmelden' }).click()
+    await until(() => window.seen.consoles.length, 'the window for signing in')
+    finishSignIn('claude')
+    await page.locator('.notice').waitFor({ state: 'detached' })
+    await field().press('Enter')
+    await sees(/^Bisher: #umgebung #erinnern$/)
+    await rests()
+    assert.deepEqual(keys(), [1, 0])
   })
 })

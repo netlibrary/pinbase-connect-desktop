@@ -93,7 +93,7 @@ test('Der Kern räumt seine Umgebung auf, bevor irgendetwas anderes lädt', asyn
   mkdirSync(home)
   // Nothing of the real user: neither programs nor settings. Codex is found without a PATH too, unless there is one that comes first.
   writeFileSync(join(home, 'codex.exe'), '')
-  const env = { SystemRoot: process.env.SystemRoot, TEMP: base, USERPROFILE: home, HOME: home, PATH: home, CLAUDE_CONFIG_DIR: home, CODEX_HOME: home, Anthropic_Api_Key: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDECODE: '1',
+  const env = { SystemRoot: process.env.SystemRoot, TEMP: base, USERPROFILE: home, HOME: home, PATH: home, CLAUDE_CONFIG_DIR: home, CODEX_HOME: home, Anthropic_Api_Key: 'sk-erfunden-0815', ANTHROPIC_AUTH_TOKEN: ' ', CLAUDECODE: '1',
     CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_CODE_SESSION_ID: 'x', CODEX_THREAD_ID: 'x', PINBASE_TOKEN: 'x', webview2_user_data_folder: 'x',
     ANTHROPIC_BASE_URL_KEPT: 'x' }
   const code = `process.argv.push('--root', ${JSON.stringify(root)}, '--lang', 'en'); await import(${JSON.stringify(new URL('./main.mjs', import.meta.url).href)});
@@ -104,9 +104,12 @@ test('Der Kern räumt seine Umgebung auf, bevor irgendetwas anderes lädt', asyn
   assert.deepEqual(names.filter(name => /^(anthropic|claudecode|claude_code_|codex_|pinbase_|webview2_)/i.test(name)).sort(), ['ANTHROPIC_BASE_URL_KEPT', 'CODEX_HOME', 'PINBASE_CHAT'])
   const hello = await core.ask('hello')
   assert.deepEqual([hello.lang, hello.agents.map(agent => agent.agent)], ['en', ['claude', 'codex', 'local']])
+  // The window learns that there is a key, and nothing more about it.
+  assert.deepEqual(hello.agents.map(({ key, choice }) => [key, choice]), [[true, null], [undefined, undefined], [undefined, undefined]])
   await core.until(() => core.messages.some(m => m.on === 'agents' && m.agents.every(({ agent, state }) => state === (agent === 'codex' ? 'failed' : 'missing'))))
   core.child.stdin.end()
   assert.equal(await core.ended, 0)
+  assert.equal(JSON.stringify([core.messages, core.errors]).includes('erfunden'), false)
 })
 
 test('Ohne Ordner oder Sprache startet nichts', async () => {

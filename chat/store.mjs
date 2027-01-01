@@ -7,6 +7,8 @@ import { safeName } from './paths.mjs'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 export const ranks = ['read', 'ask', 'write']
+/** What new chats with Claude Code work with: the account of the user or the key of this PC */
+export const choices = ['plan', 'key']
 export const states = ['idle', 'working', 'asking', 'stopping', 'held', 'full', 'lost']
 
 /** A virus scanner can hold a file for a moment. */
@@ -210,10 +212,10 @@ const isProject = p => uuid.test(p?.id) && isText(p.name) && Array.isArray(p.fol
 const isMessage = m => m === null || (isText(m?.text) && Array.isArray(m.files) && m.files.every(f => isText(f?.name) && isText(f.path)))
 const isChat = id => d => d?.v === 1 && d.id === id && [d.project, d.folder, d.title, d.agent].every(isText) && ranks.includes(d.rights)
   && states.includes(d.state) && Number.isFinite(d.updated) && Number.isFinite(d.created) && isMessage(d.queued) && isMessage(d.draft)
-  && (d.session === null || (isText(d.session?.id) && typeof d.session.started === 'boolean'))
+  && ['boolean', 'undefined'].includes(typeof d.key) && (d.session === null || (isText(d.session?.id) && typeof d.session.started === 'boolean'))
 
-/** A new chat as it is stored */
-export const newChat = values => ({ v: 1, title: '', rights: 'ask', state: 'idle', why: null, since: null, unread: false, fill: null,
+/** A new chat as it is stored. key: It works with the key of this PC instead of the account. */
+export const newChat = values => ({ v: 1, title: '', rights: 'ask', key: false, state: 'idle', why: null, since: null, unread: false, fill: null,
   session: null, queued: null, draft: null, next: 1, ...values })
 
 /** Builds a chat from its log if chat.json is broken. The agent cannot continue it. */
@@ -233,7 +235,7 @@ async function rebuild(id, files) {
 }
 
 /**
- * Opens the folder with all chats: {projects, form, chats: [{data, files}]}. Broken parts are put aside, the rest stays usable.
+ * Opens the folder with all chats: {projects, form, choice, chats: [{data, files}]}. Broken parts are put aside, the rest stays usable.
  * wait is how long another program may take to end.
  */
 export async function openStore(root, { wait = 5000 } = {}) {
@@ -271,10 +273,11 @@ export async function openStore(root, { wait = 5000 } = {}) {
     return {
       projects, chats,
       form: index.form ?? null,
-      /** Saves projects and form. The file of a newer version stays as it is. */
+      choice: choices.includes(index.choice) ? index.choice : null,
+      /** Saves projects, form and choice. The file of a newer version stays as it is. */
       async save() {
         if (index.v > 1) throw Error('store')
-        await writeJson(file, { v: 1, projects: this.projects, form: this.form })
+        await writeJson(file, { v: 1, projects: this.projects, form: this.form, choice: this.choice })
       },
       files: id => chatFiles(join(root, id)),
       release

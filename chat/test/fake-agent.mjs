@@ -13,12 +13,12 @@ function addition(path, text) {
 
 /**
  * An agent in the same process that does what words in the message ask for, see PLAN.md. state is what check() says and can be
- * a function, reads false if it cannot be held to reading only. calls collects everything the core has asked of it: {name, ...}.
+ * a function, reads false if it cannot be held to reading only, hasKey whether this PC has a key for it. calls collects everything the core has asked of it: {name, ...}.
  */
-export function fakeAgent({ state = 'ready', account = 'plan', reads, calls = [], wait = 5 } = {}) {
+export function fakeAgent({ state = 'ready', account = 'plan', reads, hasKey, calls = [], wait = 5 } = {}) {
   const pause = (factor = 1) => delay(wait * factor)
   return {
-    calls, reads,
+    calls, reads, hasKey,
     async check(age) {
       const now = typeof state === 'function' ? state(age) : state
       return { state: now, account: now === 'ready' ? account : null, guide: 'https://code.claude.com/docs/en/setup',
@@ -74,7 +74,7 @@ export function fakeAgent({ state = 'ready', account = 'plan', reads, calls = []
         tell({ type: 'session', id: session?.id ?? 'fake-session', started: session?.started ?? false })
         await pause()
         for (const [word, code, more] of [['#anmeldung', 'login'], ['#kontingent', 'limit', { until: Date.now() + 3_600_000 }], ['#ueberlast', 'busy'],
-          ['#offline', 'offline'], ['#zulang', 'input'], ['#verloren', 'lost'], ['#absturz', 'failed'],
+          ['#offline', 'offline'], ['#zulang', 'input'], ['#verloren', 'lost'], ['#absturz', 'failed'], ['#abgelehnt', 'key'],
           ['#fest', 'stuck', { why: 'repeat' }], ['#voll', 'full', { summary: 'Aufgabe: Rezepte sortieren\nFertig: Liste\nOffen: Mengen' }]]) {
           if (has(word)) return own.end(code, more)
         }

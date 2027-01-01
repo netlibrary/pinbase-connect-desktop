@@ -1,8 +1,8 @@
 import { h } from './vendor/vue.js'
 import { icon, logo, stopIcon } from './icons.js'
-import { iconButton, Menu, visible } from './parts.js'
+import { button, iconButton, Menu, visible } from './parts.js'
 import { agentLine } from './start.js'
-import { agentName, agentOf, attach, canSend, detach, isBlind, keep, noReading, pasteImage, showDrawings, state } from './state.js'
+import { agentFor, agentName, attach, canSend, detach, isBlind, keep, lacksKey, noReading, pasteImage, showDrawings, state, usePlan } from './state.js'
 import { t } from './texts.js'
 
 const levels = ['read', 'ask', 'write']
@@ -30,6 +30,13 @@ function rightsItems(agent, rights, busy) {
         : level === 'read' && t('rights.readHint')
   }))
 }
+
+/** A chat that began with the key never goes on with the account by itself. */
+const keyGone = () => h('div', { class: 'card notice' }, h('div', { class: 'agent' }, [
+  logo('claude', 30),
+  h('span', { class: 'agent-text' }, [h('b', t('account.gone')), h('p', t('account.goneChat'))]),
+  h('span', { class: 'buttons' }, button(t('account.usePlan'), usePlan))
+]))
 
 /**
  * The field for a message, with everything that belongs to it. `chat` only in an open chat: It names the agent and
@@ -80,8 +87,9 @@ export const Compose = {
     const { draft, agent, chat, closed } = this
     const long = draft.text.length > state.limits.text
     const error = long ? t('error.long') : isBlind(draft) ? t('error.file.image') : draft.error || state.alert
-    const info = agentOf(agent)
+    const info = agentFor(agent, chat)
     return [
+      chat && !closed && lacksKey(chat) && keyGone(),
       draft.needsAgent && info && info.state !== 'ready' && h('div', { class: 'card notice' }, agentLine(info)),
       error && h('p', { class: 'error', role: 'alert' }, error),
       h('div', { class: ['compose', { closed }] }, [
@@ -93,6 +101,7 @@ export const Compose = {
         h('div', { class: 'compose-row' }, [
           !closed && iconButton('add', t('compose.attach'), () => attach(draft)),
           chat && h('span', { class: 'tool who', title: agentName(agent) }, [logo(agent, 17), h('span', agentName(agent))]),
+          chat?.key && h('span', { class: 'tool by-key', title: t('account.cost') }, [icon('key', 17), h('span', t('account.marker'))]),
           !closed && h(Menu, {
             class: 'tool', kind: 'listbox', value: this.rights, label: t('rights.label'), title: t('rights.label'),
             items: rightsItems(agent, this.rights, this.running || this.asking), onChoose: level => this.$emit('rights', level)

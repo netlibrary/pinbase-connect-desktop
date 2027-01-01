@@ -9,10 +9,11 @@ import { setTimeout as delay } from 'node:timers/promises'
  * A program that speaks the protocol of Claude Code, but only does what words in the message ask for, see PLAN.md.
  * It keeps everything in CLAUDE_CONFIG_DIR, like the real one:
  *   fake/<session>.json  a conversation it can resume, with the words that have already failed once
- *   fake/starts.jsonl    every start with its arguments
+ *   fake/starts.jsonl    every start with its arguments and the names of the keys it was given
  *   fake/heard.jsonl     everything it was told
  *   fake/child.pid       the process #lang has started
  *   fake/signed-out      exists while nobody is signed in, "auth login" removes it
+ * With a key in the environment it works without a sign-in, like the real one. It only ever says a key that starts with "sk-erfunden-".
  * With --replay <file> as its first arguments it plays back a recording from chat/test/records instead.
  */
 const args = process.argv.slice(2)
@@ -26,6 +27,7 @@ mkdirSync(home, { recursive: true })
 const signedOut = join(home, 'signed-out')
 const say = message => process.stdout.write(JSON.stringify(message) + '\n')
 const note = (file, value) => appendFileSync(join(home, file), JSON.stringify(value) + '\n')
+const keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].filter(name => process.env[name])
 const after = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
 
 if (args[0] === '--version') console.log('2.1.330 (Claude Code)')
@@ -37,7 +39,7 @@ else if (args[0] === 'auth') {
     process.exitCode = loggedIn ? 0 : 1
   }
 } else {
-  note('starts.jsonl', { args, folder, background: process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS })
+  note('starts.jsonl', { args, folder, keys, background: process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS })
   if (recording) replay(recording)
   else converse()
 }
@@ -176,6 +178,11 @@ function converse() {
     '#persoenlich': () => write('../persoenlich.txt', 'x\n', ownRule('Write'), '~/persoenlich.txt'),
     '#laufwerk': () => write('laufwerk.txt', 'x\n', ownRule('Write'), '/' + folder[0].toLowerCase() + folder.slice(2).replaceAll('\\', '/') + '/laufwerk.txt'),
     '#programm': () => program('npm test', 'Tests ausführen', 'eins\nzwei\ndrei\nvier\nfünf\n'),
+    async '#umgebung'() {
+      const key = [process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN].find(value => value?.startsWith('sk-erfunden-')) ?? 'nichts'
+      await program('set ' + key, 'Zeigt die Umgebung', 'KEY=' + key + '\n')
+      await answer('In der Umgebung steht ' + key + ' und sonst nichts.', 20)
+    },
     '#viel': () => {
       const all = Array.from({ length: 100_000 }, (_, i) => 'Zeile ' + (i + 1)).join('\n'), persistedOutputPath = join(home, 'output.txt')
       writeFileSync(persistedOutputPath, all)
@@ -224,6 +231,11 @@ function converse() {
       writeFileSync(signedOut, '')
       failure('authentication_failed', 'Failed to authenticate. API Error: 401', { api_error_status: 401 })
     },
+    async '#abgelehnt'() {
+      await retry('authentication_failed', 401)
+      failure('authentication_failed', 'Invalid API key · Fix external API key', { api_error_status: 401 })
+    },
+    '#gesperrt': () => failure('invalid_request', 'Your ANTHROPIC_API_KEY belongs to a disabled organization · Update or unset the environment variable', { api_error_status: 400 }),
     '#kontingent'() {
       say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 7200, rateLimitType: 'five_hour' } })
       failure('rate_limit', "You've hit your 5-hour limit", { api_error_status: 429 })
@@ -250,12 +262,13 @@ function converse() {
     const own = run = { uuid: message.uuid }
     const blocks = [message.message.content].flat().map(block => typeof block === 'string' ? { type: 'text', text: block } : block)
     const words = [...blocks.filter(block => block.type === 'text').map(block => block.text).join('\n').matchAll(/#[a-z]+/g)].map(match => match[0])
-    say({ type: 'system', subtype: 'init', cwd: folder, session_id: session, tools: [], mcp_servers: [], model: 'claude-fake', apiKeySource: 'none' })
+    say({ type: 'system', subtype: 'init', cwd: folder, session_id: session, tools: [], mcp_servers: [], model: 'claude-fake',
+      apiKeySource: keys.includes('ANTHROPIC_API_KEY') ? 'ANTHROPIC_API_KEY' : 'none' })
     memory.said.push(...words)
     const bad = words.find(word => failures[word] && !memory.failed.includes(word))
     if (bad) memory.failed.push(bad)
     save()
-    if (existsSync(signedOut)) {
+    if (existsSync(signedOut) && !keys.length) {
       return failure('authentication_failed', 'Not logged in · Please run /login', {})
     }
     if (bad) return failures[bad]()

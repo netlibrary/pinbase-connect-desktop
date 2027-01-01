@@ -234,6 +234,13 @@ pre.what + pre.what { border-top: 0; }
 .foot .hint, .foot .error, .create .error { margin: 0 2px 8px; }
 .queued { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .queued .own { opacity: .72; max-height: 120px; overflow: auto; }
+.account { margin-bottom: 12px; }
+.account header { padding: 14px 18px 12px; }
+.account header > p { margin-top: 4px; color: var(--muted); }
+.account .agent { padding: 12px 18px; }
+.account .agent:first-child { border-top: 1px solid var(--line); }
+.account .agent-text > b { font-size: 14px; }
+.account footer { padding: 14px 18px 16px; border-top: 1px solid var(--line); }
 .card.notice { margin-bottom: 10px; border-color: var(--line); }
 .to-question { display: flex; min-height: 34px; margin: 0 auto 10px; }
 .compose { container-type: inline-size; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); padding: 12px 10px 9px 14px; box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 5%, transparent); }
@@ -344,6 +351,7 @@ button.agent:focus-visible { outline-offset: -3px; border-radius: 13px; }
 .agents { width: 100%; }
 .agents h2 { margin-bottom: 7px; }
 .large .agent { padding: 18px 20px; }
+.settings .part > .hint { margin-top: 7px; }
 .ready { display: inline-flex; align-items: center; gap: 6px; font-weight: 580; color: var(--good); }
 .welcome { text-align: center; }
 .welcome .mark { display: inline; }
@@ -402,9 +410,10 @@ button.agent:focus-visible { outline-offset: -3px; border-radius: 13px; }
   .fill > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .fill > b { display: block; }
   .who { flex-shrink: 1000; }
+  .who:has(+ .by-key) > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @container (max-width: 430px) {
-  .who > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  :is(.who, .by-key) > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @container (max-width: 330px) {
   .fill i { display: block; width: 34px; }

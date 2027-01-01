@@ -10,6 +10,9 @@ import { agents } from './index.mjs'
 import { limits } from '../limits.mjs'
 import { temporary } from '../test/folders.mjs'
 
+// A real key of this PC has no place in a test.
+for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) delete process.env[name]
+
 const fake = fileURLToPath(new URL('../test/fake-claude.mjs', import.meta.url))
 const record = name => fileURLToPath(new URL(`../test/records/${name}.jsonl`, import.meta.url))
 const root = temporary('chat-claude-')
@@ -40,14 +43,14 @@ async function until(test, ms = 15_000) {
 }
 
 /** A chat with the imitation, or with a recording it plays back. on(event) answers questions. */
-function chat({ replay, session = null, on = () => {}, state } = {}) {
+function chat({ replay, session = null, on = () => {}, state, key } = {}) {
   const events = []
   let run = 0
-  const agent = claudeAgent({ program: [process.execPath, fake, ...(replay ? ['--replay', replay] : [])], state })
+  const agent = claudeAgent({ program: [process.execPath, fake, ...(replay ? ['--replay', replay] : [])], state, key })
   const open = agent.open({ folder, session, lang: 'de', dir: home, emit: event => { events.push(event); on(event, own) } })
   const own = {
     ...open, agent, events,
-    say(text, { rights = 'ask', files = [] } = {}) { open.send({ run: ++run, text, rights, files }) },
+    say(text, { rights = 'ask', files = [], key } = {}) { open.send({ run: ++run, text, rights, files, ...(key ? { key } : {}) }) },
     find: (type, more = {}, n = run) => events.find(e => e.type === type && e.run === n && Object.entries(more).every(([key, value]) => e[key] === value)),
     all: (type, n = run) => events.filter(e => e.type === type && e.run === n),
     /** The end of the current run */
@@ -125,6 +128,74 @@ test('a conversation Claude Code never took begins with another id', async () =>
   const id = randomUUID(), own = chat({ session: { id, started: false } })
   await own.ask('#text')
   assert.notEqual(own.find('session').id, id)
+})
+
+// ---- The key of this PC
+
+const key = { ANTHROPIC_API_KEY: 'sk-erfunden-' + 'a1b2c3d4'.repeat(6) }
+test('the key only goes along when the chat uses it, and a change starts it again with the same conversation', async () => {
+  const own = chat({ key })
+  await own.ask('#text')
+  await own.ask('#text', { key: true })
+  await own.ask('#erinnern', { key: true })
+  await own.ask('#erinnern')
+  assert.equal(own.all('text').at(-1).text, 'Bisher: #text #text #erinnern #erinnern')
+  const { id } = own.find('session', {}, 1)
+  assert.deepEqual(rows('starts.jsonl').map(({ args, keys }) => [args.at(-2), args.at(-1) === id, keys]),
+    [['--session-id', true, []], ['--resume', true, ['ANTHROPIC_API_KEY']], ['--resume', true, []]])
+  assert.equal(process.env.ANTHROPIC_API_KEY, undefined)
+})
+test('says that there is a key, but never which one, and the account stays the one without it', async () => {
+  const program = [process.execPath, fake], own = agents({ programs: { claude: program }, key }), none = agents({ programs: { claude: program } })
+  assert.deepEqual([own.claude.hasKey, none.claude.hasKey, own.codex.hasKey, own.local.hasKey], [true, false, undefined, undefined])
+  const used = chat({ key })
+  await used.ask('#text', { key: true })
+  assert.deepEqual(await used.agent.check(0), { state: 'ready', account: 'plan', guide: 'https://code.claude.com/docs/en/setup' })
+  assert.equal(JSON.stringify([own, await own.claude.check(0)]).includes('sk-erfunden'), false)
+})
+test('a short value does not garble what the window gets', async () => {
+  for (const value of ['text', 'x']) {
+    const own = chat({ key: { ANTHROPIC_API_KEY: value } })
+    assert.equal((await own.ask('#text', { key: true })).code, 'done')
+    assert.ok(own.all('text').length > 0)
+    assert.equal(JSON.stringify(own.events).includes('•••'), false)
+  }
+})
+test('works with the key while nobody is signed in, and never falls back to the other way', async () => {
+  const own = chat({ key })
+  await own.ask('#text')
+  await own.close()
+  writeFileSync(join(home, 'fake', 'signed-out'), '')
+  assert.equal((await own.ask('#text')).code, 'login')
+  assert.equal((await own.ask('#text', { key: true })).code, 'done')
+  const before = starts().length, none = chat()
+  assert.equal((await none.ask('#text', { key: true })).code, 'key')
+  assert.equal(starts().length, before)
+})
+test('a refused key is no missing sign-in', async () => {
+  const own = chat({ key })
+  for (const word of ['#abgelehnt', '#gesperrt']) assert.equal((await own.ask(word, { key: true })).code, 'key', word)
+  assert.equal((await own.agent.check(60_000)).state, 'ready')
+  assert.equal((await own.ask('#text')).code, 'done')
+})
+test('a key that is printed never reaches the window or the history, not even in pieces', async () => {
+  for (const mine of [key, { ANTHROPIC_AUTH_TOKEN: 'sk-erfunden-' + '9z8y7x'.repeat(8) }]) {
+    const own = chat({ key: mine, on: yes }), [value] = Object.values(mine)
+    await own.ask('#umgebung', { key: true })
+    assert.equal(JSON.stringify(own.events).includes(value), false)
+    assert.match(JSON.stringify(own.all('step')), /KEY=•••/)
+    assert.equal(own.all('text').at(-1).text, 'Fertig.')
+    assert.ok(own.all('text').some(e => e.text === 'In der Umgebung steht ••• und sonst nichts.'))
+    // What the window puts together from the pieces
+    let shown = ''
+    for (const { add, text } of own.all('text')) {
+      shown = text ?? shown + add
+      assert.equal(shown.includes(value.slice(0, 12)), false, 'not even its beginning')
+    }
+    // Claude gets its command back as it was.
+    const { response } = rows('heard.jsonl').findLast(m => m.type === 'control_response').response
+    assert.equal(response.updatedInput.command, 'set ' + value)
+  }
 })
 
 // ---- Recordings of the real program

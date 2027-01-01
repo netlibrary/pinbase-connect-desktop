@@ -3,7 +3,7 @@ import { agentActions } from './start.js'
 import { icon } from './icons.js'
 import { button, lineCount, visible } from './parts.js'
 import {
-  act, agentName, agentOf, answer, isMissing, isReady, lastOwnText, newChat, now, otherAgent, pickFolder, recap, sendAgain, sendText, state
+  act, agentName, agentOf, answer, isMissing, isReady, lacksKey, lastOwnText, newChat, now, otherAgent, pickFolder, recap, sendAgain, sendText, state, usePlan
 } from './state.js'
 import { moment, t, texts } from './texts.js'
 
@@ -112,11 +112,15 @@ async function move(chat) {
   if (found) act('project.move', { project: chat.project, folder: chat.folder, pick: found.pick })
 }
 
+/** With the key not accepted or paid for, the account is the other way. Without the key the card above the field says so. */
+const keyOr = chat => !chat.key ? retry() : !lacksKey(chat) && [retry(), button(t('account.usePlan'), async () => { if (await usePlan()) sendAgain() })]
+
 /** The one next step of a card. */
 function next(item, chat) {
   const other = otherAgent(chat.agent)
   switch (item.code) {
-    case 'login': case 'old': return isReady(chat.agent) ? retry() : agentActions(agentOf(chat.agent))
+    case 'login': case 'old': return isReady(chat.agent, chat) ? retry() : agentActions(agentOf(chat.agent))
+    case 'key': case 'credit': return keyOr(chat)
     case 'offline': case 'model': return chat.agent !== 'local' || isReady('local') ? retry() : agentActions(agentOf('local'))
     case 'limit': return [other && switchTo(chat, other, true), (!item.until || now.value >= item.until) && retry(!other)]
     case 'folder': return isMissing(chat)
@@ -175,7 +179,7 @@ export const EndCard = {
     if (item.code === 'stopped') return h('p', { class: 'note' }, [icon('pause', 15), endTitle(item, chat)])
     const steps = active && !['stuck', 'full'].includes(item.code) && [next(item, chat)].flat().filter(Boolean)
     return h('section', { class: ['card', 'end', item.code] }, [
-      h('h2', active && isReady(chat.agent) && solved[item.code] ? t(solved[item.code], { agent: agentName(chat.agent) }) : endTitle(item, chat)),
+      h('h2', active && isReady(chat.agent, chat) && solved[item.code] ? t(solved[item.code], { agent: agentName(chat.agent) }) : endTitle(item, chat)),
       item.code === 'stuck' && stuck(item, chat, active),
       item.code === 'full' && full(item, chat),
       steps?.length > 0 && h('div', { class: 'buttons' }, steps)

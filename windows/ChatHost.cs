@@ -444,11 +444,18 @@ namespace Pinbase {
 
         void SignIn(string agent,string exe,string[] args) {
             signing=agent;
-            try { console=Agents.OpenConsole(exe,args); }
+            try { console=WithoutKeys(()=>Agents.OpenConsole(exe,args)); }
             catch(InvalidOperationException) { SignedIn();return; } catch(Win32Exception) { SignedIn();return; }
             var mine=console;
             mine.EnableRaisingEvents=true;
             mine.Exited+=(s,e)=>Later(()=>{ if(console==mine) CloseConsole(); });
+        }
+        // Signing in is about the account. A key of this PC would only be in the way, and Codex has no business with it.
+        static Process WithoutKeys(Func<Process> start) {
+            var keys=new[]{"ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN"}.ToDictionary(k=>k,k=>Environment.GetEnvironmentVariable(k));
+            foreach(string name in keys.Keys) Environment.SetEnvironmentVariable(name,null);
+            try { return start(); }
+            finally { foreach(var key in keys) Environment.SetEnvironmentVariable(key.Key,key.Value); }
         }
         void SignedIn() {
             string agent=signing;

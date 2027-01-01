@@ -38,7 +38,7 @@ export function claudeArguments({ read, rules, drawings, session, resume }) {
 }
 
 const accounts = { 'claude.ai': 'plan', api_key: 'key', api_key_helper: 'key', third_party: 'key' }
-/** Whether Claude Code can work and who pays for it: "plan", "key" or null if nobody knows */
+/** Whether Claude Code can work without the key of this PC and who pays for it then: "plan", "key" or null if nobody knows */
 function claudeAccount(program) {
   let account = null
   const ask = () => claudeReadiness({ ...(program ? { find: () => program } : {}), async say(found, args) {
@@ -61,7 +61,7 @@ function claudeAccount(program) {
       return state.check(age)
     },
     refused: () => state.refused(),
-    /** A running Claude Code works with a key, whatever the status says */
+    /** A running Claude Code works with a key from its own settings, whatever the status says */
     usesKey() { account = 'key' }
   }
 }
@@ -163,16 +163,39 @@ function outcomeOf(name, step, input, block, result) {
   return text ? { detail: shorten(text, limits.outHead + limits.outTail, 0) } : {}
 }
 
+/**
+ * Takes the keys out of what goes to the window and into the history, because a command can print them. hide(event) returns the event
+ * without them. piece(text) is for a text that grows: [what can be shown, the end that could be the beginning of a key].
+ */
+function keyFilter(key) {
+  const values = Object.values(key).map(value => value.trim()).filter(value => value.length >= 8)
+  const clean = text => values.reduce((text, value) => text.replaceAll(value, '•••'), text)
+  const hide = value => typeof value === 'string' ? clean(value) : Array.isArray(value) ? value.map(hide)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, own]) => [name, hide(own)])) : value
+  return {
+    hide: event => values.length ? hide(event) : event,
+    piece(text) {
+      const shown = clean(text)
+      let end = 0
+      for (const value of values) for (let n = Math.min(value.length - 1, shown.length); n > end; n--) if (shown.endsWith(value.slice(0, n))) end = n
+      return [shown.slice(0, shown.length - end), shown.slice(shown.length - end)]
+    }
+  }
+}
+
+// Claude Code reports these with different codes.
+const keyProblem = /ANTHROPIC_(?:API_KEY|AUTH_TOKEN)|Invalid API key|disabled API key/
 /** Why a run has ended, as {code, until?} */
 function reasonOf(result, turn) {
   // A hook of the user can refuse the message. Then there is no reason and no answer.
   if (!result.is_error) return { code: result.num_turns === 0 && !result.terminal_reason ? 'failed' : 'done' }
   const words = [result.result, ...(result.errors ?? [])].join(' ')
-  const { error } = turn, status = result.api_error_status
+  const { error, key } = turn, status = result.api_error_status
   if (/^aborted/.test(result.terminal_reason)) return { code: 'stopped' }
   if (words.includes('No conversation found')) return { code: 'lost' }
   if (turn.until) return { code: 'limit', until: turn.until }
-  if (error === 'authentication_failed' || status === 401 || words.includes('Not logged in')) return { code: 'login' }
+  if (error === 'authentication_failed' || status === 401 || words.includes('Not logged in')) return { code: key ? 'key' : 'login' }
+  if (key && keyProblem.test(words)) return { code: 'key' }
   if (error === 'billing_error' || /credit balance/i.test(words)) return { code: 'credit' }
   if (result.terminal_reason === 'prompt_too_long') return { code: 'input' }
   if (error === 'model_not_found') return { code: 'model' }
@@ -181,26 +204,32 @@ function reasonOf(result, turn) {
   return { code: 'failed' }
 }
 
-/** Claude Code as an agent for chats. program and state replace the installed one, lang chooses the page with the installation. */
-export function claudeAgent({ program, state = claudeAccount(program), starter, lang = 'en' } = {}) {
+/**
+ * Claude Code as an agent for chats. program and state replace the installed one, lang chooses the page with the installation.
+ * key holds the variables with a key of this PC. Claude Code always uses one it is given, so it only gets it for a message with key: true.
+ */
+export function claudeAgent({ program, state = claudeAccount(program), starter, lang = 'en', key = {} } = {}) {
   const installed = () => program ?? state.program
   return {
+    hasKey: Object.keys(key).length > 0,
+    /** Says nothing about the key: With it nobody has to be signed in. */
     async check(age) {
       const now = await state.check(age)
       const [exe, ...first] = [installed() ?? []].flat()
       return { state: now, account: now === 'ready' ? state.account : null, guide: `https://code.claude.com/docs/${lang === 'de' ? 'de' : 'en'}/setup`,
         ...(now === 'login' ? { login: { exe, args: [...first, 'auth', 'login'] } } : {}) }
     },
-    open: options => openChat({ ...options, state, installed, starter })
+    open: options => openChat({ ...options, state, installed, starter, key })
   }
 }
 
-function openChat({ folder, session, emit, state, installed, starter }) {
+function openChat({ folder, session, emit, state, installed, starter, key }) {
+  const keys = keyFilter(key)
   let known = session?.started ? session.id : undefined
   // live is the running program, turn the current run, gone the end of the program before.
   let live, turn, gone = Promise.resolve(), texts = 0
 
-  const tell = (now, event) => emit({ ...event, run: now.run })
+  const tell = (now, event) => emit({ ...keys.hide(event), run: now.run })
 
   function finish(now, code, more) {
     if (now.done) return
@@ -251,14 +280,14 @@ function openChat({ folder, session, emit, state, installed, starter }) {
     finish(now, now.halt)
   }
 
-  function launch({ read, rules, drawings, setup }) {
+  function launch({ read, rules, drawings, setup, withKey }) {
     const replies = new Map()
     const self = { setup, strict: rules.ask.some(rule => /^(\*|Edit|Write|MultiEdit|NotebookEdit)/.test(rule)), session: known ?? randomUUID() }
     const program = startProgram({
       program: installed(), starter, cwd: folder,
       args: claudeArguments({ read, rules, drawings, session: self.session, resume: !!known }),
       // Without it a command could go on after the run.
-      env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+      env: { ...process.env, ...(withKey ? key : {}), CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
       read(message) {
         if (message.type === 'control_response') replies.get(message.response?.request_id)?.()
         else if (live === self) hear(message)
@@ -285,11 +314,13 @@ function openChat({ folder, session, emit, state, installed, starter }) {
     return self
   }
 
-  async function begin(now, { text, files = [], rights, drawings }) {
+  async function begin(now, { text, files = [], rights, drawings, key: withKey = false }) {
     if (!await stat(folder).then(found => found.isDirectory(), () => false)) return finish(now, 'folder')
     const read = rights === 'read', rules = await projectRules(folder), content = await messageOf(folder, text, files)
     if (now.done) return
-    const setup = JSON.stringify([read, rules, drawings])
+    now.key = withKey
+    if (withKey && !Object.keys(key).length) return finish(now, 'key')
+    const setup = JSON.stringify([read, rules, drawings, withKey])
     if (live && live.setup !== setup) {
       gone = live.end()
       live = undefined
@@ -299,8 +330,8 @@ function openChat({ folder, session, emit, state, installed, starter }) {
       if (now.done) return
       const ready = await state.check()
       if (now.done) return
-      if (ready !== 'ready') return finish(now, ['login', 'old'].includes(ready) ? ready : 'failed')
-      live = launch({ read, rules, drawings, setup })
+      if (ready !== 'ready' && !(withKey && ready === 'login')) return finish(now, ['login', 'old'].includes(ready) ? ready : 'failed')
+      live = launch({ read, rules, drawings, setup, withKey })
     }
     now.live = live
     await live.ready
@@ -335,7 +366,7 @@ function openChat({ folder, session, emit, state, installed, starter }) {
   }
   function system(message) {
     if (message.subtype === 'init') {
-      if (message.apiKeySource && message.apiKeySource !== 'none') state.usesKey?.()
+      if (!turn.key && message.apiKeySource && message.apiKeySource !== 'none') state.usesKey?.()
       if (known) return
       known = live.session
       tell(turn, { type: 'session', id: known, started: true })
@@ -347,7 +378,10 @@ function openChat({ folder, session, emit, state, installed, starter }) {
       if (message.error === 'authentication_failed') {
         // Claude Code would try for minutes. It gets the time to renew its login once.
         const now = turn
-        now.signIn ??= setTimeout(() => { state.refused(); void halt(now, 'login') }, 5000)
+        now.signIn ??= setTimeout(() => {
+          if (!now.key) state.refused()
+          void halt(now, now.key ? 'key' : 'login')
+        }, 5000)
       } else pace(message.error_status ? 'busy' : 'offline')
     }
   }
@@ -359,10 +393,10 @@ function openChat({ folder, session, emit, state, installed, starter }) {
   /** The answer breaks off and begins again */
   function startOver() {
     if (!turn.text?.filled) return
-    turn.text.filled = false
+    Object.assign(turn.text, { filled: false, rest: '' })
     tell(turn, { type: 'text', id: turn.text.id, text: '' })
   }
-  const openText = () => turn.text ??= { id: 'text-' + ++texts, filled: false }
+  const openText = () => turn.text ??= { id: 'text-' + ++texts, filled: false, rest: '' }
 
   function piece(event) {
     if (event?.type === 'message_start') {
@@ -373,7 +407,9 @@ function openChat({ folder, session, emit, state, installed, starter }) {
     } else if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
       const text = openText()
       text.filled = true
-      tell(turn, { type: 'text', id: text.id, add: event.delta.text })
+      const [add, rest] = keys.piece(text.rest + event.delta.text)
+      text.rest = rest
+      if (add) tell(turn, { type: 'text', id: text.id, add })
     }
   }
   function said({ message, error }, own) {

@@ -2,8 +2,10 @@ import { h } from './vendor/vue.js'
 import { Compose } from './compose.js'
 import { icon, logo } from './icons.js'
 import { button, folderPath, Menu, visible } from './parts.js'
-import { addProject, agentName, chooseProject, createChat, form, isShared, keep, noReading, pickFormFolder, projectOf, state } from './state.js'
-import { agentHint, agentLine } from './start.js'
+import {
+  addProject, agentName, agentOf, agentsNow, chooseProject, createChat, form, isShared, keep, noReading, pickFormFolder, projectOf, sendWith, state
+} from './state.js'
+import { accountText, agentHint, agentLine } from './start.js'
 import { t } from './texts.js'
 
 const OTHER = 'other'
@@ -56,6 +58,7 @@ function place() {
 }
 
 function chooseAgent(agent) {
+  if (form.agent !== agent) form.account = null
   form.agent = agent
   if (form.rights === 'read' && noReading(agent)) form.rights = 'ask'
   keep(form)
@@ -85,8 +88,27 @@ function moveChoice(event) {
 const who = () => h('div', [
   h('span', { class: 'label' }, t('new.who')),
   h('div', { class: 'card', role: 'radiogroup', 'aria-label': t('new.who'), onKeydown: moveChoice },
-    state.agents.map(info => info.state === 'ready' ? radio(info) : agentLine(info, true)))
+    agentsNow().map(info => info.state === 'ready' ? radio(info) : agentLine(info, true)))
 ])
+
+function accountRadio(info, choice) {
+  const on = form.account === choice
+  const hint = choice === 'key' ? 'account.cost' : info.state === 'login' && 'account.signIn'
+  return h('button', { type: 'button', key: choice, class: ['agent', { on }], role: 'radio', 'aria-checked': on, tabindex: on ? 0 : -1, onClick: () => { form.account = choice } }, [
+    h('span', { class: 'agent-text' }, [h('b', accountText(info, choice)), hint && h('p', t(hint))]),
+    h('span', { class: 'radio' })
+  ])
+}
+
+/** Before the first message with Claude Code: its own sign-in, or the key that is on this PC as well */
+function accountCard() {
+  const info = agentOf(form.agent), title = t(info.key ? 'account.title' : 'account.gone')
+  return h('section', { class: 'card account', 'aria-label': title }, [
+    h('header', [h('h2', title), h('p', t(info.key ? 'account.hint' : 'account.goneHint'))]),
+    info.key && h('div', { role: 'radiogroup', 'aria-label': title, onKeydown: moveChoice }, ['plan', 'key'].map(choice => accountRadio(info, choice))),
+    h('footer', button(t(info.key ? 'account.send' : 'account.sendPlan'), () => sendWith(info.key ? form.account : 'plan'), { primary: true, disabled: form.sending }))
+  ])
+}
 
 export const Create = {
   render() {
@@ -100,6 +122,7 @@ export const Create = {
         h('span', { class: 'label' }, t('new.what')),
         form.hint && h('p', { class: 'hint' }, form.hint),
         folder && isShared(folder) && h('p', { class: 'hint' }, t('compose.shared')),
+        form.account && accountCard(),
         h(Compose, {
           draft: form, agent: form.agent, rights: form.rights, rows: form.hint ? 3 : 2,
           placeholder: t(first ? 'compose.example' : 'compose.task'),

@@ -4,7 +4,7 @@ import { limits } from './limits.mjs'
 import { attachment, inside, plain, shown, visible } from './paths.mjs'
 import { ranks } from './store.mjs'
 
-const endCodes = new Set(['done', 'stopped', 'login', 'limit', 'credit', 'busy', 'offline', 'full', 'input', 'lost', 'model', 'old',
+const endCodes = new Set(['done', 'stopped', 'login', 'key', 'limit', 'credit', 'busy', 'offline', 'full', 'input', 'lost', 'model', 'old',
   'folder', 'stuck', 'failed'])
 const stopTime = 5000, quitTime = 3000, closeTime = 4000, answerTime = 3000, pieceTime = 50
 const rank = rights => ranks.indexOf(rights)
@@ -118,8 +118,8 @@ export function openChat({ data, files, agent, lang, hub }) {
     return { key, name: file.name, kind: file.kind, ...drawingIn(file) }
   }) }
   const view = () => {
-    const { id, project, folder, title, agent, rights, state, why, since, updated, unread, fill } = data
-    return { id, project, folder, title, agent, rights, state, why, since, updated, unread, fill, slow, queued: names(data.queued) }
+    const { id, project, folder, title, agent, key, rights, state, why, since, updated, unread, fill } = data
+    return { id, project, folder, title, agent, key, rights, state, why, since, updated, unread, fill, slow, queued: names(data.queued) }
   }
   const viewItem = item => item.t === 'user' ? { ...item, files: names(item).files } : item
 
@@ -213,7 +213,7 @@ export function openChat({ data, files, agent, lang, hub }) {
     if (check && !await check()) return finish({ code: 'folder' })
     // An agent that never took the conversation knows nothing of the messages before.
     const whole = data.session?.started ? message : own.concat(message).reduce(joined)
-    launch(run.n, { text: whole.text, rights: data.rights, drawings: shown(data.folder, hub.drawings()),
+    launch(run.n, { text: whole.text, rights: data.rights, key: data.key, drawings: shown(data.folder, hub.drawings()),
       files: whole.files.map(({ kind, name, path }) => ({ kind, name, path: kind === 'path' ? path : files.place(path) })) })
   }
 
@@ -593,6 +593,12 @@ export function openChat({ data, files, agent, lang, hub }) {
       await change({ rights })
       if (lower) await halt()
       else tell()
+    }),
+    /** From now on the account of the user instead of the key. */
+    plan: () => work(async () => {
+      if (run) throw Error('state')
+      await change({ key: false })
+      tell()
     }),
     rename: title => work(async () => {
       await change({ title })

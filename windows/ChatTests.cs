@@ -54,6 +54,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (what === 'say') say(text)
   if (what === 'big') say({ re: id, ok: 'x'.repeat(3e6) })
   if (what === 'crash') process.exit(1)
+  if (what === 'key') say({ re: id, ok: process.env.ANTHROPIC_API_KEY === 'sk-erfunden-0815' })
   if (what === 'child') {
     const child = spawn(args[5], ['--run', process.execPath, '-e', 'console.log(process.pid);setInterval(()=>{},1000)'])
     child.stdout.once('data', pid => say({ re: id, ok: +pid }))
@@ -74,6 +75,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process,out int code);
         [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process,uint code);
 
+        static readonly string[] KeyNames={"ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN"};
         static readonly JavaScriptSerializer json=new JavaScriptSerializer {MaxJsonLength=int.MaxValue};
         static string app,node,folder;
         static readonly List<TestPage> pages=new List<TestPage>();
@@ -81,7 +83,10 @@ createInterface({ input: process.stdin }).on('line', line => {
 
         [STAThread]
         static int Main(string[] args) {
-            if(args.Length==1) { Thread.Sleep(60000);return 0; } // stands in for a sign-in
+            // Stands in for a sign-in. With a key of this PC it ends at once.
+            if(args.Length==1) { if(!KeyNames.Any(k=>Environment.GetEnvironmentVariable(k)!=null)) Thread.Sleep(60000);return 0; }
+            // A real key has no place in a test.
+            foreach(string name in KeyNames) Environment.SetEnvironmentVariable(name,null);
             if(args.Length==2) return Hide(args);
 #if WEBVIEW
             if(args.Length==4) return Incomplete(args);
@@ -92,7 +97,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             File.WriteAllText(Path.Combine(folder,"modules","chat","main.mjs"),Core);
             try {
                 Forms.Application.EnableVisualStyles();
-                foreach(var test in new Action[]{Frame,Place,Note,Messages,Choices,SignIn,Crashes,Files,Resting,Ending,Loops,Notices,Starts,Welcome,
+                foreach(var test in new Action[]{Frame,Place,Note,Messages,Choices,SignIn,KeyOfPc,Crashes,Files,Resting,Ending,Loops,Notices,Starts,Welcome,
 #if WEBVIEW
                     Incomplete,
 #endif
@@ -363,6 +368,23 @@ createInterface({ input: process.stdin }).on('line', line => {
                 using(var file=Image.FromFile(image)) Expect(file.Width==3 && file.RawFormat.Equals(System.Drawing.Imaging.ImageFormat.Png),"as PNG");
                 Expect(Page.Heard.Count==0,"the page hears nothing of it");
             }
+        }
+        // The core hands the key of this PC to Claude Code if the user wants that. A sign-in never needs it.
+        static void KeyOfPc() {
+            foreach(string name in KeyNames) Environment.SetEnvironmentVariable(name,"sk-erfunden-0815");
+            try {
+                using(var host=Alone("key")) {
+                    host.Open();
+                    Do("key",null,31);
+                    Until(()=>Page.Heard.Contains("{\"re\":31,\"ok\":true}"),"the core has the key");
+                    foreach(string agent in new[]{"claude","codex"}) {
+                        Says(new{host="console",agent=agent,exe=Assembly.GetExecutingAssembly().Location,args=new[]{"login"}});
+                        Until(()=>Get(host,"signing") as string==agent && Get(host,"console")!=null,"open");
+                        Expect(!((Process)Get(host,"console")).WaitForExit(1500),"the sign-in has no key");
+                    }
+                    Expect(KeyNames.All(k=>Environment.GetEnvironmentVariable(k)=="sk-erfunden-0815"),"the next core gets it again");
+                }
+            } finally { foreach(string name in KeyNames) Environment.SetEnvironmentVariable(name,null); }
         }
         static void SignIn() {
             using(var host=Alone("signin")) {

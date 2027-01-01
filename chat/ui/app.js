@@ -6,7 +6,7 @@ import { icon, pinbaseMark, sidebarIcon } from './icons.js'
 import { button, Confirm } from './parts.js'
 import { Settings, Start } from './start.js'
 import { Sidebar } from './sidebar.js'
-import { act, current, newChat, refresh, start, state } from './state.js'
+import { act, agentFor, agentsNow, current, newChat, refresh, start, state } from './state.js'
 import { setLanguage, t } from './texts.js'
 
 setLanguage(navigator.language.slice(0, 2))
@@ -15,9 +15,8 @@ const views = { start: Start, new: Create, settings: Settings }
 const narrow = matchMedia('(max-width: 759px)')
 
 /** An agent the user looks at right now is not ready yet. */
-const waitsForAgent = () => !state.trouble && (state.view === 'chat'
-  ? state.agents.some(info => info.agent === current.value?.agent && info.state !== 'ready')
-  : state.agents.some(info => info.state !== 'ready'))
+const waitsForAgent = () => !state.trouble && (state.view === 'chat' ? [agentFor(current.value?.agent, current.value)] : agentsNow())
+  .some(info => info && info.state !== 'ready')
 
 const App = {
   data: () => ({ side: !narrow.matches && localStorage.getItem('sidebar') !== 'closed', narrow: narrow.matches }),

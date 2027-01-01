@@ -47,11 +47,11 @@ async function show(name, look, { viewport = full, picture, act = true, ...optio
 }
 
 /** The page with the real core, whose agent only pretends. */
-async function withCore(run, { viewport = full, agent = fakeAgent({ wait: 20 }), ...options } = {}) {
+async function withCore(run, { viewport = full, agent = fakeAgent({ wait: 20 }), agents = { claude: agent }, ...options } = {}) {
   const { base, root, project } = workspace()
   const context = await browser.newContext({ viewport })
   const listeners = []
-  const core = startCore({ root, lang: 'de', agents: { claude: agent }, send: line => listeners.forEach(take => take(line)) })
+  const core = startCore({ root, lang: 'de', agents, send: line => listeners.forEach(take => take(line)) })
   try {
     const window = await openWindow(context, { core: { write: line => core.take(line), listen: take => listeners.push(take) }, picks: () => [project], ...options })
     await window.page.waitForSelector('.columns')
@@ -83,7 +83,7 @@ async function allow(page) {
   await page.waitForTimeout(700)
   await page.getByRole('button', { name: 'Erlauben', exact: true }).click()
 }
-const answers = (page, n) => page.waitForFunction(n => document.querySelector('.stream').textContent.split('Fertig: ').length === n + 1, n)
+const answers = (page, n) => page.waitForFunction(n => document.querySelector('.stream')?.textContent.split('Fertig: ').length === n + 1, n)
 const idle = page => page.waitForFunction(() => !document.querySelector('.steps .busy, .ask') && !document.querySelector('.chat-row.on .spin'))
 
 /** Runs in the page: every text with too little contrast to what is behind it */
@@ -142,7 +142,7 @@ for (const [look, options] of Object.entries({ light: {}, dark: { dark: true }, 
         assert.deepEqual(await page.evaluate(misplaced), [])
         assert.equal(await page.evaluate(() => document.documentElement.lang), look === 'en' ? 'en' : 'de')
         assert.doesNotMatch(await page.innerText('body'), /undefined|null|NaN|\{\w+\}|\[object/)
-      }, { ...options, ...look === 'en' && scenes[name].drawn && { scene: { lang: 'en' } }, picture: look === 'light' ? '' : look }))
+      }, { ...options, ...look === 'en' && (scenes[name].drawn || scenes[name].wordless) && { scene: { lang: 'en' } }, picture: look === 'light' ? '' : look }))
     }
   })
 }
@@ -159,7 +159,7 @@ for (const [name, options] of Object.entries({
         await page.getByRole('button', { name: 'Leiste ausklappen' }).click()
         await scenes[scene].act(page)
       })
-      const inside = ['DeskSchritte', 'DeskWeiter', 'rightsCodex'].includes(scene) || scenes[scene].drawn
+      const inside = ['DeskSchritte', 'DeskWeiter', 'rightsCodex'].includes(scene) || scenes[scene].drawn || scene.startsWith('keyAsk') || scene === 'keyLogin'
       await t.test(scene, () => show(scene, async ({ page }) => {
         assert.deepEqual(await page.evaluate(misplaced), [])
       }, { ...options, picture: name.replace(/ %/, ''), scene: narrow && !inside ? { act } : {} }))
@@ -442,7 +442,7 @@ test('while the agent stops nothing can be sent, and what was running did not fa
   }, { agent: p.agent })
 })
 
-test('the row under the field stays one line in every width', () => show('DeskErlauben', async ({ page }) => {
+for (const scene of ['DeskErlauben', 'keyChat']) test(`the row under the field stays one line in every width, ${scene}`, () => show(scene, async ({ page }) => {
   await page.locator('#message').fill('x')
   for (let width = 320; width <= 1100; width += 20) {
     await page.setViewportSize({ width, height: 700 })
@@ -1154,4 +1154,155 @@ test('links open in the browser of the user, and the page itself never leaves', 
 test('bigger and smaller', () => show('DeskChat', async ({ page, seen }) => {
   for (const key of ['Control++', 'Control++', 'Control+-', 'Control+0']) await page.keyboard.press(key)
   assert.deepEqual(seen.zooms, [1.1, 1.2, 1.1, 1])
+}))
+
+// ---- The account or the key of this PC
+
+const keyText = 'Anthropic rechnet dabei jede Nachricht zusätzlich zum Abo ab.'
+const used = agent => agent.calls.filter(({ name }) => name === 'send').map(({ key, text }) => [key, text])
+const marker = page => page.locator('.by-key')
+
+test('without a key nobody is asked anything', async () => {
+  const agent = fakeAgent({ hasKey: false })
+  await withCore(async ({ page }) => {
+    await begin(page, '#text')
+    await answers(page, 1)
+    assert.equal(await marker(page).count(), 0)
+    await page.getByRole('button', { name: 'Einstellungen' }).click()
+    await page.getByText('Mit deinem Claude-Konto angemeldet').waitFor()
+    assert.equal(await page.locator('#account').count(), 0)
+    assert.doesNotMatch(await page.innerText('body'), /Schlüssel/)
+  }, { agent })
+})
+
+test('with a key the first message asks once, and Enter on what is chosen goes on with the account', async () => {
+  const agent = fakeAgent({ hasKey: true })
+  await withCore(async ({ page }) => {
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await page.locator('#folder').click()
+    await page.getByLabel('Name des Projekts').waitFor()
+    await page.locator('#message').fill('Meine lange Nachricht')
+    await page.keyboard.press('Enter')
+    await page.getByRole('heading', { name: 'Womit soll Claude Code arbeiten?' }).waitFor()
+    await page.getByText(keyText).waitFor()
+    assert.deepEqual([await page.inputValue('#message'), agent.calls.length], ['Meine lange Nachricht', 0])
+    await page.waitForFunction(() => document.activeElement.matches('.account [aria-checked=true]'))
+    assert.match(await page.evaluate(() => document.activeElement.textContent), /^Mit deinem Claude-Abo$/)
+    // What is typed in the meantime goes along.
+    await page.locator('#message').fill('Meine längere Nachricht')
+    await page.getByRole('button', { name: 'Speichern und senden' }).click()
+    await answers(page, 1)
+    assert.equal(await marker(page).count(), 0)
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await write(page, 'Noch eine')
+    await page.getByRole('heading', { name: 'Noch eine' }).waitFor()
+    await answers(page, 1)
+    assert.deepEqual(used(agent), [[false, 'Meine längere Nachricht'], [false, 'Noch eine']])
+  }, { agent })
+})
+
+test('the key is chosen with the keyboard, shown in the chat and changed in the settings for new chats only', async () => {
+  const agent = fakeAgent({ hasKey: true })
+  await withCore(async ({ page }) => {
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await page.locator('#folder').click()
+    await page.getByLabel('Name des Projekts').waitFor()
+    await write(page, 'Erster')
+    await page.waitForFunction(() => document.activeElement.matches('.account [aria-checked=true]'))
+    for (const key of ['ArrowDown', 'Tab', 'Enter']) await page.keyboard.press(key)
+    await answers(page, 1)
+    assert.equal(await marker(page).innerText(), 'API-Schlüssel')
+    await page.getByRole('button', { name: 'Einstellungen' }).click()
+    await page.getByText('Mit dem API-Schlüssel auf diesem PC, Abrechnung nach Verbrauch').waitFor()
+    await page.locator('#account').click()
+    await page.getByRole('option', { name: 'Mit deinem Claude-Abo' }).click()
+    await page.getByText('Mit deinem Claude-Konto angemeldet').waitFor()
+    await page.locator('.chat-row').getByText('Erster').click()
+    await marker(page).waitFor()
+    await write(page, 'Zweite')
+    await answers(page, 2)
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await write(page, 'Anderer')
+    await page.getByRole('heading', { name: 'Anderer' }).waitFor()
+    await answers(page, 1)
+    assert.equal(await marker(page).count(), 0)
+    assert.deepEqual(used(agent), [[true, 'Erster'], [true, 'Zweite'], [false, 'Anderer']])
+  }, { agent })
+})
+
+test('signed out, the key can be chosen, and the account leads to signing in without losing the message', async () => {
+  for (const choice of ['key', 'plan']) {
+    const agent = fakeAgent({ hasKey: true, state: 'login' }), codex = fakeAgent()
+    await withCore(async ({ page }) => {
+      await page.getByRole('button', { name: 'Neuer Chat' }).click()
+      await page.locator('#folder').click()
+      await page.getByLabel('Name des Projekts').waitFor()
+      await page.getByRole('radio', { name: /Claude Code/ }).click()
+      await write(page, 'Wichtig')
+      await page.getByText('Dafür musst du dich noch anmelden.').waitFor()
+      if (choice === 'key') await page.getByRole('radio', { name: /API-Schlüssel/ }).click()
+      await page.getByRole('button', { name: 'Speichern und senden' }).click()
+      if (choice === 'key') await answers(page, 1)
+      else {
+        await page.locator('.notice').getByRole('button', { name: 'Anmelden' }).waitFor()
+        assert.equal(await page.inputValue('#message'), 'Wichtig')
+        assert.match(await page.locator('.notice').innerText(), /Claude Code/)
+      }
+      assert.deepEqual(used(agent), choice === 'key' ? [[true, 'Wichtig']] : [])
+      // Another AI never gets it instead.
+      assert.deepEqual(codex.calls, [])
+    }, { agents: { claude: agent, codex }, agent })
+  }
+})
+
+test('a refused key offers the account, and only a click changes the chat', async () => {
+  const agent = fakeAgent({ hasKey: true })
+  await withCore(async ({ page }) => {
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await page.locator('#folder').click()
+    await page.getByLabel('Name des Projekts').waitFor()
+    await write(page, '#abgelehnt')
+    await page.getByRole('radio', { name: /API-Schlüssel/ }).click()
+    await page.getByRole('button', { name: 'Speichern und senden' }).click()
+    await page.getByRole('heading', { name: 'Anthropic hat den API-Schlüssel nicht angenommen' }).waitFor()
+    await page.getByRole('button', { name: 'Noch einmal versuchen' }).click()
+    const sent = async n => { while (used(agent).length < n) await page.waitForTimeout(20) }
+    await sent(2)
+    await page.waitForTimeout(200)
+    await page.getByRole('button', { name: 'Mit deinem Claude-Abo weiter' }).click()
+    await marker(page).waitFor({ state: 'detached' })
+    await sent(3)
+    assert.deepEqual(used(agent).map(([key]) => key), [true, true, false])
+  }, { agent })
+})
+
+test('a key that is gone is said before anything is sent, and the account is one click away', async () => {
+  const asked = core => core.sent.filter(({ do: name }) => ['agent.choose', 'chat.plan', 'chat.create', 'chat.retry'].includes(name)).map(({ do: name, choice }) => [name, choice].filter(Boolean).join(' '))
+  await show('keyGone', async ({ page }, core) => {
+    await page.getByText('Der API-Schlüssel ist nicht mehr auf diesem PC').waitFor()
+    await page.getByRole('button', { name: 'Mit deinem Claude-Abo weiter' }).click()
+    assert.deepEqual(asked(core), ['chat.plan'])
+  })
+  await show('keyAskGone', async ({ page }, core) => {
+    await page.getByRole('heading', { name: 'Der API-Schlüssel ist nicht mehr auf diesem PC' }).waitFor()
+    assert.equal(await page.inputValue('#message'), scenes.keyAskGone.form.text)
+    await page.getByRole('button', { name: 'Mit deinem Claude-Abo senden' }).click()
+    await page.waitForTimeout(100)
+    assert.deepEqual(asked(core), ['chat.create', 'agent.choose plan', 'chat.create'])
+  })
+})
+
+test('what the key costs is in view with the question, even in the smallest window', () => show('keyAsk', async ({ page }) => {
+  const inside = await page.getByText(keyText).evaluate(element => {
+    const { top, bottom } = element.getBoundingClientRect(), view = document.querySelector('.page').getBoundingClientRect()
+    return top >= view.top && bottom <= view.bottom
+  })
+  assert.ok(inside)
+}, { viewport: { width: 640, height: 480 } }))
+
+test('the question goes when another AI is chosen', () => show('keyAsk', async ({ page }) => {
+  await page.getByRole('radio', { name: /Codex/ }).click()
+  await page.locator('.account').waitFor({ state: 'detached' })
+  await page.getByRole('radio', { name: /Claude Code/ }).click()
+  assert.equal(await page.locator('.account').count(), 0)
 }))

@@ -10,6 +10,8 @@ const all = ['claude', 'codex', 'local'].map(ready)
 const setup = { agent: 'local', state: 'setup', account: null, total: 5.2e9 }
 const loading = { agent: 'local', state: 'loading', account: null, done: 1.92e9, total: 5.2e9 }
 const login = agent => ({ agent, state: 'login', account: null })
+/** There is a key for Claude Code on this PC. */
+const keyed = values => [{ ...ready('claude'), key: true, choice: null, ...values }, ready('codex'), ready('local')]
 
 const project = (id, name, path, more) => ({ id, name, folders: [{ path, missing: false }], open: true, drawings: null, ...more })
 const projects = () => [
@@ -18,7 +20,7 @@ const projects = () => [
 ]
 
 const chat = (id, project, folder, agent, title, order, more) => ({
-  id, project, folder, title, agent, rights: 'ask', state: 'idle', why: null, since: null, updated: Date.now() - order * minutes, unread: false,
+  id, project, folder, title, agent, key: false, rights: 'ask', state: 'idle', why: null, since: null, updated: Date.now() - order * minutes, unread: false,
   fill: null, slow: null, queued: null, ...more
 })
 const chats = (changes = {}) => [
@@ -142,6 +144,15 @@ Object.assign(scenes, {
 })
 scenes.DeskDunkel = { ...scenes.DeskZeichnungen, dark: true }
 
+/** A first message that cannot go before the user has chosen. wordless: act works in every language. */
+const asksKey = agents => ({
+  chats: [], agents, form: { project: 'rezept', folder: REZEPT, agent: 'claude', rights: 'ask', text: SORT }, refused: { 'chat.create': 'account' }, wordless: true,
+  async act(page) {
+    await page.locator('#message').press('Enter')
+    await page.locator('.account, .notice').waitFor()
+  }
+})
+const plainChat = history([user('Warum sind die Bilder so groß?'), text('Sie kommen direkt aus der Kamera. Ich kann sie für die Seite verkleinern.')])
 const many = { ...change, path: 'src/termine.js' }
 Object.assign(scenes, {
   login: ended(end('login'), {}, { agents: [login('claude'), ready('codex')] }),
@@ -197,10 +208,25 @@ Object.assign(scenes, {
   startReady: { projects: [], chats: [], agents: [ready('claude')] },
   signing: { projects: [], chats: [], agents: [{ ...login('claude'), state: 'signing' }] },
   settings: { open: 'lade', histories: { lade: [] }, act: click('Einstellungen') },
+  keyAsk: asksKey(keyed()),
+  keyAskLogin: asksKey(keyed(login('claude'))),
+  keyAskGone: asksKey(keyed({ key: false, choice: 'key' })),
+  keyForm: { ...asksKey(keyed({ choice: 'key' })), act: undefined },
+  keyLogin: { ...asksKey(keyed({ ...login('claude'), choice: 'plan' }).slice(0, 1)), refused: { 'chat.create': 'agent' } },
+  keyStart: { projects: [], chats: [], agents: keyed(login('claude')) },
+  keySettings: { open: 'lade', histories: { lade: [] }, agents: keyed({ choice: 'key' }), act: page => page.locator('.settings-link').click(), wordless: true },
+  keySettingsOpen: { open: 'lade', histories: { lade: [] }, agents: keyed(), wordless: true, async act(page) {
+    await page.locator('.settings-link').click()
+    await page.locator('#account').click()
+  } },
+  keyChat: { open: 'bilder', agents: keyed({ choice: 'key' }), chats: chats({ bilder: { key: true, fill: 12 } }), histories: { bilder: plainChat } },
+  keyGone: { open: 'bilder', agents: keyed({ key: false, choice: 'key' }), chats: chats({ bilder: { key: true } }), histories: { bilder: plainChat } },
+  keyRefused: ended(end('key'), { key: true }, { agents: keyed({ choice: 'key' }) }),
+  keyCredit: ended(end('credit'), { key: true }, { agents: keyed({ choice: 'key' }) }),
   rightsCodex: { open: 'ordnen', histories: { ordnen: [] }, act: click(/Fragt vor/) }
 })
 
-/** Stands for the core and answers from a scene. Changes nothing by itself, `sent` collects what was asked for. */
+/** Stands for the core and answers from a scene, refused names the requests it refuses and why. Changes nothing by itself, `sent` collects what was asked for. */
 export function sceneCore(scene) {
   const sent = []
   let take, drawings
@@ -243,6 +269,7 @@ export function sceneCore(scene) {
       }
       const request = JSON.parse(message.page)
       sent.push(request)
+      if (scene.refused?.[request.do]) return take(JSON.stringify({ re: request.id, error: scene.refused[request.do] }))
       take(JSON.stringify({ re: request.id, ok: await answers[request.do]?.(request) ?? {} }))
     }
   }

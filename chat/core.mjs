@@ -6,10 +6,10 @@ import { drawingOf, openDrawings } from './drawings.mjs'
 import { limits } from './limits.mjs'
 import { attachment, projectFolder } from './paths.mjs'
 import { atMost, attach, lane, openChat } from './run.mjs'
-import { newChat, nextTitle, openStore, ranks, titleOf } from './store.mjs'
+import { choices, newChat, nextTitle, openStore, ranks, titleOf } from './store.mjs'
 
 // Every reason the window knows. Anything else is a fault of ours.
-const reasons = new Set(['invalid', 'unknown', 'state', 'folder', 'wide', 'agent', 'rights', 'store', 'taken',
+const reasons = new Set(['invalid', 'unknown', 'state', 'folder', 'wide', 'agent', 'account', 'rights', 'store', 'taken',
   'file.size', 'file.type', 'file.outside', 'file.many', 'file.total'])
 const pickTime = 30 * 60_000
 
@@ -57,9 +57,14 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
 
   // ---- Agents
 
+  /** Only says something if this PC has a key or new chats would need one. The key itself stays with the agent. */
+  function keyInfo({ hasKey }) {
+    const choice = store?.choice ?? null
+    return hasKey || (hasKey === false && choice === 'key') ? { key: hasKey, choice } : {}
+  }
   const agentList = () => Object.entries(known).map(([agent, { state, account, guide, done, total, trouble }]) => ({ agent,
     state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, ...(guide ? { guide } : {}),
-    ...(total ? { total } : {}), ...(state === 'loading' ? { done } : {}), ...(trouble ? { trouble } : {}) }))
+    ...(total ? { total } : {}), ...(state === 'loading' ? { done } : {}), ...(trouble ? { trouble } : {}), ...keyInfo(agents[agent]) }))
   function tellAgents() {
     const list = JSON.stringify(agentList())
     if (list !== toldAgents) say({ on: 'agents', agents: agentList() })
@@ -75,11 +80,18 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     return state
   }
   const checkAgents = () => Promise.all(Object.keys(agents).map(agent => status(agent, known[agent].state === 'ready' ? 10_000 : 2000)))
-  /** Throws if the agent cannot work with these rights right now. */
-  async function ready(agent, rights) {
+  /** Throws if the agent cannot work with these rights right now. With a key nobody has to be signed in. */
+  async function ready(agent, rights, key) {
+    if (key && !agents[agent].hasKey) throw Error('account')
     const { state } = await status(agent, 60_000)
-    if (state !== 'ready') throw Error('agent')
+    if (state !== 'ready' && !(key && state === 'login')) throw Error('agent')
     if (rights === 'read') readable(agent)
+  }
+  /** Whether a new chat works with the key of this PC. Throws if the user has to decide first. */
+  function usesKey({ hasKey }) {
+    if (hasKey === undefined) return false
+    if (store.choice === 'key' ? !hasKey : hasKey && !store.choice) throw Error('account')
+    return store.choice === 'key'
   }
   /** Throws if the agent cannot be held to reading only. */
   function readable(agent) { if (agents[agent]?.reads === false) throw Error('rights') }
@@ -116,15 +128,16 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     if (!pick || pick.at + pickTime < now()) throw Error('unknown')
     return pick.path
   }
-  /** Changes the list of projects for good or not at all. */
-  async function saveProjects(projects) {
-    const before = store.projects
-    store.projects = projects
+  /** Changes projects, form or choice for good or not at all. */
+  async function saveIndex(values) {
+    const before = { ...store }
+    Object.assign(store, values)
     try { await store.save() } catch {
-      store.projects = before
+      Object.assign(store, before)
       throw Error('store')
     }
   }
+  const saveProjects = projects => saveIndex({ projects })
   const replaced = (project, values) => store.projects.map(p => p === project ? { ...p, ...values } : p)
   const newProject = (path, name) => ({ id: randomUUID(), name: name ?? basename(path), folders: [path], open: true, drawings: null, created: now() })
   const owner = path => store.projects.find(p => p.folders.some(folder => sameFolder(folder, path)))
@@ -166,7 +179,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     const chat = openChat({ data, files, lang, agent: agents[data.agent], hub: {
       page: say, now, key, keys, unlink: unlinkAll, status: tellState,
       notice: kind => say({ host: 'notice', kind, chat: data.id, title: data.title }),
-      ready: rights => Object.hasOwn(agents, data.agent) ? ready(data.agent, rights) : refuse('agent'),
+      ready: rights => Object.hasOwn(agents, data.agent) ? ready(data.agent, rights, data.key) : refuse('agent'),
       readable: () => readable(data.agent),
       folder: async () => { if (!await present(data.folder)) throw Error('folder') },
       drawings: () => drawingsAt(data.folder, projectOf(data.project)),
@@ -198,7 +211,8 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     check(byPick || (m.project !== null && typeof m.folder === 'string'))
     const name = byPick && m.name !== undefined && m.name !== null ? label(m.name, 80) : undefined
     if (m.project !== null) projectOf(m.project)
-    await ready(agent, rights)
+    const withKey = usesKey(agents[agent])
+    await ready(agent, rights, withKey)
     return inIndex(async () => {
       let project = m.project === null ? undefined : projectOf(m.project), folder
       if (byPick) folder = await folderAt(pickOf(m.pick))
@@ -212,7 +226,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       const changed = isNew || !project.folders.includes(folder)
       if (!project.folders.includes(folder)) project = { ...project, folders: [...project.folders, folder] }
       const id = randomUUID(), files = store.files(id), created = now()
-      const data = newChat({ id, project: project.id, folder, agent, rights, created, updated: created })
+      const data = newChat({ id, project: project.id, folder, agent, rights, key: withKey, created, updated: created })
       try {
         await files.create(data, { id: project.id, name: project.name }).catch(() => refuse('store'))
         const attached = await attach(list, { keys, files, folder, images: agents[agent].images })
@@ -287,14 +301,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     }),
 
     'chat.create': create,
-    'form.save': ({ form }) => inIndex(async () => {
-      const before = store.form
-      store.form = form === null ? null : formOf(form)
-      try { await store.save() } catch {
-        store.form = before
-        throw Error('store')
-      }
-    }),
+    'form.save': ({ form }) => inIndex(() => saveIndex({ form: form === null ? null : formOf(form) })),
     async 'chat.open'({ chat: id }, reply) {
       const chat = chatOf(id)
       if (shownChat !== chat) closeShown()
@@ -326,6 +333,8 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       return chatOf(chat).answer({ i, yes, always: flag(always), text: text(words, limits.text), keys: own }, reply)
     },
     'chat.rights': ({ chat, rights }) => chatOf(chat).rights(level(rights)),
+    /** The other way there is none: A chat that has begun never starts to cost more. */
+    'chat.plan': ({ chat }) => chatOf(chat).plan(),
     'chat.rename': ({ chat, title }) => chatOf(chat).rename(label(title, 120)),
     async 'chat.remove'({ chat }) {
       chatOf(chat)
@@ -363,6 +372,14 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     }),
 
     'agents.check'() { checkAgents() },
+    /** What new chats work with */
+    'agent.choose': ({ agent, choice }) => inIndex(async () => {
+      const { hasKey } = agents[agentOf(agent)]
+      check(hasKey !== undefined && choices.includes(choice))
+      if (choice === 'key' && !hasKey) throw Error('account')
+      await saveIndex({ choice })
+      tellAgents()
+    }),
     async 'agent.signIn'({ agent }) {
       const { state, login } = await status(agentOf(agent), 2000)
       if (state !== 'login' || !login) throw Error('state')

@@ -19,7 +19,8 @@ export const state = reactive({
   spoken: '' // read out by screen readers
 })
 
-export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, rights: 'ask', from: null, hint: '', given: { text: '', files: [] }, noFolder: false, ...blank() })
+/** account: 'plan' or 'key' as long as the form asks what Claude Code should work with */
+export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, rights: 'ask', from: null, hint: '', given: { text: '', files: [] }, noFolder: false, account: null, ...blank() })
 
 /** The time as the window shows it, a little behind. */
 export const now = ref(Date.now())
@@ -29,7 +30,20 @@ export const now = ref(Date.now())
 const chatOf = id => state.chats.find(chat => chat.id === id)
 export const projectOf = id => state.projects.find(project => project.id === id)
 export const agentOf = name => state.agents.find(agent => agent.agent === name)
-export const isReady = name => agentOf(name)?.state === 'ready'
+/**
+ * An agent as it is for new chats, or for the given one. With the key of this PC it works without a sign-in. As long as nothing
+ * is chosen, both ways are open.
+ */
+export function agentFor(name, chat) {
+  const info = agentOf(name), { key, choice, state } = info ?? {}
+  if (!key || (chat ? !chat.key : choice === 'plan')) return info
+  if (chat || choice) return ['ready', 'login', 'signing'].includes(state) ? { ...info, state: 'ready', account: 'pcKey' } : info
+  return state === 'login' ? { ...info, state: 'ready', account: 'open' } : info
+}
+export const agentsNow = () => state.agents.map(({ agent }) => agentFor(agent))
+export const isReady = (name, chat) => agentFor(name, chat)?.state === 'ready'
+/** The chat began with the key, and now there is none. */
+export const lacksKey = chat => chat.key && !agentOf(chat.agent)?.key
 export const agentName = name => t(`agent.${name}`)
 /** Codex reads with programs, so it cannot be held to reading only. */
 export const noReading = name => name === 'codex'
@@ -53,7 +67,8 @@ export const otherAgent = own => ['claude', 'codex'].find(name => name !== own &
 // ---------- Texts for what went wrong
 
 const errorText = (code, image) => {
-  if (code === 'state') return ''
+  // What is wrong with the account stands above the field already.
+  if (code === 'state' || code === 'account') return ''
   if (code === 'rights') return t('rights.readCodex')
   if (code === 'file.size' && image) return t('error.file.sizeImage')
   return t(texts[`error.${code}`] ? `error.${code}` : 'error.failed')
@@ -138,7 +153,8 @@ async function submit(draft, request) {
     if (code === 'agent') {
       draft.needsAgent = true
       act('agents.check')
-    } else if (code === 'folder') draft.error = draft === form ? t('end.folder', { path: form.pick?.path ?? form.folder }) : ''
+    } else if (code === 'account' && draft === form) askAccount()
+    else if (code === 'folder') draft.error = draft === form ? t('end.folder', { path: form.pick?.path ?? form.folder }) : ''
     else draft.error = errorText(code)
   } finally {
     draft.sending = false
@@ -166,6 +182,17 @@ async function keepFocus(at = document.activeElement) {
   if (at.isConnected) return
   const next = place.querySelector('button') ?? document.querySelector('.begin button:enabled') ?? document.getElementById('message') ?? place
   next.focus()
+}
+
+/** Before the first message. It stays in the field until the user has chosen. */
+async function askAccount() {
+  form.account ??= 'plan'
+  keep(form)
+  await nextTick()
+  const card = document.querySelector('.account')
+  ;(card?.querySelector('[aria-checked=true]') ?? card?.querySelector('button'))?.focus()
+  // What the other way costs has to be in view as well.
+  card?.scrollIntoView({ block: 'nearest' })
 }
 
 /** The next open question, otherwise the field. */
@@ -243,7 +270,7 @@ export async function newChat(preset) {
     Object.assign(form, { from: null, hint: '', given: { text, files } })
     preset = { ...preset, text: merge(text, own.text), files: [...files, ...own.files].slice(0, state.limits.files) }
   }
-  Object.assign(form, { error: '', noFolder: false, needsAgent: false }, preset)
+  Object.assign(form, { error: '', noFolder: false, needsAgent: false, account: null }, preset)
   if (preset?.project !== undefined) form.pick = null
   completeForm()
   await show('new')
@@ -257,7 +284,7 @@ function completeForm() {
   if (project && !project.folders.some(({ path }) => path === form.folder)) form.folder = project.folders[0]?.path ?? null
   if (!isReady(form.agent)) {
     const last = state.chats.toSorted((a, b) => b.updated - a.updated).find(chat => isReady(chat.agent))
-    form.agent = last?.agent ?? state.agents.find(agent => agent.state === 'ready')?.agent ?? form.agent ?? state.agents[0]?.agent ?? null
+    form.agent = last?.agent ?? state.agents.find(({ agent }) => isReady(agent))?.agent ?? form.agent ?? state.agents[0]?.agent ?? null
   }
 }
 
@@ -314,7 +341,7 @@ export async function createChat() {
     ...form.from && { from: form.from }
   }))
   if (!made) return
-  Object.assign(form, { project: null, folder: null, pick: null, name: '', from: null, hint: '' })
+  Object.assign(form, { project: null, folder: null, pick: null, name: '', from: null, hint: '', account: null })
   act('form.save', { form: null })
   put(state.chats, made.chat)
   const project = projectOf(made.chat.project)
@@ -324,7 +351,30 @@ export async function createChat() {
   if (state.open?.id === made.chat.id) state.open.draft.sentAt = Date.now()
 }
 
+/** What new chats with this agent work with from now on */
+export const chooseAccount = (agent, choice) => act('agent.choose', { agent, choice })
+
+/** Saves the answer to the question above the field and sends the message. */
+export async function sendWith(choice) {
+  const { agent } = form
+  if (form.sending) return
+  form.sending = true
+  const saved = await chooseAccount(agent, choice)
+  form.sending = false
+  if (!saved) return
+  // Without a sign-in the form has moved on to another agent, which must not get the message.
+  Object.assign(form, { agent, account: null })
+  await createChat()
+}
+
 // ---------- The open chat
+
+/** From now on this chat works with the account of the user. */
+export async function usePlan() {
+  const done = await act('chat.plan', { chat: state.open.id })
+  focusMessage()
+  return done
+}
 
 export async function send() {
   const { id, draft } = state.open
@@ -477,7 +527,7 @@ const events = {
     state.agents = agents
     keepFocus()
     if (state.view === 'new' && !isReady(form.agent)) completeForm()
-    if (state.open && isReady(chatOf(state.open.id)?.agent)) state.open.draft.needsAgent = false
+    if (state.open && isReady(chatOf(state.open.id)?.agent, chatOf(state.open.id))) state.open.draft.needsAgent = false
     if (isReady(form.agent)) form.needsAgent = false
   },
   trouble({ code }) { alert(code) },
