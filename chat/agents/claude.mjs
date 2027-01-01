@@ -127,40 +127,43 @@ function plannedChange(name, input, path) {
 const wordsOf = block => cleanText([block.content ?? []].flat().map(part => typeof part === 'string' ? part : part?.text ?? '').join('\n'))
   .replace(/<\/?tool_use_error>/g, '')
 
-/** What a command has printed, shortened. Claude Code keeps long outputs in a file and shows only their start. */
-function printed(result) {
+/** What a command has printed, shortened with short(text). Claude Code keeps long outputs in a file and shows only their start. */
+function printed(result, short) {
   const all = result.persistedOutputPath && outputOf(result.persistedOutputPath)
   if (all?.text) {
-    const { text, cut } = shorten(cleanText(all.text))
+    const { text, cut } = short(cleanText(all.text))
     return { text, cut: (cut ?? 0) + all.missing }
   }
   // Claude Code itself adds the last line.
   const errors = (result.stderr ?? '').replace(/\n?Shell cwd was reset to .*$/, '')
-  return shorten(cleanText([result.stdout, errors].filter(Boolean).join('\n')))
+  return short(cleanText([result.stdout, errors].filter(Boolean).join('\n')))
 }
 
-/** What a finished step adds: numbers for its line and the details behind it */
-function outcomeOf(name, step, input, block, result) {
-  const failed = !!block.is_error
+/**
+ * What a finished step adds: numbers for its line and the details behind it. hide() takes the keys out, which has to happen before
+ * anything is shortened: nobody would recognize a key that was cut.
+ */
+function outcomeOf(name, step, input, block, result, hide) {
+  const failed = !!block.is_error, short = (text, ...most) => shorten(hide(text), ...most)
   if (step.kind === 'program') {
-    const { text, cut } = typeof result?.stdout === 'string' ? printed(result) : shorten(wordsOf(block))
+    const { text, cut } = typeof result?.stdout === 'string' ? printed(result, short) : short(wordsOf(block))
     return { detail: { command: input.command, output: text, ...(cut ? { cut } : {}) } }
   }
   if (step.kind === 'change' && !failed) {
     const change = result?.type === 'create' ? changeOf(step.path, null, result.content)
       : name === 'NotebookEdit' ? changeOf(step.path, result?.edit_mode === 'insert' ? '' : result?.old_source ?? '', result?.edit_mode === 'delete' ? '' : result?.new_source ?? '')
         : changeFrom(step.path, result?.structuredPatch ?? [])
-    return { change: change.kind, added: change.added, removed: change.removed, detail: { changes: [brief(change)] } }
+    return { change: change.kind, added: change.added, removed: change.removed, detail: { changes: [brief(hide(change))] } }
   }
   if (step.kind === 'read' && !failed) {
     // Images and documents have no text to show.
     if (typeof result?.file?.content !== 'string') return {}
-    return { detail: shorten(cleanText(result.file.content), limits.read, 0) }
+    return { detail: short(cleanText(result.file.content), limits.read, 0) }
   }
   // What a sub agent reports is meant for Claude. Its steps are visible on their own.
   const answer = name === 'Agent' ? '' : wordsOf(block)
   const text = step.kind === 'other' || step.kind === 'web' ? [readable(input), answer].filter(Boolean).join('\n\n') : answer
-  return text ? { detail: shorten(text, limits.outHead + limits.outTail, 0) } : {}
+  return text ? { detail: short(text, limits.outHead + limits.outTail, 0) } : {}
 }
 
 /**
@@ -446,7 +449,7 @@ function openChat({ folder, session, emit, state, installed, starter, key }) {
       const step = turn.steps.get(block.tool_use_id)
       if (!step) continue
       report(turn, block.tool_use_id, step, !block.is_error ? 'done' : step.refused ? 'declined' : 'failed',
-        outcomeOf(step.name, step, step.input, block, blocks.length === 1 ? message.tool_use_result : undefined))
+        outcomeOf(step.name, step, step.input, block, blocks.length === 1 ? message.tool_use_result : undefined, keys.hide))
     }
   }
 
@@ -475,7 +478,7 @@ function openChat({ folder, session, emit, state, installed, starter, key }) {
       const change = plannedChange(name, input, step.path), file = String(input.file_path ?? input.notebook_path ?? '')
       ask.path = step.path
       ask.stamp = stampOf(step.path)
-      ask.detail = { changes: [brief(change)] }
+      ask.detail = { changes: [brief(keys.hide(change))] }
       Object.assign(event, { kind: 'file', changes: [change],
         // Only a question that comes from our own rule is harmless. See the measurements for what else can stand here.
         simple: request.decision_reason_type === undefined && request.matched_ask_rule?.source === 'flagSettings' && !live.strict

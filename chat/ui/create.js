@@ -59,15 +59,16 @@ function place() {
 
 function chooseAgent(agent) {
   if (form.agent !== agent) form.account = null
-  form.agent = agent
+  Object.assign(form, { agent, chosen: true })
   if (form.rights === 'read' && noReading(agent)) form.rights = 'ask'
   keep(form)
 }
 
-function radio(info) {
+/** `first` takes the focus as long as the chosen agent has no button here. */
+function radio(info, first) {
   const on = info.agent === form.agent
   return h('button', {
-    type: 'button', key: info.agent, class: ['agent', { on }], role: 'radio', 'aria-checked': on, tabindex: on ? 0 : -1, onClick: () => chooseAgent(info.agent)
+    type: 'button', key: info.agent, class: ['agent', { on }], role: 'radio', 'aria-checked': on, tabindex: on || first ? 0 : -1, onClick: () => chooseAgent(info.agent)
   }, [
     logo(info.agent, 28),
     h('span', { class: 'agent-text' }, [h('b', agentName(info.agent)), h('p', agentHint(info))]),
@@ -85,11 +86,15 @@ function moveChoice(event) {
   next.focus()
 }
 
-const who = () => h('div', [
-  h('span', { class: 'label' }, t('new.who')),
-  h('div', { class: 'card', role: 'radiogroup', 'aria-label': t('new.who'), onKeydown: moveChoice },
-    agentsNow().map(info => info.state === 'ready' ? radio(info) : agentLine(info, true)))
-])
+function who() {
+  const agents = agentsNow(), choices = agents.filter(({ state }) => state === 'ready' || state === 'checking')
+  const first = !choices.some(({ agent }) => agent === form.agent) && choices[0]
+  return h('div', [
+    h('span', { class: 'label' }, t('new.who')),
+    h('div', { class: 'card', role: 'radiogroup', 'aria-label': t('new.who'), onKeydown: moveChoice },
+      agents.map(info => choices.includes(info) ? radio(info, info === first) : agentLine(info, true)))
+  ])
+}
 
 function accountRadio(info, choice) {
   const on = form.account === choice
@@ -100,9 +105,11 @@ function accountRadio(info, choice) {
   ])
 }
 
-/** Before the first message with Claude Code: its own sign-in, or the key that is on this PC as well */
+/** Before the first message with Claude Code: its own sign-in, or the key that is on this PC as well. Nothing to ask without one of them. */
 function accountCard() {
-  const info = agentOf(form.agent), title = t(info.key ? 'account.title' : 'account.gone')
+  const info = agentOf(form.agent)
+  if (info?.key === undefined) return null
+  const title = t(info.key ? 'account.title' : 'account.gone')
   return h('section', { class: 'card account', 'aria-label': title }, [
     h('header', [h('h2', title), h('p', t(info.key ? 'account.hint' : 'account.goneHint'))]),
     info.key && h('div', { role: 'radiogroup', 'aria-label': title, onKeydown: moveChoice }, ['plan', 'key'].map(choice => accountRadio(info, choice))),

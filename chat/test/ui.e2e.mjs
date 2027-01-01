@@ -928,6 +928,7 @@ test('a page does not take the focus, a click and Tab lead there', () => withCor
   assert.equal(await field.inputValue(), 'in der Zeichnung')
   await page.locator('.stage').focus()
   await page.keyboard.press('Tab')
+  await page.waitForTimeout(100)
   await page.keyboard.type('!')
   assert.equal(await field.inputValue(), 'in der Zeichnung!')
 }))
@@ -1254,6 +1255,117 @@ test('signed out, the key can be chosen, and the account leads to signing in wit
     }, { agents: { claude: agent, codex }, agent })
   }
 })
+
+const isChosen = (page, name) => page.getByRole('radio', { name }).getAttribute('aria-checked').then(value => value === 'true')
+
+test('signing in on the way keeps Claude Code, the hint and the message, and then Enter sends it there', async () => {
+  let now = 'login'
+  const agent = fakeAgent({ hasKey: true, state: () => now }), codex = fakeAgent()
+  await withCore(async ({ page }, { core }) => {
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await page.locator('#folder').click()
+    await page.getByLabel('Name des Projekts').waitFor()
+    await page.getByRole('radio', { name: /Claude Code/ }).click()
+    await write(page, 'Wichtig')
+    await page.getByRole('button', { name: 'Speichern und senden' }).click()
+    const notice = page.locator('.notice'), again = notice.getByRole('button', { name: 'Erneut öffnen' })
+    await notice.getByRole('button', { name: 'Anmelden' }).click()
+    await again.waitFor()
+    assert.deepEqual([await isChosen(page, /Codex/), await page.inputValue('#message')], [false, 'Wichtig'])
+    // Too early: It waits for the sign-in.
+    await page.locator('#message').press('Enter')
+    await page.waitForTimeout(200)
+    assert.deepEqual([used(agent), codex.calls, await page.inputValue('#message')], [[], [], 'Wichtig'])
+    await again.focus()
+    now = 'ready'
+    await core.take('{"host":"consoleEnd","agent":"claude"}')
+    await notice.waitFor({ state: 'detached' })
+    assert.ok(await isChosen(page, /Claude Code/))
+    await page.waitForFunction(() => document.activeElement.id === 'message')
+    await page.keyboard.press('Enter')
+    await answers(page, 1)
+    assert.equal(await page.locator('.who').innerText(), 'Claude Code')
+    assert.deepEqual([used(agent), codex.calls], [[[false, 'Wichtig']], []])
+  }, { agents: { claude: agent, codex }, agent })
+})
+
+test('what is typed stays with its agent when that is no longer ready, an empty form takes another one', () => show('DeskErsterChat', async ({ page }, core) => {
+  const tell = state => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: null }, { agent: 'codex', state: 'ready', account: 'plan' }] })
+  const notice = page.locator('.notice')
+  tell('login')
+  await page.waitForFunction(() => document.querySelector('[role=radio][aria-checked=true]')?.textContent.includes('Codex'))
+  assert.equal(await notice.count(), 0)
+  tell('ready')
+  await page.getByRole('radio', { name: /Claude Code/ }).click()
+  await page.locator('#message').fill('Nur für Claude')
+  for (const [state, says] of [['failed', 'Lässt sich gerade nicht prüfen.'], ['login', 'Claude-Konto']]) {
+    tell(state)
+    await notice.getByText(says).waitFor()
+    assert.equal(await isChosen(page, /Codex/), false, state)
+  }
+  // The keyboard still gets to the others.
+  assert.equal(await page.getByRole('radio', { name: /Codex/ }).getAttribute('tabindex'), '0')
+  tell('ready')
+  await notice.waitFor({ state: 'detached' })
+  assert.ok(await isChosen(page, /Claude Code/))
+}))
+
+test('while it is checked, the usual agent stays chosen, and so does the one the user picks', () => show('DeskErsterChat', async ({ page }, core) => {
+  const tell = (claude, codex) => core.tell({ on: 'agents', agents: [{ agent: 'claude', state: claude, account: 'plan' }, { agent: 'codex', state: codex, account: 'plan' }] })
+  const chosen = name => page.waitForFunction(name => document.querySelector('[role=radio][aria-checked=true]')?.textContent.includes(name), name)
+  const again = () => page.getByRole('button', { name: 'Neuer Chat' }).click()
+  tell('checking', 'ready')
+  await again()
+  await chosen('Claude Code')
+  await page.getByRole('radio', { name: /Claude Code.*Wird geprüft/ }).waitFor()
+  tell('ready', 'ready')
+  await page.getByText('Wird geprüft').waitFor({ state: 'detached' })
+  await chosen('Claude Code')
+  // Picked with an empty field: It stays, whatever the check finds.
+  tell('ready', 'checking')
+  await page.getByRole('radio', { name: /Codex/ }).click()
+  tell('ready', 'login')
+  await page.locator('.notice').getByText('ChatGPT-Konto').waitFor()
+  assert.equal(await isChosen(page, /Claude Code/), false)
+  tell('ready', 'ready')
+  await chosen('Codex')
+  // Nothing picked: Without the usual one the form takes another.
+  await again()
+  tell('checking', 'ready')
+  await again()
+  await chosen('Claude Code')
+  tell('login', 'ready')
+  await chosen('Codex')
+}))
+
+test('adding a project takes along what is typed and who it is for', async () => {
+  let folder
+  await withCore(async ({ page }, { project }) => {
+    folder = project
+    await begin(page, '#text')
+    await answers(page, 1)
+    await page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await page.getByRole('radio', { name: /Codex/ }).click()
+    await page.locator('#message').fill('Nur für Codex')
+    folder = join(project, '..', 'garten')
+    mkdirSync(folder)
+    await page.getByRole('button', { name: 'Projekt hinzufügen' }).click()
+    await page.locator('#folder').getByText('garten').waitFor()
+    assert.deepEqual([await isChosen(page, /Codex/), await page.inputValue('#message')], [true, 'Nur für Codex'])
+  }, { agents: { claude: fakeAgent(), codex: fakeAgent() }, picks: () => [folder] })
+})
+
+test('the question stays true when Claude Code cannot be checked, and goes when there is no key to ask about', () => show('keyAsk', async ({ page }, core) => {
+  const tell = values => core.tell({ on: 'agents', agents: [{ agent: 'claude', state: 'ready', account: 'plan', ...values }, { agent: 'codex', state: 'ready', account: 'plan' }] })
+  tell({ state: 'failed', account: null, key: true, choice: null })
+  await page.locator('.notice').getByText('Lässt sich gerade nicht prüfen.').waitFor()
+  await page.getByRole('heading', { name: 'Womit soll Claude Code arbeiten?' }).waitFor()
+  assert.equal(await page.getByText('nicht mehr auf diesem PC').count(), 0)
+  assert.equal(await isChosen(page, /Codex/), false)
+  tell({})
+  await page.locator('.account').waitFor({ state: 'detached' })
+  assert.ok(await isChosen(page, /Claude Code/))
+}))
 
 test('a refused key offers the account, and only a click changes the chat', async () => {
   const agent = fakeAgent({ hasKey: true })
