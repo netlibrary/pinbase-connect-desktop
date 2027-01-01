@@ -214,7 +214,7 @@ namespace Pinbase {
         internal void Missing() {
             if(frame==null) return;
             page.Close();
-            ShowPage(new MissingPage(this,frame));
+            ShowPage(new MissingPage(this,frame,ChatPage.Available()));
         }
         void Show() {
             if(!ready || wanted==null || page==null) return;
@@ -391,7 +391,8 @@ namespace Pinbase {
         string SavePasted() {
             using(var image=pasted()) {
                 if(image==null) return null;
-                string folder=Path.Combine(root,"chats",".paste"),file=Path.Combine(folder,Guid.NewGuid().ToString("N")+".png");
+                string folder=Path.Combine(root,"chats",".paste"),name=T("Bild","Image"),file=Path.Combine(folder,name+".png");
+                for(int n=2;File.Exists(file);n++) file=Path.Combine(folder,name+" "+n+".png");
                 try {
                     Directory.CreateDirectory(folder);
                     image.Save(file,ImageFormat.Png);
@@ -481,6 +482,7 @@ namespace Pinbase {
         }
         internal static bool Check() {
             var names=Assembly.GetExecutingAssembly().GetManifestResourceNames();
+            try { ChatPage.Available(); } catch(Exception) { return false; }
             return new[]{"chat/main.mjs","chat/ui/index.html","chat/ui/site.json"}.All(names.Contains) && FolderPicker.Check();
         }
     }

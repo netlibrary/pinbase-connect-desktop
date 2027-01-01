@@ -1,6 +1,6 @@
 # Windows build
 
-Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The build needs the folder of the official Node.js ZIP: `npm run build:windows -- -NodeFolder <folder>`, see [Included Node.js](#included-nodejs). The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and draws every window once without showing it. It does not start a helper or touch a pairing.
+Run `npm test` and `npm run build:windows` on Windows x64 with Node.js 22+, npm, Windows Installer, the .NET Framework 4.8 developer tools and [WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm). Set `WIX_BIN` to the extracted folder containing `candle.exe` and `light.exe`. The build needs the folders of the official Node.js ZIP and of the WebView2 package: `npm run build:windows -- -NodeFolder <folder> -WebViewFolder <folder>`, see [Included Node.js](#included-nodejs) and [Included WebView2 files](#included-webview2-files). The default build requires [release signing](#release-signing). The local self-check loads the embedded JavaScript modules, verifies the tray menu and draws every window once without showing it. It does not start a helper or touch a pairing.
 
 The installed executable embeds the receiver and extracts the modules under the current user's local application data. It runs the Node.js in `Program Files\nodejs` if that is version 22 or later, otherwise the included one, see [Included Node.js](#included-nodejs). The tray uses a WPF window hosted by the Windows Forms process. Its XAML and Pinbase wordmark are bundled with the executable. The .NET UI talks to its own hidden Node process over redirected input and output. The default browser confirms the PC through a one-time loopback redirect. Connect returns candidate folders after verifying the local device credential. Local approvals come only from the desktop dialog. Keep one helper per device running.
 
@@ -40,7 +40,9 @@ The window of the chats works without a connection to Pinbase. It has three part
 
 `build.ps1` embeds every file below `chat` except `*.test.mjs`, `chat/test` and `chat/PLAN.md`. The app extracts the core next to the other modules. The npm and ZIP archives do not contain the chats.
 
-`ChatPage.cs` shows the page only if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies. `build.ps1` does not do that yet, so the window shows a note, and a signed build stops with an error.
+`ChatPage.cs` shows the page if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies, which `-WebViewFolder` does. Without it the window only shows a note. Such a build is for trying out the rest: it needs `-Unsigned` and gets no `SHA256SUMS`. The same note appears on a PC without the WebView2 Runtime, which Windows 11 includes.
+
+The page has no network. Three switches of the browser see to that, because no rule of the page can stop WebRTC. WebView2 ignores `--force-webrtc-ip-handling-policy`, which Chrome knows, and needs `--webrtc-ip-handling-policy`.
 
 `ConnectDesktop` starts over with every new connection. `ChatHost` lives longer: `Leave` closes the window before the message loop ends, `Enter` opens it again in the next one, and the core keeps running in between. The core starts with the first line of the page. Ten minutes after the window was closed it ends, unless a chat still works or waits or the local AI is being downloaded. If it ends by itself, the page starts over and gets a new one. The third time within five minutes the page waits for the user, and a window that is opened again tries once more.
 
@@ -60,6 +62,8 @@ While drawings are open, the core watches their folder. Windows then refuses to 
 `window.txt` in the app's data folder holds the place of the window and the size of the page. `chats.used` appears next to it with the first chat, or when somebody chooses to go without a connection. Once it exists, a start by hand opens the chats and does not ask for a connection. After an update the installer starts the app with `--autostart`, like Windows does, and no window opens. A second start sets the event `Local\Pinbase.ConnectDesktop.Chats`, and the running app opens the window.
 
 `ChatTests.cs` covers all of this with a page and a core that stand in for the real ones. It runs on a desktop of its own that nobody sees and never reads the clipboard.
+
+`PageTests.cs` shows the real page in WebView2 with the real core, whose agents only pretend (`chat/test/serve.mjs`). It types, clicks and pastes with messages of Windows, lets hostile drawings try to get out, crashes the page and the browser, and checks that no process is left. It has a window station of its own, so the clipboard, mouse and keyboard of the user are out of reach. It cannot try what needs a real screen or keyboard: dragging the window, the snap menu, keys of a browser such as F5, and a screen reader. Check these by hand before a release.
 
 ## Project tools
 
@@ -157,6 +161,14 @@ An installed Node.js 22 or later in `Program Files` comes first. Only an adminis
 A chat can still run the included `node.exe` during an update. With the same Node.js version the file is not touched. With a new one, Windows moves the old file away, deletes it at the next restart and reports 3010. The setup starts the app then, because the new version is in place.
 
 The build takes `-NodeFolder` with the unpacked official ZIP for x64. `windows/node.json` pins the version and the SHA-256 of `node.exe` and `LICENSE`. Take the first one from the signed `SHASUMS256.txt` of the release (`win-x64/node.exe`), and compute the second one from the ZIP after checking the ZIP against the same file. The build stops if a value is empty or differs, or if `node.exe` is not signed by the OpenJS Foundation. `-Unsigned -TrialNodeExe <path> -TrialNodeSha256 <hash>` builds with any other `node.exe` for trying it out. That installer has no license text, gets no `SHA256SUMS` and must not be published.
+
+### Included WebView2 files
+
+The app needs three files from the package `Microsoft.Web.WebView2` next to its executable. The WebView2 Runtime itself belongs to Windows. `-WebViewFolder` takes the folder of the unpacked package from `https://www.nuget.org/packages/Microsoft.Web.WebView2`. `windows/webview2.json` pins the version, the SHA-256 of the package and of each file. The build stops if a file differs or a program is not signed by Microsoft.
+
+For a new version, check the package with `dotnet nuget verify` or compare its SHA-512 with the one nuget.org shows, then enter the new values. Its license asks for its text to go along, so the installer adds `LICENSE-WebView2.txt` and `NOTICE-WebView2.txt`.
+
+An update replaces these files together with the executable, after the app has ended. With the same version they are not touched.
 
 ### Large installers
 

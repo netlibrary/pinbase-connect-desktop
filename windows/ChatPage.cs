@@ -26,9 +26,17 @@ namespace Pinbase {
         // The page of the chats, or a note if this PC lacks what it needs.
         internal static IChatPage Create(ChatHost host,ChatFrame frame) {
 #if WEBVIEW
-            if(WebPage.Available()) return new WebPage(host,frame);
+            if(Available()) return new WebPage(host,frame);
 #endif
             return new MissingPage(host,frame);
+        }
+        // Whether Windows has what the page needs. Throws if a file of this program is missing.
+        internal static bool Available() {
+#if WEBVIEW
+            return WebPage.Available();
+#else
+            return false;
+#endif
         }
     }
 
@@ -47,12 +55,15 @@ namespace Pinbase {
                 if(m.Msg==0x84) m.Result=(IntPtr)(-1); // WM_NCHITTEST: nothing here, ask the window below
             }
         }
-        internal MissingPage(ChatHost host,ChatFrame owner) {
+        // there: Windows has it, but it does not start right now.
+        internal MissingPage(ChatHost host,ChatFrame owner,bool there=false) {
             frame=owner;
             text=new Label {AutoSize=true,Anchor=AnchorStyles.None,TextAlign=ContentAlignment.MiddleCenter,
-                Text=host.T("Für die Chats fehlt ein Teil von Windows.","The chats need a part of Windows that is missing.")};
+                Text=there ? host.T("Die Chats lassen sich gerade nicht öffnen.","The chats cannot be opened right now.") :
+                    host.T("Für die Chats fehlt ein Teil von Windows.","The chats need a part of Windows that is missing.")};
             load=ButtonOf(host.T("Bei Microsoft laden","Get it from Microsoft"),()=>host.Browse(Download));
-            again=ButtonOf(host.T("Erneut prüfen","Check again"),host.Reload);
+            load.Visible=!there;
+            again=ButtonOf(there ? host.T("Erneut versuchen","Try again") : host.T("Erneut prüfen","Check again"),host.Reload);
             body.RowStyles.Add(new RowStyle(SizeType.Percent,50));
             for(int i=0;i<3;i++) body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             body.RowStyles.Add(new RowStyle(SizeType.Percent,50));
@@ -90,7 +101,7 @@ namespace Pinbase {
         }
         public void Say(string line) {}
         public void Zoom(double factor) {}
-        public void Focus() { load.Focus(); }
+        public void Focus() { (load.Visible ? load : again).Focus(); }
         public void Close() {
             frame.Themed-=Style;
             frame.Page.Resize-=Resized;
@@ -237,7 +248,11 @@ namespace Pinbase {
         }
 
         public void Say(string text) { if(core!=null && !closed) core.PostWebMessageAsString(text); }
-        public void Zoom(double factor) { zoom=factor;if(core!=null) view.ZoomFactor=factor; }
+        public void Zoom(double factor) {
+            zoom=factor;
+            frame.Shrink(factor);
+            if(core!=null) view.ZoomFactor=factor;
+        }
         public void Focus() { view.Focus(); }
         public void Close() {
             closed=true;

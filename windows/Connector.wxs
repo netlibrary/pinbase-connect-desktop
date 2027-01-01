@@ -33,6 +33,16 @@
             <File Id="ChatLicenses" Name="LICENSES-Chats.txt" Source="chat\ui\vendor\licenses.txt"/>
             <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="Licenses" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
+          <?if $(var.WebView) = "yes" ?>
+          <Component Id="WebView" Guid="DD82311E-B2F4-425E-8461-B3C5FA91BE1C" Win64="yes">
+            <File Id="WebViewCore" Name="Microsoft.Web.WebView2.Core.dll" Source="dist\app\Microsoft.Web.WebView2.Core.dll"/>
+            <File Id="WebViewForms" Name="Microsoft.Web.WebView2.WinForms.dll" Source="dist\app\Microsoft.Web.WebView2.WinForms.dll"/>
+            <File Id="WebViewLoader" Name="WebView2Loader.dll" Source="dist\app\WebView2Loader.dll"/>
+            <File Id="WebViewLicense" Name="LICENSE-WebView2.txt" Source="dist\app\LICENSE-WebView2.txt"/>
+            <File Id="WebViewNotice" Name="NOTICE-WebView2.txt" Source="dist\app\NOTICE-WebView2.txt"/>
+            <RegistryValue Root="HKCU" Key="Software\Pinbase\Agent Connector" Name="WebView" Type="integer" Value="1" KeyPath="yes"/>
+          </Component>
+          <?endif?>
         </Directory>
         <?if $(var.Node) = "yes" ?>
         <!-- Hooks and project tools of the user name this path. It must stay the same in every release. -->
@@ -56,6 +66,7 @@
     <Feature Id="Application" Title="Pinbase Desktop" Level="1">
       <ComponentRef Id="Connector"/>
       <ComponentRef Id="Licenses"/>
+      <?if $(var.WebView) = "yes" ?><ComponentRef Id="WebView"/><?endif?>
       <?if $(var.Node) = "yes" ?><ComponentRef Id="Node"/><?endif?>
     </Feature>
     <!-- The app removes its own autostart and notification preferences only on uninstall. -->

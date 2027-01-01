@@ -31,7 +31,7 @@ namespace Pinbase {
 
     // The window of the chats, its core and how both live with the rest of the app. Runs on a desktop of its own that
     // nobody sees, with its own folder and registry. Arguments: the app and node.exe.
-    static class ChatTests {
+    static partial class ChatTests {
         const BindingFlags Any=BindingFlags.Instance|BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
         // Stands in for chat/main.mjs: notes what it hears and does what the page asks for.
         const string Core=@"
@@ -97,10 +97,10 @@ createInterface({ input: process.stdin }).on('line', line => {
             } catch(Exception e) { Console.Error.WriteLine(e);return 1; }
             finally { Directory.Delete(folder,true); }
         }
-        static int Hide(string[] args) {
+        static int Hide(string[] args,string station="") {
             string exe=Assembly.GetExecutingAssembly().Location,name="PinbaseChatTests"+Process.GetCurrentProcess().Id;
             if(CreateDesktop(name,IntPtr.Zero,IntPtr.Zero,0,0x10000000,IntPtr.Zero)==IntPtr.Zero) throw new Win32Exception();
-            var start=new Startup {Desktop=name,Flags=0x100,Input=GetStdHandle(-10),Output=GetStdHandle(-11),Error=GetStdHandle(-12)};
+            var start=new Startup {Desktop=station+name,Flags=0x100,Input=GetStdHandle(-10),Output=GetStdHandle(-11),Error=GetStdHandle(-12)};
             start.Size=Marshal.SizeOf(start);
             Started run;
             if(!CreateProcess(exe,"\""+exe+"\" \""+args[0]+"\" \""+args[1]+"\" run",IntPtr.Zero,IntPtr.Zero,true,0,IntPtr.Zero,null,ref start,out run)) throw new Win32Exception();

@@ -20,13 +20,17 @@ namespace Pinbase {
         }
         static readonly string App = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                                 "Pinbase Agent Connector","Pinbase Agent Connector.exe");
+        // What the app cannot do without
+        static readonly string[] Needed = {
 #if NODE
-        static readonly string Node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                 "Pinbase","Node","node.exe");
-        static bool Complete() { return File.Exists(Node); }
-#else
-        static bool Complete() { return true; }
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pinbase","Node","node.exe"),
 #endif
+#if WEBVIEW
+            Beside("Microsoft.Web.WebView2.Core.dll"),Beside("Microsoft.Web.WebView2.WinForms.dll"),Beside("WebView2Loader.dll"),
+#endif
+        };
+        static string Beside(string name) { return Path.Combine(Path.GetDirectoryName(App),name); }
+        static bool Complete() { return Array.TrueForAll(Needed,File.Exists); }
         [DllImport("msi.dll",CharSet=CharSet.Unicode)]
         static extern int MsiOpenPackageEx(string path,int options,out int product);
         [DllImport("msi.dll",CharSet=CharSet.Unicode)]

@@ -179,12 +179,15 @@ namespace Pinbase {
         protected override void SetBoundsCore(int x,int y,int width,int height,BoundsSpecified which) {
             if(!restoring) base.SetBoundsCore(x,y,width,height,which);
         }
+        // If the user makes the page smaller, its title bar shrinks as well. The buttons must not cover what comes below it.
+        double shrink=1;
+        internal void Shrink(double zoom) { shrink=Math.Min(1,zoom);Arrange(); }
         void Arrange() {
             Buttons.Zoomed=Native.IsZoomed(Handle);
             // The uppermost pixels resize the window.
             int w=ClientSize.Width,top=Buttons.Zoomed ? 0 : Scaled(4);
             Buttons.Cell=Scaled(46);
-            Buttons.SetBounds(w-3*Buttons.Cell,top,3*Buttons.Cell,Scaled(Bar)-top);
+            Buttons.SetBounds(w-3*Buttons.Cell,top,3*Buttons.Cell,(int)(Scaled(Bar)*shrink));
             Page.SetBounds(0,top,w,Math.Max(0,ClientSize.Height-top));
         }
         protected override void OnResize(EventArgs e) { base.OnResize(e);if(IsHandleCreated) Arrange(); }
