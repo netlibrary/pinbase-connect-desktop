@@ -14,7 +14,7 @@ import { join, normalize, parse } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { agentStates } from './agent-states.mjs'
-import { knowsClaude, runDevice, sameFolder, validate } from './device.mjs'
+import { desktopVersion, knowsClaude, runDevice, sameFolder, validate } from './device.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 function safeFolder(folder) {
@@ -270,7 +270,8 @@ async function main() {
   void alone.tend()
   const tending=setInterval(()=>{if(!desktop?.hooks)void alone.tend()},60000)
   let desktop,states,wake,request,stopping=false,clicked=false
-  const claude=claudeSetup(root,notify,()=>states?.ready('claude'))
+  const claude=claudeSetup(root,notify,()=>states?.ready('claude'),{version:desktopVersion})
+  void claude.update()
   const wait=ms=>stopping ? Promise.resolve() : new Promise(resolve=>{
     const timer=setTimeout(resolve,ms)
     wake=()=>{clearTimeout(timer); resolve()}

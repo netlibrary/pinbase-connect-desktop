@@ -177,6 +177,7 @@ namespace Pinbase {
                 bool launch=!byWindows;
                 try {
                     string node=Node(),folder=Unpack();
+                    WindowsNotifications.Register(Microsoft.Win32.Registry.CurrentUser,ProductIcon,Root);
                     chats=new ChatHost(T,ProductIcon,Root,folder,node,Application.ExecutablePath);
                     do {
                         using (var app = new ConnectDesktop(byWindows,node,folder)) {
@@ -521,6 +522,10 @@ namespace Pinbase {
             switch((string)m["type"]) {
                 case "claudeSetup":
                     if(agentsWindow!=null) agentsWindow.SetupState((string)m["state"],m.ContainsKey("folders") && (bool)m["folders"]);
+                    break;
+                case "claudeEdited":
+                    Info(T("Die Dateien von Pinbase für Claude Code wurden geändert und deshalb nicht aktualisiert. Im Menü unter Claude Code kannst du Pinbase neu einrichten.",
+                        "The Pinbase files for Claude Code were changed, so they were not updated. Set up Pinbase again under Claude Code in the menu."));
                     break;
                 case "claudeBrowser":
                     if(agentsWindow==null || !agentsWindow.AwaitingBrowser)break;

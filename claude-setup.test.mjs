@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { closeSync, linkSync, openSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { claudeSetup, install, inspect, remove } from './claude-setup.mjs'
+import { claudeSetup, install, inspect, refresh, remove } from './claude-setup.mjs'
 import { describe } from './hooks.mjs'
 import { memoryUrl, serverName } from './pinbase.mjs'
 
@@ -279,4 +282,137 @@ test('revocation errors are visible even when the local access was removed', asy
   assert.equal(result, 'revoke')
   assert.equal(await read(user), original)
   await assert.rejects(read(join(plan.dir, 'access.bin')), { code: 'ENOENT' })
+})
+
+const copies = ['mcp-bridge.mjs', 'pinbase.mjs', 'claude-access.mjs', 'pinbase-claude-link.mjs']
+const hash = text => createHash('sha256').update(text).digest('hex')
+const shipped = async () => Object.fromEntries(await Promise.all(copies.map(async name => [name, await read(new URL(name, import.meta.url))])))
+/** An installation whose copies are those of an earlier version. */
+const outdated = async t => {
+  const env = await start(t)
+  await env.enable(undefined, { version: '1.11.0' })
+  const { dir, manifest } = await inspect(env.options)
+  const old = Object.fromEntries(copies.map(name => [name, '// 1.11.0 ' + name + '\n']))
+  for (const name of copies) await writeFile(join(dir, name), old[name])
+  const note = await json(manifest.file)
+  assert.equal(note.version, '1.11.0')
+  note.files = Object.fromEntries(copies.map(name => [name, [hash(old[name])]]))
+  await save(manifest.file, note)
+  const now = async () => Object.fromEntries(await Promise.all(copies.map(async name => [name, await read(join(dir, name)).catch(() => null)])))
+  const profile = async () => [await read(env.user), await read(env.hooks), await read(join(dir, 'access.bin'))]
+  return { ...env, dir, file: manifest.file, note, old, now, profile }
+}
+
+test('a newer version replaces its own outdated copies and nothing else', async t => {
+  const { root, dir, file, note, now, profile, options, calls, disable, user } = await outdated(t)
+  const before = await profile(), asked = calls.length, entries = (await readdir(dir)).sort()
+  await writeFile(join(dir, 'mine.txt'), 'kept')
+  assert.equal(await refresh(root, '1.12.0'), 'updated')
+  assert.deepEqual(await now(), await shipped())
+  assert.deepEqual(await profile(), before)
+  assert.equal(calls.length, asked)
+  assert.deepEqual((await readdir(dir)).sort(), [...entries, 'mine.txt'].sort())
+  const { version, files, ...rest } = await json(file)
+  const { version: _, files: __, ...was } = note
+  assert.equal(version, '1.12.0')
+  assert.deepEqual(rest, was)
+  assert.ok((await inspect(options)).complete)
+  // Nothing to do, and an older version that is still around does not bring its copies back.
+  assert.equal(await refresh(root, '1.12.0'), undefined)
+  const settled = await read(file)
+  assert.equal(await refresh(root, '1.9.0'), undefined)
+  await writeFile(join(dir, copies[0]), '// from 1.12.0')
+  assert.equal(await refresh(root, '1.11.0'), undefined)
+  assert.equal(await read(join(dir, copies[0])), '// from 1.12.0')
+  assert.equal(await read(file), settled)
+  assert.equal(await disable(), 'removed')
+  assert.equal(await read(user), original)
+})
+
+test('an entry or hook that the user removed does not come back with an update', async t => {
+  const { root, user, hooks, now } = await outdated(t)
+  await writeFile(user, original)
+  await save(hooks, settings)
+  assert.equal(await refresh(root, '1.12.0'), 'updated')
+  assert.deepEqual(await now(), await shipped())
+  assert.equal(await read(user), original)
+  assert.deepEqual(await json(hooks), settings)
+})
+
+test('the copies of 1.11.0 are known although it did not note them down', async t => {
+  const { root, dir, file, note, now } = await outdated(t)
+  const released = name => execFileSync('git', ['show', 'v1.11.0:' + name], { cwd: import.meta.dirname, stdio: 'pipe' })
+  try { released(copies[0]) } catch { return t.skip('needs the tag v1.11.0') }
+  for (const name of copies) await writeFile(join(dir, name), released(name))
+  delete note.version
+  delete note.files
+  await save(file, note)
+  assert.equal(await refresh(root, '1.12.0'), 'updated')
+  assert.deepEqual(await now(), await shipped())
+})
+
+test('one copy that was changed by hand keeps all of them, and the hint comes once for each version', async t => {
+  const { root, home, dir, now, old, options, profile, deps, calls } = await outdated(t)
+  const before = await profile(), asked = calls.length
+  await writeFile(join(dir, 'pinbase.mjs'), '// my own')
+  const messages = []
+  const desk = version => {
+    const setup = claudeSetup(root, e => messages.push(e), () => true, { ...deps, version, profile: { home, env: {} } })
+    setup.pair({ anchor: options.anchor, places: [] })
+    return setup
+  }
+  await desk('1.12.0').update()
+  assert.deepEqual(messages.splice(0), [{ type: 'claudeEdited' }])
+  const again = desk('1.12.0')
+  await again.update()
+  assert.deepEqual(messages, [])
+  await again.handle('inspect')
+  assert.equal(messages.splice(0).at(-1).state, 'outdated')
+  await desk('1.13.0').update()
+  assert.deepEqual(messages.splice(0), [{ type: 'claudeEdited' }])
+  assert.deepEqual(await now(), { ...old, 'pinbase.mjs': '// my own' })
+  assert.deepEqual(await profile(), before)
+  assert.equal(calls.length, asked)
+  // Removing still works, and a new setup brings the current copies.
+  await again.handle('inspect')
+  await again.handle('remove')
+  assert.equal(messages.at(-1).state, 'removed')
+})
+
+test('missing copies and links are left alone, and a file that is new in this version is added', async t => {
+  const { root, dir, file, note, now, old } = await outdated(t)
+  await rm(join(dir, 'claude-access.mjs'))
+  assert.equal(await refresh(root, '1.12.0'), 'edited')
+  assert.deepEqual(await now(), { ...old, 'claude-access.mjs': null })
+  const elsewhere = join(root, 'elsewhere.mjs')
+  await writeFile(elsewhere, old['claude-access.mjs'])
+  linkSync(elsewhere, join(dir, 'claude-access.mjs'))
+  assert.equal(await refresh(root, '1.13.0'), 'edited')
+  assert.deepEqual(await now(), old)
+  await rm(join(dir, 'claude-access.mjs'))
+  // The earlier version did not have this file yet.
+  note.files['claude-access.mjs'] = []
+  await save(file, note)
+  assert.equal(await refresh(root, '1.12.0'), 'updated')
+  assert.deepEqual(await now(), await shipped())
+})
+
+test('without a setup there is nothing to update', async t => {
+  const { root, user, hooks } = await start(t)
+  assert.equal(await refresh(root, '1.12.0'), undefined)
+  assert.deepEqual(await readdir(root), [])
+  assert.equal(await read(user), original)
+  assert.deepEqual(await json(hooks), settings)
+})
+
+test('a copy in use leaves the old ones together, and the next start goes on', { skip: process.platform !== 'win32' }, async t => {
+  const { root, dir, now, old } = await outdated(t)
+  const open = openSync(join(dir, 'pinbase-claude-link.mjs'), 'r')
+  await assert.rejects(refresh(root, '1.12.0'), e => ['EPERM', 'EACCES', 'EBUSY'].includes(e.code))
+  closeSync(open)
+  assert.deepEqual(await now(), old)
+  // The same after a crash in between, even if the next start is already the version after that.
+  await writeFile(join(dir, 'mcp-bridge.mjs'), (await shipped())['mcp-bridge.mjs'])
+  assert.equal(await refresh(root, '1.13.0'), 'updated')
+  assert.deepEqual(await now(), await shipped())
 })

@@ -161,7 +161,7 @@ namespace Pinbase {
             Render();
         }
         void Back() {
-            if(setup=="waiting" || setup=="checking" || setup=="preview" || setup=="managed" || setup=="incomplete")configure("cancel");
+            if(setup=="waiting" || setup=="checking" || setup=="preview" || setup=="managed" || setup=="incomplete" || setup=="outdated")configure("cancel");
             setup=null;Render();
         }
         string Reason() {
@@ -190,9 +190,11 @@ namespace Pinbase {
                 FolderHint();
                 buttons.Children.Add(Ui.ButtonOf(T("Abbrechen","Cancel"),false,Dock.Left,Back));
                 buttons.Children.Add(Ui.ButtonOf(T("Im Browser freigeben","Approve in browser"),true,Dock.Right,()=>BeginSetup("install"),true));
-            } else if(setup=="managed" || setup=="incomplete") {
+            } else if(setup=="managed" || setup=="incomplete" || setup=="outdated") {
                 bool ok=setup=="managed";
                 Head(ok?Ui.Done:Ui.Warning,app,ok?T("Pinbase ist eingerichtet","Pinbase is set up"):T("Einrichtung prüfen","Check setup"));
+                if(setup=="outdated")Add(T("Die Dateien von Pinbase für Claude Code wurden geändert. Desktop aktualisiert sie deshalb nicht. Entferne den Zugang und richte ihn neu ein.",
+                    "The Pinbase files for Claude Code were changed, so Desktop does not update them. Remove the access and set it up again."),18,14);
                 FolderHint();
                 Add(T("Beim Entfernen widerruft Desktop diesen Zugang und entfernt nur die eigenen, unveränderten Einträge. Deine Chats bleiben erhalten.",
                     "Removing revokes this access and removes only unchanged Desktop entries. Your chats stay available."),14);
@@ -277,9 +279,9 @@ namespace Pinbase {
             first=false;
             foreach(bool allowed in new[]{false,true}) {
                 setup="checking";
-                foreach(string state in new[]{"checking","preview","waiting","installed","managed","incomplete","saving","removed","changed","denied","conflict","revoke"}) {
+                foreach(string state in new[]{"checking","preview","waiting","installed","managed","incomplete","outdated","saving","removed","changed","denied","conflict","revoke"}) {
                     SetupState(state,allowed);
-                    bool choice=state=="preview" || state=="managed" || state=="incomplete" || (state=="installed" && !allowed);
+                    bool choice=state=="preview" || state=="managed" || state=="incomplete" || state=="outdated" || (state=="installed" && !allowed);
                     if(buttons.Children.Count!=(choice?2:state=="saving"?0:1))return false;
                 }
             }

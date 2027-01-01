@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
@@ -11,6 +11,13 @@ import { checkProject, connection } from './pinbase-claude-link.mjs'
 
 const events = ['SessionStart', 'UserPromptSubmit', 'PostToolUse']
 const modules = ['pinbase-claude-link.mjs', 'claude-access.mjs', 'pinbase.mjs', 'mcp-bridge.mjs']
+/** Digests of the copies made by 1.11.0. Its setup did not note them down. */
+const released = {
+  'pinbase-claude-link.mjs': '2d4a1909dca5666ddf719463f24e9b1087afb4e9bdda1bdb93a72804c79fdc4a',
+  'claude-access.mjs': '2141ef0d84ae8d674f696ebcb61a968b4aa9a3acfe29ba21f5f5cc9a48eb5b34',
+  'pinbase.mjs': '9a07bd6b73845629ebc7fd9fc0f35f5bff555a33a65a81a22aaa34c9607dac0b',
+  'mcp-bridge.mjs': 'aac213ba4b4fb135376e227890faaeb9ceff9547f22327ab78406792dc97abbe'
+}
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -129,6 +136,46 @@ async function writeChanges(changes, signal) {
   }
 }
 
+const shipped = name => readFile(new URL('./' + name, import.meta.url), 'utf8')
+const later = (a, b) => typeof a === 'string' && a.localeCompare(b, 'en', { numeric: true }) > 0
+
+/**
+ * Brings the copies of an earlier version up to date, all of them or none. 'edited' means that one of them is not
+ * as Pinbase Desktop left it, 'known' that the user has already been told so. Settings of Claude Code are not touched.
+ */
+export async function refresh(root, version) {
+  const base = join(root, 'claude-code')
+  const manifest = await readJsonTarget(join(base, 'setup.json'))
+  if (!manifest.bytes) return
+  const info = parse(manifest.text)
+  const dir = join(base, info.id)
+  if (!uuid(info.id)) throw Error('damaged')
+  if (later(info.version, version)) return
+  await location(base)
+  await location(dir)
+  const files = {}, changes = []
+  // A file follows those it imports.
+  for (const name of modules.toReversed()) {
+    const text = await shipped(name), next = digest(text)
+    const target = await readJsonTarget(join(dir, name)).catch(e => { if (e.message !== 'damaged') throw e })
+    const now = target?.bytes && digest(target.bytes)
+    const own = [info.files?.[name] ?? released[name] ?? []].flat()
+    if (!target || (now ? now !== next && !own.includes(now) : own.length)) {
+      if (info.hinted === version) return 'known'
+      await commit(manifest, JSON.stringify({ ...info, hinted: version }))
+      return 'edited'
+    }
+    files[name] = now && now !== next ? [now, next] : [next]
+    if (now !== next) changes.push([target, text])
+  }
+  // Noted first: wherever this ends, the next start knows both states as its own.
+  const note = JSON.stringify({ ...info, version, files })
+  if (note !== manifest.text) await commit(manifest, note)
+  if (!changes.length) return
+  await writeChanges(changes)
+  return 'updated'
+}
+
 async function tidy(dir) {
   // The program files are private copies in a directory created only for this installation.
   for (const name of modules) await unlink(join(dir, name)).catch(missing)
@@ -176,7 +223,8 @@ export async function install(options, revision, open, signal, deps = {}) {
     made = true
     for (const file of modules)
       await copyFile(new URL('./' + file, import.meta.url), join(plan.dir, file), constants.COPYFILE_EXCL)
-    await commit(plan.manifest, JSON.stringify(plan.info))
+    const files = Object.fromEntries(await Promise.all(modules.map(async name => [name, [digest(await shipped(name))]])))
+    await commit(plan.manifest, JSON.stringify({ ...plan.info, version: deps.version, files }))
     registered = true
     await vault.install({ ...plan.info, grant })
     saved = true
@@ -212,8 +260,11 @@ const reasons = new Set(['missing', 'damaged', 'changed', 'conflict', 'disabled'
   'denied', 'cancelled', 'expired', 'partial', 'network', 'login', 'project', 'revoke'])
 
 // Only the local dialog can accept its last review. The device channel has no install action.
+// deps.version is the version of Pinbase Desktop.
 export function claudeSetup(root, notify, ready, deps = {}) {
   let config, review, pending, reopen = false
+  let updating
+  const copies = () => refresh(root, deps.version).catch(() => {})
   const show = (state, extra = {}) => notify({ type: 'claudeSetup', state, ...extra })
   const cancel = () => { review = undefined; reopen = false; pending?.abort() }
   const current = () => ({ root, anchor: config?.anchor, ...deps.profile, projects: [...new Set(
@@ -221,6 +272,11 @@ export function claudeSetup(root, notify, ready, deps = {}) {
   const setup = {
     pair(value) { cancel(); config = value },
     cancel,
+    /** Runs once at the start of the app, see refresh. */
+    async update() {
+      updating = copies()
+      if (await updating === 'edited') notify({ type: 'claudeEdited' })
+    },
     async handle(step) {
       if (step === 'cancel') return cancel()
       if (pending) {
@@ -234,11 +290,14 @@ export function claudeSetup(root, notify, ready, deps = {}) {
       try {
         const options = current()
         if (step === 'inspect') {
+          // A copy may have been in use at the start.
+          await updating
+          const edited = await copies()
           const plan = await inspect(options)
           if (signal.aborted) return
           if (!plan.installed && !ready()) return show('missing')
           review = { revision: plan.revision, remove: plan.installed, projects: options.projects }
-          return show(plan.installed ? (plan.complete ? 'managed' : 'incomplete') : 'preview',
+          return show(plan.installed ? (!plan.complete ? 'incomplete' : ['edited', 'known'].includes(edited) ? 'outdated' : 'managed') : 'preview',
             { folders: options.projects.length > 0 })
         }
         if (!offered || step !== (offered.remove ? 'remove' : 'install') ||
