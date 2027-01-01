@@ -50,7 +50,7 @@ function fake(folder, options) {
 test('der Aufruf der Windows-App steht für beide Rechte genau fest', () => {
   const place = {access:'C:\\Pin base\\a.bin', grant:randomUUID()}
   const rules = {deny:['Read(./geheim)'], ask:['Bash(git push *)']}
-  const servers = JSON.stringify({mcpServers:{'pinbase-memory':{type:'http', url:'https://api.pinbase.app/mcp/desktop',
+  const servers = JSON.stringify({mcpServers:{'pinbase-agents':{type:'http', url:'https://api.pinbase.app/mcp/desktop',
     headersHelper:[process.execPath, helper, place.access, place.grant].map(p => `"${p.replaceAll('\\', '/')}"`).join(' ')}}})
   assert.deepEqual(desktopArguments({...place, mode:'read'}, rules), ['--setting-sources', 'user', '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--tools', 'Read,Glob,Grep,Edit,Write,NotebookEdit', '--mcp-config', servers, '--settings',
@@ -58,7 +58,7 @@ test('der Aufruf der Windows-App steht für beide Rechte genau fest', () => {
   assert.deepEqual(desktopArguments({...place, mode:'edit'}, rules), ['--setting-sources', 'user', '--permission-mode', 'acceptEdits',
     '--mcp-config', servers, '--settings',
     JSON.stringify({permissions:{ask:['Bash(git push *)'], deny:['Read(./geheim)', 'CronCreate', 'Edit(**/.codex/**)', 'Write(**/.codex/**)',
-      'Bash(*.codex*)', 'PowerShell(*.codex*)']}, deniedMcpServers:[{serverUrl:'https://api.pinbase.app/mcp'}, {serverName:'pinbase-agents'}, {serverName:'pinbase'}]})])
+      'Bash(*.codex*)', 'PowerShell(*.codex*)']}, deniedMcpServers:[{serverUrl:'https://api.pinbase.app/mcp'}, {serverName:'pinbase-memory'}, {serverName:'pinbase'}]})])
   // Ohne bekanntes Recht startet nichts.
   for (const mode of [undefined, null, 'write', '']) assert.throws(() => desktopArguments({...place, mode}, rules), /approval/)
   assert.deepEqual(terminalArguments(none), ['--setting-sources', 'user', '--permission-mode', 'default'])
@@ -105,12 +105,12 @@ test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur be
   const first = task()
   await client.dispatch(first)
   const {args, env, prompt} = starts[0]
-  assert.equal(args[args.indexOf('--allowedTools') + 1], ['session_start', 'memory_session_start', 'task', 'memory_task'].map(name => 'mcp__pinbase-memory__' + name).join(','))
+  assert.equal(args[args.indexOf('--allowedTools') + 1], ['session_start', 'memory_session_start', 'task', 'memory_task'].map(name => 'mcp__pinbase-agents__' + name).join(','))
   assert.ok(Object.entries(claudeEnv).every(([name, value]) => value === '1' && env[name] === value))
   assert.equal(env.PATH ?? env.Path, process.env.PATH)
   assert.equal(env.PINBASE_DESKTOP_TASK, '1')
   assert.match(prompt, /read AGENTS\.md in the project folder if it exists/)
-  assert.match(prompt, /only the MCP server pinbase-memory \(tools mcp__pinbase-memory__memory_session_start and mcp__pinbase-memory__memory_task\)/)
+  assert.match(prompt, /only the MCP server pinbase-agents \(tools mcp__pinbase-agents__memory_session_start and mcp__pinbase-agents__memory_task\)/)
   assert.match(prompt, /Commands cannot run here/)
   assert.equal(await end(['Read', 'Edit']), 'READ_ONLY')
   mode = 'edit'
@@ -141,7 +141,7 @@ test('der Auftrag nennt die Werkzeuge, wie dieser Server sie nennt, und gibt alt
     const {prompt, args} = starts.at(-1)
     assert.deepEqual(spoken(prompt), expected)
     assert.doesNotMatch(prompt, /does not offer/)
-    assert.equal(args[args.indexOf('--allowedTools') + 1], pinbaseTools(['pinbase-memory']).join(','))
+    assert.equal(args[args.indexOf('--allowedTools') + 1], pinbaseTools(['pinbase-agents']).join(','))
     await end()
   }
   // Ist die Frage gescheitert, startet der Auftrag trotzdem und nennt beides.

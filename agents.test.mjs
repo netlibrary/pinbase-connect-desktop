@@ -350,7 +350,7 @@ const fakeCodex = dir => `
   const dir = ${JSON.stringify(dir)}
   const answers = {
     initialize:{}, 'config/read':{config:{}}, 'account/read':{account:{}}, 'command/exec':{exitCode:0, stdout:process.cwd()},
-    'mcpServerStatus/list':{data:[{name:'pinbase-memory', tools:{memory_task:{}, memory_session_start:{}}}]},
+    'mcpServerStatus/list':{data:[{name:'pinbase-agents', tools:{memory_task:{}, memory_session_start:{}}}]},
     'thread/start':{thread:{id:'${randomUUID()}', status:{type:'idle'}}}, 'turn/start':{turn:{id:'turn', status:'inProgress'}}
   }
   createInterface({input:process.stdin}).on('line', line => {

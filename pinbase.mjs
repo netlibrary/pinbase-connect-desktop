@@ -12,9 +12,11 @@ export const computerUrl = memoryUrl + '/computer'
 export const channelUrl = api.replace(/^http/, 'ws') + '/graphql/agents'
 
 /** Name of the Pinbase server wherever Pinbase Desktop adds it itself */
-export const serverName = 'pinbase-memory'
+export const serverName = 'pinbase-agents'
+/** What Pinbase Desktop called it up to 1.12.0 */
+export const formerName = 'pinbase-memory'
 /** Names under which the guides of Pinbase add it, in lower case */
-export const serverNames = [serverName, 'pinbase-agents', 'pinbase']
+export const serverNames = [serverName, formerName, 'pinbase']
 /** Files of Pinbase that hooks of the user start */
 export const hookFile = /pinbase-(?:(?:memory|agents)-(?:hook|start|handover)|claude-link)\.mjs/i
 

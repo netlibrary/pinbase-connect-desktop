@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } fr
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
-import { hookFile, memoryUrl, serverName, serverNames } from './pinbase.mjs'
+import { formerName, hookFile, memoryUrl, serverName, serverNames } from './pinbase.mjs'
 import { commit, edit, groupsOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
 import { grantStore, revoke, signIn } from './claude-access.mjs'
 import { checkProject, connection } from './pinbase-claude-link.mjs'
@@ -42,18 +42,32 @@ function serverPlan(text, desired, remove) {
   if (!object(servers)) throw Error('damaged')
   const root = scan(text)
   const section = member(root, 'mcpServers')
-  const found = section && member(section, serverName)
   if (!remove) {
     if (usesPinbase(servers) || Object.values(data.projects ?? {}).some(project => usesPinbase(project?.mcpServers)))
       throw Error('conflict')
     return section ? insert(text, section, serverName, desired) : insert(text, root, 'mcpServers', { [serverName]: desired })
   }
-  if (!found || !same(servers[serverName], desired)) return text
-  const i = section.items.findIndex(p => p.key === serverName)
+  const name = [serverName, formerName].find(key => section && member(section, key) && same(servers[key], desired))
+  if (!name) return text
+  const i = section.items.findIndex(p => p.key === name)
   const { start, end } = section.items[i]
   const left = section.items[i - 1], right = section.items[i + 1]
   const next = text.slice(0, left?.end ?? start) + text.slice(!left && right ? right.start : end)
-  delete servers[serverName]
+  delete servers[name]
+  if (!same(parse(next), data)) throw Error('changed')
+  return next
+}
+
+/** Gives the entry of an earlier version its present name. Any other entry stays, also one that has this name already. */
+function renamed(text, desired) {
+  const data = parse(text), servers = data.mcpServers
+  if (!object(servers) || Object.hasOwn(servers, serverName) || !same(servers[formerName], desired)) return text
+  const section = member(scan(text), 'mcpServers')
+  member(section, formerName)
+  const { start, value } = section.items.find(p => p.key === formerName)
+  const next = text.slice(0, start) + text.slice(start, value.start).replace(/^"(?:[^"\\]|\\.)*"/, JSON.stringify(serverName)) + text.slice(value.start)
+  servers[serverName] = servers[formerName]
+  delete servers[formerName]
   if (!same(parse(next), data)) throw Error('changed')
   return next
 }
@@ -81,6 +95,14 @@ function hooksPlan(target, cmd, remove) {
   return { text, found }
 }
 
+function profileOf({ home = homedir(), env = process.env } = {}) {
+  const settingsDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
+  const user = join(env.CLAUDE_CONFIG_DIR || home, '.claude.json')
+  return { settingsDir, user, profile: digest(JSON.stringify([user, settingsDir])) }
+}
+
+const serverOf = (info, dir) => ({ type: 'stdio', ...command(info, dir, '--stdio') })
+
 async function location(path) {
   if (!isAbsolute(path) || relative(path, await realpath(path))) throw Error('damaged')
 }
@@ -88,14 +110,12 @@ async function location(path) {
 export async function inspect({ root, home = homedir(), env = process.env, node = process.execPath, anchor }) {
   const base = join(root, 'claude-code')
   const file = join(base, 'setup.json')
-  const settingsDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
-  const user = join(env.CLAUDE_CONFIG_DIR || home, '.claude.json')
+  const { settingsDir, user, profile } = profileOf({ home, env })
   await location(root)
   await location(settingsDir)
   await location(base).catch(missing)
   const manifest = await readJsonTarget(file)
   const installed = !!manifest.bytes
-  const profile = digest(JSON.stringify([user, settingsDir]))
   const info = installed ? parse(manifest.text) : { id: randomUUID(), anchor, node, profile }
   if (!uuid(info.id) || !uuid(info.anchor) || !isAbsolute(info.node) || info.profile !== profile ||
       /\$\{|\p{Cc}/u.test(info.node + base)) throw Error('profile')
@@ -103,8 +123,7 @@ export async function inspect({ root, home = homedir(), env = process.env, node 
   if (installed) await location(dir).catch(missing)
   const hooks = await readTarget('claude', env, home)
   const mcp = await readJsonTarget(user)
-  const server = { type: 'stdio', ...command(info, dir, '--stdio') }
-  const nextUser = serverPlan(mcp.text, server, installed)
+  const nextUser = serverPlan(mcp.text, serverOf(info, dir), installed)
   const nextHooks = hooksPlan(hooks, command(info, dir, '--hook'), installed)
   const revision = digest(JSON.stringify([manifest.text, hooks.text, mcp.text, profile, anchor, node]))
   const complete = installed && nextUser !== mcp.text && nextHooks.found === events.length &&
@@ -141,9 +160,10 @@ const later = (a, b) => typeof a === 'string' && a.localeCompare(b, 'en', { nume
 
 /**
  * Brings the copies of an earlier version up to date, all of them or none. 'edited' means that one of them is not
- * as Pinbase Desktop left it, 'known' that the user has already been told so. Settings of Claude Code are not touched.
+ * as Pinbase Desktop left it, 'known' that the user has already been told so. In the settings of Claude Code only the
+ * name of our own server changes.
  */
-export async function refresh(root, version) {
+export async function refresh(root, version, where) {
   const base = join(root, 'claude-code')
   const manifest = await readJsonTarget(join(base, 'setup.json'))
   if (!manifest.bytes) return
@@ -171,6 +191,13 @@ export async function refresh(root, version) {
   // Noted first: wherever this ends, the next start knows both states as its own.
   const note = JSON.stringify({ ...info, version, files })
   if (note !== manifest.text) await commit(manifest, note)
+  // The copies name the server to the agent, so its entry changes first.
+  const { user, profile } = profileOf(where)
+  if (info.profile === profile) {
+    const target = await readJsonTarget(user)
+    const text = renamed(target.text, serverOf(info, dir))
+    if (text !== target.text) changes.unshift([target, text])
+  }
   if (!changes.length) return
   await writeChanges(changes)
   return 'updated'
@@ -264,7 +291,7 @@ const reasons = new Set(['missing', 'damaged', 'changed', 'conflict', 'disabled'
 export function claudeSetup(root, notify, ready, deps = {}) {
   let config, review, pending, reopen = false
   let updating
-  const copies = () => refresh(root, deps.version).catch(() => {})
+  const copies = () => refresh(root, deps.version, deps.profile).catch(() => {})
   const show = (state, extra = {}) => notify({ type: 'claudeSetup', state, ...extra })
   const cancel = () => { review = undefined; reopen = false; pending?.abort() }
   const current = () => ({ root, anchor: config?.anchor, ...deps.profile, projects: [...new Set(

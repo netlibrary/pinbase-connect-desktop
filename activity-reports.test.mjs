@@ -86,7 +86,7 @@ const codexProgram = events => `${play}
   require('node:readline').createInterface({input:process.stdin}).on('line', line => {
     const {id, method} = JSON.parse(line)
     if (method === 'initialize') say({id, result:{}})
-    if (method === 'mcpServerStatus/list') say({id, result:{data:[{name:'pinbase-memory', tools:{session_start:{}, task:{}}}]}})
+    if (method === 'mcpServerStatus/list') say({id, result:{data:[{name:'pinbase-agents', tools:{session_start:{}, task:{}}}]}})
     if (method === 'account/read') say({id, result:{account:{}}})
     if (method === 'thread/start') say({id, result:{thread:{id:'thread', status:{type:'idle'}}}})
     if (method === 'turn/interrupt') say({method:'turn/completed', params:{turn:{id:'turn', status:'interrupted'}}})

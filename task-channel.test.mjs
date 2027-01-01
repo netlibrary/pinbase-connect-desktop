@@ -79,7 +79,7 @@ test('Codex uses thread/resume on a new app-server and verifies the returned thr
       "require('node:readline').createInterface({input:process.stdin}).on('line',line=>{",
       "const {id,method,params}=JSON.parse(line)",
       "if(method==='initialize')send({id,result:{}})",
-      "if(method==='mcpServerStatus/list')send({id,result:{data:[{name:'pinbase-memory',tools:{task:{},session_start:{}}}]}})",
+      "if(method==='mcpServerStatus/list')send({id,result:{data:[{name:'pinbase-agents',tools:{task:{},session_start:{}}}]}})",
       "if(method.startsWith('thread/')){",
       "if(method!=='"+method+"' || (method==='thread/resume' && params.threadId!=='"+thread+"') || params.cwd!==process.cwd())return send({id,error:true})",
       "send({id,result:{thread:{id:'"+(invalid?randomUUID():thread)+"',cwd:process.cwd(),status:{type:'idle'}}}})}",
@@ -152,7 +152,7 @@ test('Codex polls still check sign-in and discard a known inventory on logout',a
       if(method==='initialize')send({})
       if(method==='account/read')send({requiresOpenaiAuth:true,account:++auth===3?null:{}})
       if(method==='mcpServerStatus/list')send({data:++queries===1?[
-        {name:'pinbase-memory',tools:{memory_task:{},memory_session_start:{}}}
+        {name:'pinbase-agents',tools:{memory_task:{},memory_session_start:{}}}
       ]:[]})
     })`
   const client=await connectCodex(place.folder,process.execPath,['-e',mock],projectId)

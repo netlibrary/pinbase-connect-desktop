@@ -203,8 +203,8 @@ test('Codex readiness requires both Memory tools and never embeds a credential i
   const mock=async(folder,cmd,args)=>{
     assert.equal(cmd,'codex')
     assert.equal(folder,a.folder)
-    assert.ok(args.every(arg=>['-c','app-server','--listen','stdio://','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"'].includes(arg) ||
-      /^mcp_servers\.pinbase-memory\.bearer_token_env_var="PINBASE_MEMORY_KEY(_CODEX)?"$/.test(arg)))
+    assert.ok(args.every(arg=>['-c','app-server','--listen','stdio://','mcp_servers.pinbase-agents.url="https://api.pinbase.app/mcp"'].includes(arg) ||
+      /^mcp_servers\.pinbase-agents\.bearer_token_env_var="PINBASE_MEMORY_KEY(_CODEX)?"$/.test(arg)))
     return {checkWorkspace:async()=>{},memoryReady:async()=>{throw Error('missing')},close:()=>{closed=true}}
   }
   await assert.rejects(readyCodex(a.folder,mock),/missing/)
@@ -366,13 +366,13 @@ test('mit Variable bleiben die Argumente gleich und der eigene Zugang ungenutzt'
   variable(t)
   const {starts, connect} = codex(() => ({otherMemory:() => assert.fail('nicht gefragt')}))
   await readyCodex(a.folder, connect, 'win32', a.projectId, key)
-  assert.deepEqual(starts.map(s => [s.args, s.env]), [[['-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
-    '-c','mcp_servers.pinbase-memory.bearer_token_env_var="PINBASE_MEMORY_KEY_CODEX"','app-server','--listen','stdio://'], undefined]])
+  assert.deepEqual(starts.map(s => [s.args, s.env]), [[['-c','mcp_servers.pinbase-agents.url="https://api.pinbase.app/mcp"',
+    '-c','mcp_servers.pinbase-agents.bearer_token_env_var="PINBASE_MEMORY_KEY_CODEX"','app-server','--listen','stdio://'], undefined]])
   // Die neue Anleitung nennt einen anderen Namen. Stehen beide da, gilt er.
   process.env.PINBASE_AGENTS_KEY_CODEX = 'pbm_' + 'n'.repeat(43)
   t.after(() => { delete process.env.PINBASE_AGENTS_KEY_CODEX })
   await readyCodex(a.folder, connect, 'win32', a.projectId, key)
-  assert.ok(starts[1].args.includes('mcp_servers.pinbase-memory.bearer_token_env_var="PINBASE_AGENTS_KEY_CODEX"'))
+  assert.ok(starts[1].args.includes('mcp_servers.pinbase-agents.bearer_token_env_var="PINBASE_AGENTS_KEY_CODEX"'))
   const bodies = []
   const desktop = windowsApp({access:{read:() => assert.fail('nicht gelesen')}})
   await receiver(config, async()=>({busy:false,close(){}}), async (url,options) => {
@@ -393,8 +393,8 @@ test('der eigene Zugang geht nur an den Prozess, unter immer neuem Namen und in 
     assert.equal(more.length, 0)
     assert.equal(value, key)
     assert.match(name, /^PINBASE_ACCESS_[a-f0-9]{16}$/)
-    assert.deepEqual(args, ['-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
-      '-c','mcp_servers.pinbase-memory.bearer_token_env_var="'+name+'"','-c','mcp_servers.pinbase-memory.enabled=true',
+    assert.deepEqual(args, ['-c','mcp_servers.pinbase-agents.url="https://api.pinbase.app/mcp"',
+      '-c','mcp_servers.pinbase-agents.bearer_token_env_var="'+name+'"','-c','mcp_servers.pinbase-agents.enabled=true',
       '-c','shell_environment_policy.set.'+name+'=""','app-server','--listen','stdio://'])
     assert.equal(process.env[name], undefined)
     return name
@@ -406,7 +406,7 @@ test('der eigene Zugang geht nur an den Prozess, unter immer neuem Namen und in 
 
 const off = ['-c','mcp_servers.Pinbase.enabled=false','-c','mcp_servers.zwei_2.enabled=false']
 const mxc = ['-c','windows.sandbox=mxc']
-const flags = ({args}) => args.slice(0, args.indexOf('mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"') - 1)
+const flags = ({args}) => args.slice(0, args.indexOf('mcp_servers.pinbase-agents.url="https://api.pinbase.app/mcp"') - 1)
 const noIdentity = args => ({checkWorkspace:async()=>{ if (!args.includes('windows.sandbox=mxc')) throw Error('windows-identity') }})
 
 test('ein zweiter Pinbase-Server ist für diesen Prozess aus, zusammen mit der Windows-Isolation', async () => {

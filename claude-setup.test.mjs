@@ -9,7 +9,7 @@ import { closeSync, linkSync, openSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { claudeSetup, install, inspect, refresh, remove } from './claude-setup.mjs'
 import { describe } from './hooks.mjs'
-import { memoryUrl, serverName } from './pinbase.mjs'
+import { formerName, memoryUrl, serverName } from './pinbase.mjs'
 
 const original = '{"color": "a", "mcpServers": {"other": {"command":"kept"}}, "projects": {}}\r\n'
 const settings = { permissions: { deny: ['Read(work)'] }, hooks: { SessionStart: [
@@ -325,6 +325,34 @@ test('a newer version replaces its own outdated copies and nothing else', async 
   assert.equal(await refresh(root, '1.11.0'), undefined)
   assert.equal(await read(join(dir, copies[0])), '// from 1.12.0')
   assert.equal(await read(file), settled)
+  assert.equal(await disable(), 'removed')
+  assert.equal(await read(user), original)
+})
+
+test('an update gives the entry of an earlier version its present name and leaves everything else as it is', async t => {
+  const { root, home, user, hooks, options, disable } = await outdated(t)
+  const where = { home, env: {} }
+  const now = await read(user), before = now.replace('"' + serverName + '"', '"' + formerName + '"'), other = await read(hooks)
+  assert.notEqual(before, now)
+  // An earlier setup is still complete and can be removed.
+  await writeFile(user, before)
+  assert.ok((await inspect(options)).complete)
+  // Another profile, an entry the user changed and a second entry with the present name stay.
+  assert.equal(await refresh(root, '1.13.0', { home, env: { CLAUDE_CONFIG_DIR: join(home, '.claude') } }), 'updated')
+  assert.equal(await read(user), before)
+  for (const change of [s => { s[formerName].env = { A: '1' } }, s => { s[serverName] = { command: 'mine' } }]) {
+    const data = JSON.parse(before)
+    change(data.mcpServers)
+    await save(user, data)
+    assert.equal(await refresh(root, '1.13.0', where), undefined)
+    assert.deepEqual(await json(user), data)
+  }
+  await writeFile(user, before)
+  assert.equal(await refresh(root, '1.13.0', where), 'updated')
+  assert.equal(await read(user), now)
+  assert.equal(await read(hooks), other)
+  assert.equal(await refresh(root, '1.13.0', where), undefined)
+  await writeFile(user, before)
   assert.equal(await disable(), 'removed')
   assert.equal(await read(user), original)
 })

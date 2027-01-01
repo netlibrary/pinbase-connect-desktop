@@ -33,7 +33,7 @@ const fakeAgent = runs => `
     const thread = crypto.randomUUID()
     const answers = {
       initialize:{}, 'config/read':{config:{}}, 'account/read':{account:{}}, 'command/exec':{exitCode:0, stdout:process.cwd()},
-      'mcpServerStatus/list':{data:[{name:'pinbase-memory', tools:{task:{}, session_start:{}}}]},
+      'mcpServerStatus/list':{data:[{name:'pinbase-agents', tools:{task:{}, session_start:{}}}]},
       'thread/start':{thread:{id:thread, status:{type:'idle'}}}
     }
     createInterface({input:process.stdin}).on('line', line => {
@@ -213,7 +213,7 @@ test('beide Agenten arbeiten an einem PC: in zwei Ordnern gleichzeitig, im selbe
   const [codexA] = await io.started(a, 'codex'), [claudeB] = await io.started(b, 'claude')
   assert.ok(alive(codexA) && alive(claudeB))
   assert.ok(claudeB.args.includes('acceptEdits'))
-  assert.match(claudeB.prompt, /call task action claim .*[^]*mcp__pinbase-memory__session_start and mcp__pinbase-memory__task\)/)
+  assert.match(claudeB.prompt, /call task action claim .*[^]*mcp__pinbase-agents__session_start and mcp__pinbase-agents__task\)/)
   assert.doesNotMatch(claudeB.prompt, /memory_task/)
   assert.match(claudeB.args[claudeB.args.indexOf('--mcp-config') + 1], new RegExp(a.id + '\\.bin.*' + b.claude))
 

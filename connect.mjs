@@ -240,7 +240,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
   async function withoutPinbase() {
     if (!names || names.length || !await entry(cwd)) return false
     if (!told) console.error('Claude Code · Pinbase is set up for this project only. Tasks need it for all projects:\n' +
-      '  claude mcp add --transport http --scope user pinbase ' + memoryUrl + '\nThen open claude, enter /mcp and sign in.')
+      '  claude mcp add --transport http --scope user ' + serverName + ' ' + memoryUrl + '\nThen open claude, enter /mcp and sign in.')
     told = true
     return true
   }

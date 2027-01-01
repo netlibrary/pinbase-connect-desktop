@@ -153,7 +153,7 @@ const active = {
 }
 function approval(tool_name,tool_params) {
   return {
-    threadId:active.threadId,turnId:active.turnId,serverName:'pinbase-memory',mode:'form',
+    threadId:active.threadId,turnId:active.turnId,serverName:'pinbase-agents',mode:'form',
     requestedSchema:{type:'object',properties:{}},
     _meta:{codex_approval_kind:'mcp_tool_call',tool_name,tool_params}
   }
@@ -194,7 +194,7 @@ test('die neuen Namen der beiden Werkzeuge gelten mit denselben Grenzen',()=>{
   assert.equal(permitsTaskCall(approval('session_start',{...args,project:randomUUID()}),active),false)
   assert.equal(permitsTaskCall(approval('session_start',args),{...active,started:true}),false)
   assert.equal(permitsTaskCall(approval('task',{...claim,version:randomUUID()}),active),false)
-  assert.equal(permitsTaskCall({...approval('task',claim),serverName:'pinbase-agents'},active),false)
+  assert.equal(permitsTaskCall({...approval('task',claim),serverName:'pinbase-memory'},active),false)
   for (const name of ['message_send','session_update','rules_load','Task','toString']) {
     assert.equal(permitsTaskCall(approval(name,claim),active),false,name)
   }
@@ -277,7 +277,7 @@ test('Codex bekommt die Werkzeugnamen, die der Server nennt, und der erste Aufru
       require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
         const {id,method,params,result}=JSON.parse(line)
         if(method==='initialize')send({id,result:{}})
-        if(method==='mcpServerStatus/list')send({id,result:{data:[{name:'other',tools:{task:{}}},{name:'pinbase-memory',tools:${JSON.stringify(Object.fromEntries(names.map(name=>[name,{}])))}}]}})
+        if(method==='mcpServerStatus/list')send({id,result:{data:[{name:'other',tools:{task:{}}},{name:'pinbase-agents',tools:${JSON.stringify(Object.fromEntries(names.map(name=>[name,{}])))}}]}})
         if(method==='thread/start')send({id,result:{thread:{id:${JSON.stringify(active.threadId)},status:{type:'idle'}}}})
         if(method==='turn/start'){
           require('node:fs').writeFileSync('prompt.txt',params.input[0].text)
@@ -313,8 +313,8 @@ test('der Auftragstext nennt die Zustellung, trennt Fragen von Rechten und nennt
   for (const action of ['ask','finish']) assert.ok(prompt.includes(JSON.stringify({action,...run})))
   assert.match(prompt,/permission is missing, do not ask/)
   assert.match(prompt,/action suggest/)
-  assert.doesNotMatch(prompt,/short verified|Do not send suggestions|mcp__pinbase_memory/)
-  assert.match(taskPrompt(active.input,active.threadId,active.cwd,undefined,true),/only the MCP server pinbase-memory \(tools mcp__pinbase_memory\)\./)
+  assert.doesNotMatch(prompt,/short verified|Do not send suggestions|mcp__pinbase_agents/)
+  assert.match(taskPrompt(active.input,active.threadId,active.cwd,undefined,true),/only the MCP server pinbase-agents \(tools mcp__pinbase_agents\)\./)
   const reply = taskPrompt({...active.input,reply:true},active.threadId,active.cwd)
   assert.ok(reply.includes(JSON.stringify({action:'read',...run})))
   // Ein Start aus dem Browser kennt keine Zustellung.
@@ -446,7 +446,7 @@ test('abgelehnte Aufrufe von Pinbase gelten nicht als fehlendes Recht am Rechner
 
 test('der Zugang geht nur an den Codex-Prozess, ein Namenskonflikt und andere Pinbase-Server werden erkannt',async t=>{
   const servers = {
-    'pinbase-memory':{url:'https://api.pinbase.app/mcp'}, 'pinbase-agents':{url:'https://api.pinbase.app/mcp'}, Pinbase:{url:'https://api.pinbase.app/mcp/'}, zwei:{url:'https://api.pinbase.app/mcp',enabled:true},
+    'pinbase-agents':{url:'https://api.pinbase.app/mcp'}, 'pinbase-memory':{url:'https://api.pinbase.app/mcp'}, Pinbase:{url:'https://api.pinbase.app/mcp/'}, zwei:{url:'https://api.pinbase.app/mcp',enabled:true},
     aus:{url:'https://api.pinbase.app/mcp',enabled:false}, fremd:{url:'https://example.org/mcp'}, lokal:{command:'node'}, 'mit.punkt':{url:'https://api.pinbase.app/mcp'}
   }
   const mock = warning => `
@@ -460,11 +460,11 @@ test('der Zugang geht nur an den Codex-Prozess, ein Namenskonflikt und andere Pi
     })`
   const client=await connectCodex(process.cwd(),process.execPath,['-e',mock()],projectId,undefined,{TEST_ACCESS:'geheim'})
   t.after(()=>client.close())
-  assert.deepEqual(await client.otherMemory(),['pinbase-agents','Pinbase','zwei'])
+  assert.deepEqual(await client.otherMemory(),['pinbase-memory','Pinbase','zwei'])
   await client.checkWorkspace()
   assert.equal(client.conflict,false)
   assert.equal(process.env.TEST_ACCESS,undefined)
-  const warning = 'url is not supported for stdio in mcp_servers.pinbase-memory'
+  const warning = 'url is not supported for stdio in mcp_servers.pinbase-agents'
   const clash=await connectCodex(process.cwd(),process.execPath,['-e',mock(warning)],projectId)
   t.after(()=>clash.close())
   assert.equal(clash.conflict,true)

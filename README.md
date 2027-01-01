@@ -68,7 +68,7 @@ Both agents can work at the same time in different folders. In the same folder, 
 2. Review the changes, select **Approve in browser** and confirm the projects in Pinbase. Windows protects access for your user account. You do not need to copy a key.
 3. Under **Folders**, approve the project folder for Claude Code if you have not already done so. Start a new Claude Code chat in that folder. Your first message loads project rules. Resuming the chat keeps the same session.
 
-Desktop adds the `pinbase-memory` MCP server and three hooks to your Claude profile. The hooks report the computer, approved folder and last contact time. They do not send your prompts or transcripts. The browser approval controls project access. Folder permissions stay the same.
+Desktop adds the `pinbase-agents` MCP server and three hooks to your Claude profile. The hooks report the computer, approved folder and last contact time. They do not send your prompts or transcripts. The browser approval controls project access. Folder permissions stay the same.
 
 If Pinbase is already set up, check the existing entries with `/mcp` and `/hooks` in Claude Code. Desktop leaves them in place. Choose **Manage Pinbase access** → **Remove access and hooks** to revoke the access created by Desktop. Other entries and any entries you edited are kept.
 
@@ -76,7 +76,7 @@ Desktop keeps its own program files for this in your user folder and updates the
 
 ## Agent chat, terminal and server
 
-**Claude Code in the terminal:** Set Pinbase up in Claude Code for all projects. An entry for a single project does not count for tasks. If the terminal reports such an entry, run `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp`, open `claude` and sign in there under `/mcp`. With the connector from claude.ai you do not need this.
+**Claude Code in the terminal:** Set Pinbase up in Claude Code for all projects. An entry for a single project does not count for tasks. If the terminal reports such an entry, run `claude mcp add --transport http --scope user pinbase-agents https://api.pinbase.app/mcp`, open `claude` and sign in there under `/mcp`. With the connector from claude.ai you do not need this.
 
 For unattended Codex tasks, approve the selected folders during setup.
 
@@ -143,7 +143,7 @@ With **Accept hooks from Pinbase** in the same window, you can create, change, t
 - For tasks from Pinbase, Claude Code uses your own settings, not those in the project folder. Hooks, MCP connections, skills, environment variables and permissions from the project have no effect. What the project forbids or wants to be asked about (`permissions.deny` and `permissions.ask` in `.claude/settings.json` and `.claude/settings.local.json`) still applies. If one of these files can't be read, no task starts. Rules come from Pinbase and `AGENTS.md` in the project folder. Claude Code reads neither `CLAUDE.md` nor its own notes in these tasks.
 - For its own tasks, Pinbase Desktop also allows Claude Code two Pinbase tools: starting a session and handling the task. The Windows app uses its own access for this. In the terminal, it runs `claude mcp list` in the folder to find the name you gave Pinbase in Claude Code. Set Pinbase up there for all projects (`--scope user`), because an entry for a single project is not used. Everything else stays denied unless your Claude Code settings allow it. If something was denied and no reply reached Pinbase, the chat shows that an action was not approved. Pinbase Desktop reads Claude's output for this. It does not store or send that text, commands or the names of denied tools.
 - The Windows app's own access is stored in your user profile, encrypted with Windows DPAPI. Pinbase only stores a digest. It only covers the folders you approved, and only starting sessions and handling tasks. Commands run by the agent and approved hooks have your permissions and could still read it. It ends as soon as you disconnect the computer in Pinbase.
-- If you also set up Pinbase in Codex yourself, the app turns that entry off for its own tasks only. Your settings stay as they are. If another server in Codex is named `pinbase-memory`, rename it.
+- If you also set up Pinbase in Codex yourself, the app turns that entry off for its own tasks only. Your settings stay as they are. If another server in Codex is named `pinbase-agents`, rename it.
 - To stop new tasks, disable the folder in Pinbase Agents. This also ends running work in that folder. The same applies when you withdraw the approval on the PC or disconnect the computer. In terminal mode, to revoke local approvals, remove the corresponding IDs from `taskApprovals` and restart. For newly discovered folders missing from the file, review a fresh configuration and pair again.
 - `--remember` stores a device credential in the current user's `~/.pinbase/connect`. Without it, a new pairing ends with the process. Do not copy credentials between computers. Normal device mode needs no inbound port. The optional `pinbase-codex.mjs` is a separate, temporary localhost bridge for the browser's direct-start option.
 

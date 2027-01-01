@@ -76,7 +76,7 @@ test('es gilt der neueste noch laufende Schritt, Unbekanntes heißt überlegen',
   const { run, words, use } = claude(project(t))
   assert.equal(run.now, 'THINKING')
   const agent = use('Agent', { prompt: 'x' }), tests = use('Bash', { command: 'npm test' }), read = use('Read', { file_path: 'a' })
-  use('mcp__pinbase-memory__task', { action: 'read' })()
+  use('mcp__pinbase-agents__task', { action: 'read' })()
   assert.equal(run.now, 'READING')
   read()
   assert.equal(run.now, 'TESTING')
