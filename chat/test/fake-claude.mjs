@@ -183,6 +183,12 @@ function converse() {
       await program('set ' + key, 'Zeigt die Umgebung', 'KEY=' + key + '\n')
       await answer('In der Umgebung steht ' + key + ' und sonst nichts.', 20)
     },
+    /** Prints the first file, once as it is and once from a file with the whole output. */
+    async '#ausgeben'() {
+      const persistedOutputPath = join(folder, inFolder()[0]), all = readFileSync(persistedOutputPath, 'utf8')
+      await program('type datei', 'Gibt eine Datei aus', all)
+      await program('type datei', 'Gibt eine Datei aus', all.slice(0, 100), { persistedOutputPath })
+    },
     '#viel': () => {
       const all = Array.from({ length: 100_000 }, (_, i) => 'Zeile ' + (i + 1)).join('\n'), persistedOutputPath = join(home, 'output.txt')
       writeFileSync(persistedOutputPath, all)

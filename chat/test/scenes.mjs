@@ -213,6 +213,7 @@ Object.assign(scenes, {
   keyAskGone: asksKey(keyed({ key: false, choice: 'key' })),
   keyForm: { ...asksKey(keyed({ choice: 'key' })), act: undefined },
   keyLogin: { ...asksKey(keyed({ ...login('claude'), choice: 'plan' }).slice(0, 1)), refused: { 'chat.create': 'agent' } },
+  keySigning: { ...asksKey(keyed({ ...login('claude'), state: 'signing', choice: 'plan' })), refused: { 'chat.create': 'agent' } },
   keyStart: { projects: [], chats: [], agents: keyed(login('claude')) },
   keySettings: { open: 'lade', histories: { lade: [] }, agents: keyed({ choice: 'key' }), act: page => page.locator('.settings-link').click(), wordless: true },
   keySettingsOpen: { open: 'lade', histories: { lade: [] }, agents: keyed(), wordless: true, async act(page) {

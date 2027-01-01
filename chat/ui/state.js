@@ -180,7 +180,7 @@ async function keepFocus(at = document.activeElement) {
   if (!place) return
   await nextTick()
   if (at.isConnected) return
-  const next = place.querySelector('button') ?? document.querySelector('.begin button:enabled') ?? document.getElementById('message') ?? place
+  const next = (place.isConnected && place.querySelector('button')) || document.querySelector('.begin button:enabled') || document.getElementById('message') || place
   next.focus()
 }
 
@@ -260,7 +260,7 @@ export async function show(view) {
 /** Opens the form. Without anything typed in it, it starts with the project of the open chat. `preset` may bring text and files. */
 export async function newChat(preset) {
   const here = current.value, empty = !form.text && !form.files.length
-  if (preset || empty) Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: null, rights: 'ask' })
+  if (preset || empty) Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: empty ? null : form.agent, rights: 'ask' })
   if (empty) Object.assign(form, { from: null, hint: '' })
   if (empty && state.projects.length) Object.assign(form, { pick: null, name: '' })
   if (preset?.text !== undefined) {
@@ -278,14 +278,20 @@ export async function newChat(preset) {
   focusMessage()
 }
 
+/** Fills in what is missing. With anything typed the agent stays, ready or not: The text must not go to another company by itself. */
 function completeForm() {
   const project = projectOf(form.project) ?? state.projects[0]
   form.project = project?.id ?? null
   if (project && !project.folders.some(({ path }) => path === form.folder)) form.folder = project.folders[0]?.path ?? null
-  if (!isReady(form.agent)) {
-    const last = state.chats.toSorted((a, b) => b.updated - a.updated).find(chat => isReady(chat.agent))
-    form.agent = last?.agent ?? state.agents.find(({ agent }) => isReady(agent))?.agent ?? form.agent ?? state.agents[0]?.agent ?? null
+  if (isReady(form.agent)) return
+  const info = agentOf(form.agent)
+  if (info && (form.text || form.files.length || form.needsAgent || form.account)) {
+    form.needsAgent ||= info.state !== 'checking'
+    return
   }
+  const used = state.chats.toSorted((a, b) => b.updated - a.updated).map(chat => chat.agent)
+  const all = state.agents.map(({ agent }) => agent)
+  form.agent = [...used, ...all].find(agent => isReady(agent)) ?? [form.agent, ...used, ...all].find(agentOf) ?? null
 }
 
 export function chooseProject(id) {
@@ -362,7 +368,7 @@ export async function sendWith(choice) {
   const saved = await chooseAccount(agent, choice)
   form.sending = false
   if (!saved) return
-  // Without a sign-in the form has moved on to another agent, which must not get the message.
+  // The message goes to the agent the question was about.
   Object.assign(form, { agent, account: null })
   await createChat()
 }

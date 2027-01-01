@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { setFlagsFromString } from 'node:v8'
@@ -284,27 +284,29 @@ test('mit Ja wird geändert und ausgeführt', async t => {
   assert.deepEqual(a.of('step').map(e => e.tool + ' ' + e.state), ['read_file started', 'read_file done', 'edit_file started', 'edit_file done', 'run_command started', 'run_command done'])
 })
 
-test('Stopp beendet Denken, Frage und Befehl, und danach geht es weiter', async t => {
+test('Stopp beendet Denken, Frage und Befehl, und danach geht es weiter', { timeout: 60_000 }, async t => {
   const during = async (answers, until, options, end) => {
     const a = await agent(t, answers, { files: { 'a.txt': 'alt' }, ...options })
     const run = a.me.run('los')
-    while (!a.events.some(until)) await wait(10)
+    while (!a.events.some(e => until(e, a.root))) await wait(10)
     await assert.rejects(a.me.run('noch etwas'), /busy/)
-    const from = Date.now()
     await a.me.stop()
     assert.equal(await run, 'stopped')
     assert.deepEqual(a.of('end').map(({ last, ...e }) => [e, last?.end]), [[{ type: 'end', reason: 'stopped', changed: [], checked: false }, end]])
     // Zu jedem Aufruf gibt es ein Ergebnis, sonst käme das Modell beim Weiterreden durcheinander.
     assert.equal(a.me.messages.filter(m => m.role === 'tool').length, a.me.messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0))
     assert.ok(a.of('step').every(e => e.state !== 'started' || a.of('step').some(o => o.id === e.id && o.state === 'failed' && o.ms >= 0)))
-    return Date.now() - from
+    return a.root
   }
-  assert.ok(await during([{ text: 'Ich', hang: true }], e => e.type === 'text') < 500)
+  await during([{ text: 'Ich', hang: true }], e => e.type === 'text')
   let signal
-  assert.ok(await during([{ calls: [call('run_command', { command: 'echo x' }), call('run_command', { command: 'echo y' })] }], e => e.type === 'ask', { allow: (q, s) => { signal = s; return new Promise(() => {}) } }) < 500)
+  await during([{ calls: [call('run_command', { command: 'echo x' }), call('run_command', { command: 'echo y' })] }], e => e.type === 'ask', { allow: (q, s) => { signal = s; return new Promise(() => {}) } })
   assert.equal(signal.aborted, true)
-  const ms = await during([{ calls: [call('run_command', { command: `"${process.execPath}" -e "setInterval(() => {}, 1000)"` })] }], e => e.type === 'asked', { allow: () => true }, 'stopped')
-  assert.ok(ms < 8000, String(ms))
+  // Wie lange das Beenden dauert, hängt vom PC ab. Ohne Stopp liefe der Befehl bis zu seiner Frist und endete anders.
+  const program = "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)"
+  const root = await during([{ calls: [call('run_command', { command: `"${process.execPath}" -e "${program}"` })] }], (e, root) => e.type === 'asked' && existsSync(join(root, 'pid')) && readFileSync(join(root, 'pid'), 'utf8'), { allow: () => true }, 'stopped')
+  const pid = Number(readFileSync(join(root, 'pid'), 'utf8'))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 })
 
 test('Stopp lässt die Frist einer Frage nicht zurück', async t => {

@@ -197,6 +197,24 @@ test('a key that is printed never reaches the window or the history, not even in
     assert.equal(response.updatedInput.command, 'set ' + value)
   }
 })
+test('a key where a long text is shortened does not leave a part behind, whoever pays for the chat', async () => {
+  const value = key.ANTHROPIC_API_KEY, half = value.length / 2
+  const upTo = count => 'x'.repeat(count - half)
+  for (const [word, content, on, count] of [
+    ['#lesen', upTo(limits.read) + value + 'y'.repeat(100), yes, 1],
+    ['#ausgeben', upTo(limits.outHead) + value + 'y'.repeat(1000) + value + upTo(limits.outTail), yes, 2],
+    ['#aendern', upTo(limits.diffWidth) + value + 'y'.repeat(100), yes, 1],
+    ['#aendern', upTo(limits.diffWidth) + value + 'y'.repeat(100), no, 1]
+  ]) for (const withKey of [true, false]) {
+    writeFileSync(join(folder, 'notiz.txt'), content)
+    const own = chat({ key, on })
+    assert.equal((await own.ask(word, { key: withKey })).code, 'done')
+    const shown = JSON.stringify(own.events), details = own.all('step').filter(e => e.detail)
+    assert.equal(details.length, count, word)
+    assert.ok(details.every(e => JSON.stringify(e.detail).includes('•')), word)
+    for (const part of [value.slice(0, 12), value.slice(-12)]) assert.equal(shown.includes(part), false, word)
+  }
+})
 
 // ---- Recordings of the real program
 
