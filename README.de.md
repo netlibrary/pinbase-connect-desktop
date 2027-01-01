@@ -8,6 +8,10 @@ Pinbase Desktop empfängt Aufträge von Pinbase Agents auf deinem Rechner oder d
 
 Ab Version 1.5.0 meldet der Agent bei der Verbindungsprüfung seine Versionsnummer an Pinbase. Pinbase Agents kann damit passende Updates empfehlen. Es gibt keine automatische Installation. Beende nach dem letzten Auftrag die laufende App oder den Dienst und starte die neue Version mit demselben Benutzer und derselben Konfiguration.
 
+## Chatfenster unter Windows
+
+Ab Version 1.12 arbeitest du in Pinbase Desktop auch direkt am PC mit Claude Code, Codex oder einer lokalen KI über Ollama. Eine Verbindung mit Pinbase ist dafür nicht nötig. Klicke im Infobereich auf das Pinbase-Symbol und wähle **Chats öffnen**. Wähle einen Ordner und die KI und schreib, was passieren soll. Du siehst jeden Schritt und entscheidest, bevor Dateien geändert oder Programme gestartet werden. Pinbase speichert diese Chats nur auf deinem PC. Die [Anleitung](https://pinbase.app/handbuch/agents/chatfenster) beschreibt alle Funktionen.
+
 ## Projektwerkzeuge unter Windows einrichten
 
 Pinbase Desktop ersetzt den Pinbase Agent Connector. Kopplung und Ordnerfreigaben bleiben beim Update erhalten. Die Installationsdatei heißt weiterhin `Pinbase-Connect-Desktop.exe`.

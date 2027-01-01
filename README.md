@@ -8,6 +8,10 @@ Receive a task from Pinbase Agents on a computer or VM and run it in a confirmed
 
 Starting with 1.5.0, the agent reports its version to Pinbase during connection checks so Pinbase Agents can recommend updates. Updates are manual. After the last task finishes, stop the running app or service and start the new version with the same user and configuration.
 
+## Chat window on Windows
+
+Since version 1.12 you can also work right on your PC in Pinbase Desktop, with Claude Code, Codex or a local AI through Ollama. You don’t need to connect to Pinbase for that. Click the Pinbase icon in the system tray and choose **Open chats**. Pick a folder and an AI and write what should happen. You see every step and decide before files are changed or programs run. Pinbase only stores these chats on your PC. The [guide](https://pinbase.app/en/docs/agents/chat-window) covers all features.
+
 ## Set up project tools on Windows
 
 Pinbase Desktop replaces Pinbase Agent Connector. Existing pairings and folder approvals are retained. The installer filename remains `Pinbase-Connect-Desktop.exe`.
