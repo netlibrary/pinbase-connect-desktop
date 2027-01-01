@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+import { topicOf } from './drawings.mjs'
 import { limits } from './limits.mjs'
 import { attachment, inside, plain, shown, visible } from './paths.mjs'
 import { ranks } from './store.mjs'
@@ -25,6 +27,9 @@ export function atMost(ms, promise, other) {
     .finally(() => clearTimeout(timer))
 }
 
+/** The drawing a file belongs to, if there is one */
+const drawingIn = ({ drawing }) => drawing ? { drawing } : {}
+
 /** What a run did to the files. shared means somebody else could have changed something, too. */
 function changedBy(steps, shared) {
   const tried = steps.filter(step => step.state !== 'declined')
@@ -51,20 +56,23 @@ function fits({ text, files }) {
 }
 
 /**
- * Copies attachments into the folder of a chat. keys belongs to the window: key → {name, path, temp?}. Nothing is final before
- * done(); undo() removes the copies again.
+ * Copies attachments into the folder of a chat. keys belongs to the window: key → {name, path, drawing?, temp?}. Nothing is final before
+ * done(); undo() removes the copies again. images: false refuses pictures.
  */
-export async function attach(list, { keys, files, folder }) {
+export async function attach(list, { keys, files, folder, images = true }) {
   const rows = []
+  const allowed = kind => { if (kind === 'image' && !images) throw Error('file.type') }
   const undo = () => Promise.all(rows.filter(row => row.copied).map(row => files.drop(row.file.path)))
   try {
     for (const id of new Set(list)) {
       const key = keys.get(id)
       if (!key) throw Error('unknown')
+      if (key.file) allowed(key.file.kind)
       if (key.file && files.place(key.file.path) === key.path) { rows.push({ id, key, file: key.file }); continue }
       const { kind, name, body, save, path, size } = await attachment(key.path, folder)
+      allowed(kind)
       const copy = body && await files.copy(save, body).catch(() => { throw Error('store') })
-      rows.push({ id, key, copied: !!copy, file: { name: key.name ?? name, kind, path: copy ?? path, size } })
+      rows.push({ id, key, copied: !!copy, file: { name: key.name ?? name, kind, path: copy ?? path, size, ...drawingIn(key) } })
     }
   } catch (error) {
     await undo()
@@ -85,24 +93,25 @@ export async function attach(list, { keys, files, folder }) {
 /**
  * One chat. data is what chat.json holds, files the folder of the chat, agent the program it talks to.
  * hub connects it with the rest: page(message) to the window, status() after each change, notice(kind), ready(rights) and
- * folder() throw if the agent or the folder cannot be used, began() before a run, key(file) and keys for attachments,
- * unlink(paths) for pasted pictures, now().
+ * folder() throw if the agent or the folder cannot be used, drawings() names the folder with drawings, began() before a
+ * run, key(file) and keys for attachments, unlink(paths) for pasted pictures, now().
  * Everything that happens to a chat goes through one lane, so an event of the agent never meets a half finished command.
  */
 export function openChat({ data, files, agent, lang, hub }) {
   const { page, now } = hub
   const inLane = lane()
-  // run: {n, rights, texts, steps, asks, denied, live, shared, over, timer}
+  // run: {n, rights, texts, steps, asks, denied, live, late, shared, over, timer}
   let run, runs = 0, client, rest, slow = null, open = false, gone = false
   let piece = { i: 0, add: '' }, pieceTimer
 
   const busy = () => ['working', 'asking', 'stopping'].includes(data.state)
   const working = () => ['working', 'asking'].includes(data.state)
   const ended = () => ['full', 'lost'].includes(data.state)
-  const names = message => message && { text: message.text, files: message.files.map(({ name, kind }) => ({ name, kind })) }
+  const names = message => message && { text: message.text, files: message.files.map(file => ({ name: file.name, kind: file.kind, ...drawingIn(file) })) }
   const withKeys = message => message && { text: message.text, files: message.files.map(file => {
     const path = file.kind === 'path' ? data.folder + '/' + file.path : files.place(file.path)
-    return { key: hub.key({ name: file.name, path, ...(file.kind === 'path' ? {} : { file }) }), name: file.name, kind: file.kind }
+    const key = hub.key({ name: file.name, path, ...drawingIn(file), ...(file.kind === 'path' ? {} : { file }) })
+    return { key, name: file.name, kind: file.kind, ...drawingIn(file) }
   }) }
   const view = () => {
     const { id, project, folder, title, agent, rights, state, why, since, updated, unread, fill } = data
@@ -171,7 +180,9 @@ export function openChat({ data, files, agent, lang, hub }) {
   async function begin(message, { done = () => {}, again, card, draft = data.draft, check } = {}) {
     const at = now(), before = { ...data }
     const item = again ?? { i: data.next, t: 'user', at, text: message.text, files: message.files }
-    const own = [...files.items.values()].filter(other => other.t === 'user' && other.i < item.i)
+    // What the user has stopped is not sent again.
+    const all = [...files.items.values()], stopped = all.findLast(other => other.t === 'end' && other.code === 'stopped')?.i ?? 0
+    const own = all.filter(other => other.t === 'user' && other.i > stopped && other.i < item.i)
     Object.assign(data, { state: 'working', why: null, since: at, unread: false, queued: null, draft })
     if (!again) Object.assign(data, { next: data.next + 1, updated: at })
     let takeBack
@@ -198,7 +209,7 @@ export function openChat({ data, files, agent, lang, hub }) {
     if (check && !await check()) return finish({ code: 'folder' })
     // An agent that never took the conversation knows nothing of the messages before.
     const whole = data.session?.started ? message : own.concat(message).reduce(joined)
-    launch(run.n, { text: whole.text, rights: data.rights,
+    launch(run.n, { text: whole.text, rights: data.rights, drawings: shown(data.folder, hub.drawings()),
       files: whole.files.map(({ kind, name, path }) => ({ kind, name, path: kind === 'path' ? path : files.place(path) })) })
   }
 
@@ -271,8 +282,9 @@ export function openChat({ data, files, agent, lang, hub }) {
       const fresh = !item
       item ??= await stepOf(e.id)
       const target = e.path ? shown(data.folder, e.path) : e.target
-      for (const [name, value] of Object.entries({ kind: e.kind, label: chars(e.label, 300), target: chars(target, 300), change: e.change,
-        added: e.added, removed: e.removed, ms: e.ms })) if (value !== undefined) item[name] = value
+      const drawing = e.kind === 'read' && e.path && topicOf(hub.drawings(), resolve(data.folder, e.path))
+      for (const [name, value] of Object.entries({ kind: drawing ? 'drawing' : e.kind, label: chars(e.label, 300), target: chars(target, 300),
+        change: e.change, added: e.added, removed: e.removed, ms: e.ms })) if (value !== undefined) item[name] = value
       if (['done', 'failed', 'declined'].includes(e.state)) item.state = e.state === 'failed' ? unfinished(e.id) : e.state
       const detail = e.detail && Object.keys(e.detail).length ? { ...e.detail } : undefined
       if (detail?.command) detail.command = visible(detail.command)
@@ -342,7 +354,26 @@ export function openChat({ data, files, agent, lang, hub }) {
   /** Tells the agent. Resolves with whether it took the text along. */
   function decide(id, { step }, answer) {
     if (!answer.yes) run.denied.add(step)
-    return atMost(answerTime, (async () => await client.answer(id, answer) === true)(), false)
+    return (async () => await client.answer(id, answer) === true)().catch(() => false)
+  }
+  /** The agent took the text of the user along with a no. */
+  async function took(text) {
+    const at = now(), item = { i: data.next++, t: 'user', at, text, files: [] }
+    await endText()
+    data.updated = at
+    show(item)
+    await keep(item)
+  }
+  /** It took the text after all, so the text does not wait any more. */
+  async function tookLate({ text, at }) {
+    run.late = undefined
+    const { queued } = data
+    if (queued?.text.startsWith(text, at)) {
+      const before = { text: queued.text.slice(0, at).trimEnd() }, after = { text: queued.text.slice(at + text.length).trimStart(), files: queued.files }
+      data.queued = none(joined(before, after))
+    }
+    await took(text)
+    tell()
   }
   async function closeAsks(asks, state) {
     for (const { item } of asks) {
@@ -368,6 +399,8 @@ export function openChat({ data, files, agent, lang, hub }) {
       await log(step)
     }
     const final = ['full', 'lost'].includes(code) ? code : data.state === 'stopping' ? 'stopped' : code
+    // Otherwise the agent could get the same text twice.
+    if (final === 'done' && run.late && await atMost(answerTime, run.late.taken, false)) await tookLate(run.late)
     const waiting = data.queued, over = run.end
     let end
     if (final !== 'done') {
@@ -386,7 +419,7 @@ export function openChat({ data, files, agent, lang, hub }) {
       }
     }
     // The window must not take the agent for ready when it shows what is missing.
-    if (['login', 'old'].includes(final)) await atMost(answerTime, hub.refused())
+    if (['login', 'old', 'offline', 'model'].includes(final)) await atMost(answerTime, hub.refused())
     Object.assign(data, afterwards(final))
     slow = null
     const back = waiting ? [waiting] : []
@@ -457,6 +490,8 @@ export function openChat({ data, files, agent, lang, hub }) {
       const items = [...files.items.values()].filter(item => item.i < i)
       return { items: items.slice(-limits.items).map(viewItem), more: items.length > limits.items }
     }),
+    /** What was attached to the last message, for a chat that goes on from here. */
+    lastFiles: () => work(() => ({ files: withKeys(lastOwn())?.files ?? [] })),
     detail: i => work(async () => {
       const detail = files.items.get(i)?.more ? await files.detail(i).catch(() => { throw Error('store') }) : undefined
       if (!detail) throw Error('unknown')
@@ -474,7 +509,7 @@ export function openChat({ data, files, agent, lang, hub }) {
         await hub.folder()
         await hub.ready(data.rights)
       }
-      const attached = await attach(keys, { keys: hub.keys, files, folder: data.folder })
+      const attached = await attach(keys, { keys: hub.keys, files, folder: data.folder, images: agent?.images })
       const message = { text, files: attached.files }
       if (working()) {
         await enqueue(message, attached, { draft: null })
@@ -515,7 +550,7 @@ export function openChat({ data, files, agent, lang, hub }) {
       const asks = data.state === 'asking' ? openAsks().filter(ask => i === null || ask.item.i === i) : []
       if (!asks.length) throw Error('state')
       if (always && !asks[0].item.always) throw Error('invalid')
-      const attached = await attach(keys, { keys: hub.keys, files, folder: data.folder })
+      const attached = await attach(keys, { keys: hub.keys, files, folder: data.folder, images: agent?.images })
       const message = { text, files: attached.files }
       if (message.files.length) await enqueue(message, attached, { draft: null })
       else if (text) fits(joined(data.queued, message))
@@ -526,15 +561,15 @@ export function openChat({ data, files, agent, lang, hub }) {
         return
       }
       for (const ask of asks.slice(0, -1)) decide(ask.id, ask, { yes })
-      if (await decide(asks.at(-1).id, asks.at(-1), { yes, text })) {
-        const at = now(), item = { i: data.next++, t: 'user', at, text, files: [] }
-        await endText()
-        Object.assign(data, { updated: at, draft: null })
-        show(item)
-        await keep(item)
-      } else {
-        Object.assign(data, { queued: joined(data.queued, message), draft: null })
+      const taken = decide(asks.at(-1).id, asks.at(-1), { yes, text })
+      data.draft = null
+      if (await atMost(answerTime, taken, false)) await took(text)
+      else {
+        const { n } = run, queued = joined(data.queued, message)
+        const late = run.late = { text, taken, at: queued.text.length - text.length }
+        data.queued = queued
         await keep()
+        void taken.then(yes => yes && inLane(() => run?.n === n && run.late === late ? tookLate(late) : undefined))
       }
       reply()
       tell()
@@ -542,7 +577,7 @@ export function openChat({ data, files, agent, lang, hub }) {
     rights: rights => work(async () => {
       if (ended()) throw Error('state')
       if (rights === data.rights) return
-      if (rights === 'read') await hub.guard()
+      if (rights === 'read') hub.readable()
       const lower = working() && rank(rights) < rank(effective())
       await change({ rights })
       if (lower) await halt()

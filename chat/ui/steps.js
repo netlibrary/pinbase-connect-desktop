@@ -94,7 +94,7 @@ function working(chat) {
 /** The place in shortened text where lines are missing. */
 const gap = n => h('span', { class: 'gap' }, `… ${t('cut.lines', { n })} …`)
 
-function output(detail, state) {
+function output(detail, { kind, state }) {
   const { command, output, cut, text, changes } = detail
   if (changes) return changes.map(change => h('div', { class: 'box' }, diff(change)))
   const main = output ?? text ?? ''
@@ -102,7 +102,7 @@ function output(detail, state) {
   return h('div', { class: 'box', tabindex: 0 }, [
     command && h('pre', { class: 'mono' }, visible(command)),
     main ? [h('pre', { class: 'mono' }, [main.slice(0, at), cut ? gap(cut) : null, main.slice(at)])]
-      : h('p', { class: 'hint' }, t({ failed: 'step.failed', stopped: 'chat.stopped' }[state] ?? 'step.noOutput'))
+      : h('p', { class: 'hint' }, t({ failed: 'step.failed', stopped: 'chat.stopped' }[state] ?? (kind === 'search' ? 'step.nothingFound' : 'step.noOutput')))
   ])
 }
 
@@ -135,7 +135,7 @@ const Step = {
     return [
       h('button', { type: 'button', class: 'step', 'aria-expanded': Boolean(this.open), onClick: this.toggle },
         [...cells(step), right, icon(this.open ? 'down' : 'right')]),
-      this.open && detail && output(detail, step.state)
+      this.open && detail && output(detail, step)
     ]
   }
 }

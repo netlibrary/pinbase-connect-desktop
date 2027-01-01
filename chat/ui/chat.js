@@ -1,10 +1,11 @@
 import { h, nextTick } from './vendor/vue.js'
 import { AskCard, askTitle, EndCard, endTitle } from './cards.js'
 import { Compose, fileChip } from './compose.js'
+import { Drawings } from './drawings.js'
 import { icon } from './icons.js'
 import { Markdown } from './markdown.js'
 import { button, folderPath, Menu, NameField } from './parts.js'
-import { act, agentName, current, focusMessage, isClosed, isMissing, isShared, isWorking, loadEarlier, send, state, stop } from './state.js'
+import { act, agentName, current, focusMessage, isClosed, isMissing, isShared, isWorking, loadEarlier, send, showDrawings, state, stop } from './state.js'
 import { blocks, StepCard } from './steps.js'
 import { t } from './texts.js'
 
@@ -91,6 +92,14 @@ export const Chat = {
       this.follow()
       this.question().focus()
     },
+    /** From the drawings, which lie over it */
+    async leadToQuestion() {
+      state.open.drawings.full = false
+      await nextTick()
+      if (getComputedStyle(this.$refs.scroll).visibility === 'hidden') state.open.drawings = null
+      await nextTick()
+      this.showQuestion()
+    },
     async onScroll() {
       const { scroll } = this.$refs
       if (!scroll) return // The last event of a chat that was just left
@@ -109,8 +118,9 @@ export const Chat = {
     onHand({ type, key }) {
       if (type !== 'keydown' || ['Tab', 'Home', 'PageUp', 'ArrowUp'].includes(key)) this.moved = type === 'pointerdown' ? Infinity : Date.now()
     },
-    /** Who opens something wants to read it there, not at the end. */
+    /** Who opens something wants to read it there, not at the end. Any other click has not moved the view. */
     onClick(event) {
+      this.moved = 0
       if (event.target.closest('[aria-expanded]')) this.follows = false
     },
     action(key) {
@@ -130,13 +140,17 @@ export const Chat = {
       focusMessage()
     },
     head() {
-      const { title, folder, state: now } = this.chat
+      const { title, folder, state: now } = this.chat, { drawings } = state.open
       return h('header', { class: 'head' }, [
         h('div', { class: 'head-text' }, [
           this.renaming ? h(NameField, { value: title, label: t('chat.rename'), limit: 120, onDone: this.renamed })
             : h('h1', { class: 'clip', title }, title),
           h('div', { class: 'place' }, [icon('folder', 15), folderPath(folder)])
         ]),
+        h('button', {
+          type: 'button', id: 'drawings', class: 'toggle', title: t('draw.title'), 'aria-expanded': Boolean(drawings),
+          onClick: () => { if (drawings) state.open.drawings = null; else showDrawings() }
+        }, [icon('palette', 18), h('span', t('draw.title'))]),
         h(Menu, {
           class: 'icon-button', label: t('chat.more'), 'aria-label': t('chat.more'), title: t('chat.more'),
           items: [
@@ -175,7 +189,7 @@ export const Chat = {
     const missing = isMissing(chat) && !closed && activeEnd?.code !== 'folder'
     const asking = chat.state === 'asking', answers = asking && !this.asksUnseen
     const placeholder = closed ? 'full.readOnly' : answers ? 'compose.instead' : activeEnd?.code === 'stuck' ? 'compose.rephrase' : 'compose.more'
-    return h('section', { class: 'chat', onKeydown: this.onHand }, [
+    return [h('section', { class: 'chat', onKeydown: this.onHand }, [
       this.head(),
       h('div', { class: 'scroll', ref: 'scroll', tabindex: 0, role: 'region', 'aria-label': chat.title, onScrollPassive: this.onScroll, onWheelPassive: this.onHand, onPointerdown: this.onHand, onPointerup: this.onHand },
         h('div', { class: 'stream', ref: 'stream', onClickCapture: this.onClick }, [
@@ -192,6 +206,6 @@ export const Chat = {
           onRights: rights => act('chat.rights', { chat: chat.id, rights })
         })
       ]))
-    ])
+    ]), state.open.drawings && h(Drawings, { chat: chat.id, asking, onQuestion: this.leadToQuestion })]
   }
 }

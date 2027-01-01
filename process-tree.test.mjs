@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
+import { temporary } from './chat/test/folders.mjs'
 import { born, processes, runBook, stopTree } from './process-tree.mjs'
 
 const run = { pid: 10, from: 100_000, to: 100_010, parent: 5 }
@@ -40,8 +40,7 @@ test('was während des Beendens noch startet, wird auch beendet', async () => {
 })
 
 test('nach einem Absturz endet nur, wessen Pinbase Desktop nicht mehr läuft', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'pinbase-runs-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = temporary('pinbase-runs-')
   const file = join(dir, 'sub', 'x.runs')
   const book = runBook(file)
   book.add(run)
@@ -87,8 +86,7 @@ test('ist Claude Code nach dem Absturz selbst schon weg, enden nur Befehle, die 
 
 test('die Liste nennt, wann ein Lauf zuletzt sicher lief, nur für eigene Läufe', async t => {
   t.mock.timers.enable({apis:['setInterval','Date'], now:200_000})
-  const dir = mkdtempSync(join(tmpdir(), 'pinbase-runs-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = temporary('pinbase-runs-')
   const file = join(dir, 'x.runs'), old = {...run, pid:40, seen:150_000}, mine = {...run}
   const seen = () => JSON.parse(readFileSync(file, 'utf8')).map(r => [r.pid, r.seen])
   writeFileSync(file, JSON.stringify([old]))
@@ -104,8 +102,7 @@ test('die Liste nennt, wann ein Lauf zuletzt sicher lief, nur für eigene Läufe
 })
 
 test('ein beendeter Lauf steht nicht mehr in der Liste', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'pinbase-runs-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = temporary('pinbase-runs-')
   const file = join(dir, 'x.runs'), book = runBook(file)
   book.add(run)
   book.drop({ ...run })

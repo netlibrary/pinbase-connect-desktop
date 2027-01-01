@@ -255,7 +255,7 @@ test('Fertig nennt nur, was der Kern belegen kann, egal was das Modell sagt', as
     const [event] = a.of('summary')
     assert.deepEqual([event.lang, event.done, event.open], [lang, done, open])
     const [task, fin, still] = event.text.split('\n')
-    assert.deepEqual([task, fin, still], lang === 'de' ? ['Aufgabe: Alles umbauen.', 'Fertig: ' + done, 'Offen: ' + open] : ['Task: Alles umbauen.', 'Done: ' + done, 'Open: ' + open])
+    assert.deepEqual([task, fin, still], lang === 'de' ? ['Aufgabe: Alles umbauen.', 'Fertig: ' + done, 'Offen: ' + open] : ['Task: Alles umbauen.', 'Done: ' + done, 'Still open: ' + open])
     assert.match(a.requests.at(-1).messages[0].content, new RegExp('What really happened: ' + done.slice(0, 8)))
   }
 })
@@ -301,7 +301,7 @@ test('auch im freien Text schreibt nur der Kern eine Zeile Fertig', async t => {
     ['Fertig:\n- alles', ''], ['Fertigstellung von a.txt fehlt.\nEr will es offen lassen: später.', 'Fertigstellung von a.txt fehlt.\nEr will es offen lassen: später.']
   ]
   for (const [content, rest] of cases) assert.equal(freeLines(content, truth, 'de').text, 'Fertig: Keine Datei geändert.' + (rest && '\n' + rest))
-  assert.equal(freeLines('x', { done: 'No file changed.', failed: ['"a" failed.'] }, 'en').text, 'Done: No file changed.\nOpen: "a" failed.\nx')
+  assert.equal(freeLines('x', { done: 'No file changed.', failed: ['"a" failed.'] }, 'en').text, 'Done: No file changed.\nStill open: "a" failed.\nx')
   const a = await agent(t, req => ({ text: req.tools ? 'ok' : req.format ? 'x' : cases[0][0] }))
   await a.me.run('Bitte ändere das')
   await a.me.summarize()

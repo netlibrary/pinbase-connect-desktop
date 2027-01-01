@@ -91,6 +91,8 @@ namespace Pinbase {
         double zoom=1;
         ChatCore core;
         int working,asking;
+        // The local AI is still being downloaded.
+        bool loading;
         // The core ended this often in a short time. Only the user starts it again.
         bool down;
         readonly List<DateTime> crashes=new List<DateTime>();
@@ -256,12 +258,21 @@ namespace Pinbase {
                 var start=new ProcessStartInfo(node,"main.mjs --root \""+Path.Combine(root,"chats")+"\" --lang "+T("de","en")+" --starter \""+starter+"\"") {
                     WorkingDirectory=Path.Combine(modules,"chat")};
                 start.EnvironmentVariables["PATH"]=Agents.SearchPath();
-                core=new ChatCore(start,(from,line)=>Later(()=>{ if(from==core) Heard(line); }),which=>Later(()=>Lost(which)));
+                core=new ChatCore(start,Read,which=>Later(()=>Lost(which)));
                 return true;
             } catch(Win32Exception) {
                 Later(()=>Lost(null));
                 return false;
             }
+        }
+        // On another thread. Files are large, so they are taken apart here and not in the way of the window.
+        void Read(ChatCore from,string line) {
+            var file=Starts(line,"{\"host\":\"file\"") ? (Row)new JavaScriptSerializer {MaxJsonLength=json.MaxJsonLength}.DeserializeObject(line) : null;
+            Later(()=>{
+                if(from!=core) return;
+                if(file!=null) Answer((int)file["id"],file);
+                else Heard(line);
+            });
         }
         void Send(object message) { if(core!=null) core.Write(json.Serialize(message)); }
         // It ended by itself. The page asks for everything again, and that starts a new one.
@@ -279,7 +290,7 @@ namespace Pinbase {
         void Forget() {
             core=null;ready=false;
             foreach(int id in files.Keys.ToArray()) Answer(id,null);
-            Count(0,0);
+            Count(0,0,false);
         }
         void EndCore() {
             if(core==null) return;
@@ -287,20 +298,21 @@ namespace Pinbase {
             Forget();
             last.End(endWait);
         }
-        void Count(int working,int asking) {
-            this.working=working;this.asking=asking;
+        void Count(int working,int asking,bool loading) {
+            this.working=working;this.asking=asking;this.loading=loading;
             if(ui==null) return;
             waits(asking);
             Rest();
         }
         void Rest() {
             rest.Stop();
-            if(core!=null && frame==null && working+asking==0) rest.Start();
+            if(core!=null && frame==null && working+asking==0 && !loading) rest.Start();
         }
-        // Asks if a chat still works or waits.
+        // Asks if a chat still works or waits, or if the local AI is being downloaded.
         internal bool MayEnd() {
             int open=working+asking;
-            return open==0 || confirm(open==1 ? T("1 Chat ist noch nicht fertig. Trotzdem beenden?","1 chat is not finished. Quit anyway?") :
+            if(open==0) return !loading || confirm(T("Die lokale KI wird noch geladen. Trotzdem beenden?","The local AI is still downloading. Quit anyway?"));
+            return confirm(open==1 ? T("1 Chat ist noch nicht fertig. Trotzdem beenden?","1 chat is not finished. Quit anyway?") :
                 string.Format(T("{0} Chats sind noch nicht fertig. Trotzdem beenden?","{0} chats are not finished. Quit anyway?"),open));
         }
         // Ends the agents as well, so that an update can replace this program.
@@ -399,7 +411,7 @@ namespace Pinbase {
             string chat=Word(m,"chat"),agent=Word(m,"agent");
             switch(Word(m,"host")) {
                 case "state":
-                    Count((int)m["working"],(int)m["asking"]);
+                    Count((int)m["working"],(int)m["asking"],(bool)m["loading"]);
                     if(working>0) Use();
                     break;
                 case "notice":
@@ -413,7 +425,6 @@ namespace Pinbase {
                     else DropConsole();
                     if(m.ContainsKey("exe")) SignIn(agent,Word(m,"exe"),((IEnumerable)m["args"]).Cast<string>().ToArray());
                     break;
-                case "file": Answer((int)m["id"],m);break;
             }
         }
 
@@ -459,10 +470,10 @@ namespace Pinbase {
 
         // ---- The program files
 
-        // Everything below chat/ is built in. The core runs from files, the page stays inside.
+        // Everything below chat/ and local-agent/ is built in. The core runs from files, the page stays inside.
         internal static void Unpack(string folder) {
             var exe=Assembly.GetExecutingAssembly();
-            foreach(string name in exe.GetManifestResourceNames().Where(n=>Starts(n,"chat/") && !Starts(n,"chat/ui/"))) {
+            foreach(string name in exe.GetManifestResourceNames().Where(n=>Starts(n,"local-agent/") || Starts(n,"chat/") && !Starts(n,"chat/ui/"))) {
                 string file=Path.Combine(folder,name.Replace('/','\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(file));
                 using(var source=exe.GetManifestResourceStream(name)) using(var output=File.Create(file)) source.CopyTo(output);

@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-export const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? 'C:/projekte/netlib/wt-417/frontend/package.json')('playwright')
+const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? 'C:/projekte/netlib/wt-417/frontend/package.json')('playwright')
+
+/** A browser nobody sees, with the same switches as in ChatPage.cs. The whole one, because the small one treats frames differently. */
+export const launchBrowser = options => chromium.launch({ headless: true, channel: 'chromium', ...options,
+  args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--proxy-server=127.0.0.1:9', '--proxy-bypass-list=<-loopback>'] })
 
 const ui = new URL('../ui/', import.meta.url)
-const drawings = 'https://pinbase-drawing.example/'
+const ofDrawing = url => /^https:\/\/[^/]+\.pinbase-drawing\.example\//.test(url)
 
-/** WebView2 hands messages over as text, in both directions. */
+/** WebView2 hands messages over as text, in both directions. A frame has its own way, which nobody listens to. */
 function webview() {
+  if (window !== top) return
   const listeners = []
   window.chrome = Object.assign(window.chrome ?? {}, {
     webview: { postMessage: text => window.sayToHost(text), addEventListener: (type, listener) => listeners.push(listener) }
@@ -69,7 +74,7 @@ export async function openWindow(context, { core, picks = () => [], dark = false
       }
       return route.fulfill({ body: readFileSync(new URL(name, ui)), headers: { 'content-type': site.files[name], 'content-security-policy': site.csp } })
     }
-    if (url.startsWith(drawings)) {
+    if (ofDrawing(url)) {
       const id = ++fileId
       const { status, type, headers, body } = await new Promise(resolve => {
         files.set(id, resolve)
@@ -81,7 +86,10 @@ export async function openWindow(context, { core, picks = () => [], dark = false
     return route.abort()
   })
   page.on('pageerror', error => seen.errors.push(String(error)))
-  page.on('console', message => { if (['error', 'warning'].includes(message.type())) seen.errors.push(message.text()) })
+  // A drawing may say what it wants.
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type()) && !ofDrawing(message.location().url)) seen.errors.push(message.text())
+  })
   connect(core)
   await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' })
   await page.goto(site.origin)

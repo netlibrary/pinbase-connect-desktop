@@ -1,6 +1,6 @@
 {
   "origin": "https://pinbase-desktop.example/",
-  "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://pinbase-drawing.example; frame-src https://pinbase-drawing.example; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://*.pinbase-drawing.example; frame-src https://*.pinbase-drawing.example; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "files": {
     "index.html": "text/html; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
@@ -13,6 +13,7 @@
     "cards.js": "text/javascript; charset=utf-8",
     "compose.js": "text/javascript; charset=utf-8",
     "create.js": "text/javascript; charset=utf-8",
+    "drawings.js": "text/javascript; charset=utf-8",
     "start.js": "text/javascript; charset=utf-8",
     "parts.js": "text/javascript; charset=utf-8",
     "icons.js": "text/javascript; charset=utf-8",

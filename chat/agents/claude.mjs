@@ -28,12 +28,12 @@ const tooLong = 'This is too long to show it to the user, so nobody was asked. D
  * How Claude Code is started. Changes and commands are asked about in every case, whatever the user has allowed for the
  * terminal. With read nobody is asked, a question means no there.
  */
-export function claudeArguments({ read, rules, session, resume }) {
+export function claudeArguments({ read, rules, drawings, session, resume }) {
   const permissions = { ask: [...rules.ask, ...changing, ...running], deny: rules.deny }
   return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...userOnly,
     ...(read ? ['--permission-mode', 'dontAsk', '--tools', reading.join(','), '--strict-mcp-config']
       : ['--permission-mode', 'default', '--permission-prompt-tool', 'stdio']),
-    '--settings', JSON.stringify({ permissions }), '--append-system-prompt', agentNotes({ read }),
+    '--settings', JSON.stringify({ permissions }), '--append-system-prompt', agentNotes({ read, drawings }),
     '--disallowedTools', unavailable.join(','), resume ? '--resume' : '--session-id', session]
 }
 
@@ -251,12 +251,12 @@ function openChat({ folder, session, emit, state, installed, starter }) {
     finish(now, now.halt)
   }
 
-  function launch({ read, rules, setup }) {
+  function launch({ read, rules, drawings, setup }) {
     const replies = new Map()
     const self = { setup, strict: rules.ask.some(rule => /^(\*|Edit|Write|MultiEdit|NotebookEdit)/.test(rule)), session: known ?? randomUUID() }
     const program = startProgram({
       program: installed(), starter, cwd: folder,
-      args: claudeArguments({ read, rules, session: self.session, resume: !!known }),
+      args: claudeArguments({ read, rules, drawings, session: self.session, resume: !!known }),
       // Without it a command could go on after the run.
       env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
       read(message) {
@@ -285,11 +285,11 @@ function openChat({ folder, session, emit, state, installed, starter }) {
     return self
   }
 
-  async function begin(now, { text, files = [], rights }) {
+  async function begin(now, { text, files = [], rights, drawings }) {
     if (!await stat(folder).then(found => found.isDirectory(), () => false)) return finish(now, 'folder')
     const read = rights === 'read', rules = await projectRules(folder), content = await messageOf(folder, text, files)
     if (now.done) return
-    const setup = JSON.stringify([read, rules])
+    const setup = JSON.stringify([read, rules, drawings])
     if (live && live.setup !== setup) {
       gone = live.end()
       live = undefined
@@ -300,7 +300,7 @@ function openChat({ folder, session, emit, state, installed, starter }) {
       const ready = await state.check()
       if (now.done) return
       if (ready !== 'ready') return finish(now, ['login', 'old'].includes(ready) ? ready : 'failed')
-      live = launch({ read, rules, setup })
+      live = launch({ read, rules, drawings, setup })
     }
     now.live = live
     await live.ready

@@ -43,7 +43,7 @@ export const defaults = {
 
 /**
  * A small agent for a model on this computer, without a window. ai comes from openModel, folder from openFolder.
- * allow(question, signal) asks the user. Only true counts as yes.
+ * allow(question, signal) asks the user. Only true counts as yes. starter runs the commands, see run() in tools.mjs.
  *
  * emit gets the events:
  *   {type:'text', text}                                  a piece of the answer
@@ -85,10 +85,10 @@ export const defaults = {
  *
  * Only run() ever adds a message of the user, with exactly his words. trace sees requests and answers for a protocol.
  */
-export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {}, messages: saved, limits: own = {} }) {
+export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {}, messages: saved, limits: own = {}, starter }) {
   const limits = { ...defaults, ...own }
   const reserve = Math.min(limits.answer, Math.floor(ai.size / 3))
-  const box = toolbox(folder, limits)
+  const box = toolbox(folder, { ...limits, starter })
   // Either Ollama tells the model about the tools and reads its calls, or both happens here. See calls.mjs.
   const system = { role: 'system', content: instructions + (ai.reads ? toolText(tools) : '') }
   const fixed = messageTokens(system) + (ai.reads ? 0 : tokens(JSON.stringify(tools)) + 200)
@@ -105,6 +105,8 @@ export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {
   let { forged } = facts(messages)
   /** Where the messages of the current run start, and whether his message is not among them */
   let start = 0, dropped = false
+  /** What the model had said when it was stopped */
+  let partial = ''
 
   const estimate = list => fixed + list.reduce((n, m) => n + messageTokens(m), 0)
   const used = () => (measured ? measured.tokens : Math.ceil(estimate(messages.slice(0, counted)) * scale)) +
@@ -195,6 +197,7 @@ export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {
       say(reader?.end())
     } catch (error) {
       trace({ type: 'answer', content, thinking, calls, broken: String(error?.message ?? error) })
+      if (withTools) partial = content.trim()
       signal.throwIfAborted()
       if (until.aborted) throw new Trouble('time')
       throw error
@@ -381,6 +384,8 @@ export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {
         if (thought) uncount()
         thought = false
         const before = messages.map(({ thinking, ...m }) => m), message = { role: 'user', content: String(text) }
+        // The same message again would be there twice in a row otherwise.
+        if (before.at(-1)?.role === 'user') before.push({ role: 'assistant', content: '[This answer broke off.]' })
         messages = [...before, message]
         if (free() < 0) {
           fill()
@@ -388,15 +393,21 @@ export function localAgent({ ai, folder, allow, emit = () => {}, trace = () => {
           return fixed + messageTokens(message) > ai.size - reserve ? 'input' : 'full'
         }
         dropped = false
-        return work(signal)
+        partial = ''
+        try { return await work(signal) } catch (error) {
+          // Without it the model would answer this message together with the next one.
+          if (signal.aborted) messages.push({ role: 'assistant', content: [partial, '[The user stopped this answer.]'].filter(Boolean).join('\n') })
+          throw error
+        }
       })
     },
     /**
      * Replaces the chat by a summary in three lines, only when the user asks for it. What is done says the core, from what
      * really happened. Files read before count as not read by the model, but may still be changed if they are the same.
-     * lang is only used if the chat does not show whether it is German or English.
+     * lang is only used if the chat does not show whether it is German or English. next is a message of the user that did not
+     * fit any more. It is open, in his words.
      */
-    summarize({ lang: other = 'en' } = {}) {
+    summarize({ lang: other = 'en', next } = {}) {
       return guarded(async signal => {
         if (!messages.length) return 'answer'
         const lang = language(messages) ?? other, known = facts(messages), truth = proven(known, await changes(known.files), lang)
@@ -418,7 +429,8 @@ ${happened}`
           // What the model did wrong may go better without the form. Everything else would only happen again.
           if (!['loop', 'thinking', 'empty', 'long'].includes(error.message)) throw error
         }
-        const summary = parts ? threeLines(parts, truth, lang) : freeLines(await ask(free), truth, lang)
+        const all = next ? { ...truth, failed: [...truth.failed, next] } : truth
+        const summary = parts ? threeLines(parts, all, lang) : freeLines(await ask(free), all, lang)
         messages = [{ role: 'assistant', content: `Summary of the chat so far${cut ? ', long messages were shortened for it' : ''}:\n${asData(summary.text)}`, did: asDid({ ...known, lang }) }]
         scale = 1
         counted = 0

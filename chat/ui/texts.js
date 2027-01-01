@@ -63,10 +63,12 @@ export const texts = {
   'step.added': ['{n} Zeile neu | {n} Zeilen neu', '{n} line added | {n} lines added'],
   'step.removed': ['{n} Zeile entfernt | {n} Zeilen entfernt', '{n} line removed | {n} lines removed'],
   'step.noOutput': ['Keine Ausgabe', 'No output'],
+  'step.nothingFound': ['Nichts gefunden', 'Nothing found'],
   'cut.lines': ['{n} Zeile ausgelassen | {n} Zeilen ausgelassen', '{n} line left out | {n} lines left out'],
   'cut.text': ['Der Rest ist zu lang für die Anzeige', 'The rest is too long to show'],
   'slow.offline': ['Keine Verbindung, versucht es weiter', 'No connection, still trying'],
   'slow.busy': ['Gerade überlastet, versucht es weiter', 'Busy right now, still trying'],
+  'slow.waiting': ['Wartet, bis ein anderer lokaler Chat fertig ist', 'Waiting for another local chat to finish'],
 
   'ask.file': ['Darf ich diese Datei ändern?', 'May I change this file?'],
   'ask.create': ['Darf ich diese Datei anlegen?', 'May I create this file?'],
@@ -91,17 +93,19 @@ export const texts = {
   ],
   'ask.programHint': ['Vor jedem Programm frage ich neu.', 'I will ask before every program.'],
   'ask.programHintCodex': [
-    'Programme laufen geschützt. Ich frage, wenn eines mehr darf.',
-    'Programs run in a protected mode. I will ask if one needs more access.'
+    'Dieses Programm läuft ohne Schutz. Ich frage jedes Mal neu.',
+    'This program runs without protection. I will ask every time.'
   ],
   'note.noGuard': [
     'Codex fragt hier vor jedem Programm, auch beim Lesen, weil sein Schutz unter Windows fehlt.',
     'Codex asks before every program here, even for reading, because its Windows protection is not set up.'
   ],
   'note.stale': [
-    'Die Datei hat sich inzwischen geändert. Die KI sieht sie sich noch einmal an.',
-    'The file has changed in the meantime. The AI will look at it again.'
+    'Die Datei hat sich inzwischen geändert. Deine erlaubte Änderung wurde deshalb nicht gemacht.',
+    'The file has changed in the meantime, so the change you allowed was not made.'
   ],
+  'note.unchanged': ['Bei dieser Antwort wurde keine Datei geändert.', 'No file was changed for this answer.'],
+  'note.programFailed': ['Das letzte Programm endete mit einem Fehler.', 'The last program ended with an error.'],
 
   'stuck.title': ['Die lokale KI kommt hier nicht weiter', 'The local AI is stuck'],
   'stuck.repeat': ['Sie hat dreimal dasselbe versucht und dann angehalten.', 'It tried the same thing three times and then stopped.'],
@@ -172,8 +176,9 @@ export const texts = {
   'compose.stop': ['Anhalten', 'Stop'],
   'compose.queued': ['Wird gesendet, sobald die Antwort fertig ist', 'Will be sent when the answer is done'],
   'compose.edit': ['Bearbeiten', 'Edit'],
-  'compose.shared': ['In diesem Ordner arbeitet gerade noch ein anderer Chat.', 'Another chat is working in this folder right now.'],
+  'compose.shared': ['In diesem Ordner ist noch ein anderer Chat beschäftigt oder wartet auf dich.', 'Another chat in this folder is still busy or waiting for you.'],
   'compose.used': ['Chat {percent} % voll', 'Chat {percent}% full'],
+  'compose.usedShort': ['{percent} % voll', '{percent}% full'],
   'compose.usedHint': ['So viel vom Chat ist schon belegt', 'How much of the chat is already used'],
 
   'rights.label': ['Was die KI darf', 'What the AI may do'],
@@ -184,6 +189,10 @@ export const texts = {
   'rights.readNoGuard': [
     'Geht mit Codex erst, wenn sein Schutz unter Windows eingerichtet ist.',
     'Works with Codex once its Windows protection is set up.'
+  ],
+  'rights.readOwnRules': [
+    'Geht mit Codex nicht, weil du dort Programme dauerhaft erlaubt hast.',
+    'Not possible with Codex because you have permanently allowed programs there.'
   ],
   'rights.stops': ['Hält die laufende Arbeit an', 'Stops the current work'],
 
@@ -234,7 +243,29 @@ export const texts = {
   'start.off': ['Läuft gerade nicht', 'Not running'],
   'start.run': ['Starten', 'Start'],
   'start.loaded': ['{done} von {total} GB geladen', '{done} of {total} GB downloaded'],
+  'start.space': ['Zu wenig Platz auf dem PC. Gebraucht werden etwa {size} GB.', 'Not enough space on this PC. About {size} GB are needed.'],
+  'start.internet': ['Der Download ist abgebrochen. Prüfe deine Internetverbindung.', 'The download was interrupted. Check your internet connection.'],
+  'start.setUpFailed': ['Der Download hat nicht geklappt. Versuch es noch einmal.', 'The download did not work. Please try again.'],
   'start.loadingLabel': ['Lokale KI wird geladen', 'Downloading local AI'],
+
+  'draw.title': ['Zeichnungen', 'Drawings'],
+  'draw.close': ['Zeichnungen schließen', 'Close drawings'],
+  'draw.all': ['Alle Zeichnungen', 'All drawings'],
+  'draw.previous': ['Vorherige Datei', 'Previous file'],
+  'draw.next': ['Nächste Datei', 'Next file'],
+  'draw.fileOf': ['{at} von {total}', '{at} of {total}'],
+  'draw.zoomOut': ['Verkleinern', 'Zoom out'],
+  'draw.zoomIn': ['Vergrößern', 'Zoom in'],
+  'draw.fit': ['Ganz anzeigen', 'Fit to view'],
+  'draw.percent': ['{percent} %', '{percent}%'],
+  'draw.full': ['Im ganzen Fenster zeigen', 'Show in full window'],
+  'draw.back': ['Zurück zum Chat', 'Back to chat'],
+  'draw.label': ['Zeichnung {name}', 'Drawing {name}'],
+  'draw.versions': ['Stände', 'Versions'],
+  'draw.current': ['Aktuell', 'Current'],
+  'draw.none': ['Noch keine Zeichnungen in diesem Projekt', 'No drawings in this project yet'],
+  'draw.noneHint': ['Bitte Claude Code oder Codex um einen Entwurf, dann siehst du ihn hier.', 'Ask Claude Code or Codex for a design and it will appear here.'],
+  'draw.cannotShow': ['„{name}“ lässt sich hier nicht anzeigen.', '“{name}” cannot be shown here.'],
 
   'error.failed': ['Das hat nicht geklappt', 'That did not work'],
   'error.store': ['Speichern ging nicht. Ist noch Platz auf dem PC?', 'Could not save. Is there space left on this PC?'],
@@ -243,6 +274,7 @@ export const texts = {
   'error.file.size': ['Datei zu groß. Leg sie in den Projektordner, dann geht es.', 'File too large. Put it in the project folder and try again.'],
   'error.file.sizeImage': ['Datei zu groß.', 'File too large.'],
   'error.file.type': ['Diese Datei geht hier nicht', 'This file cannot be used here'],
+  'error.file.image': ['Die lokale KI kann keine Bilder ansehen.', 'The local AI cannot look at pictures.'],
   'error.file.outside': ['Die Datei muss im Projektordner liegen', 'The file must be in the project folder'],
   'error.file.many': ['Höchstens 10 Dateien', '10 files at most'],
   'error.file.total': ['Zusammen zu viel Text. Lass eine Datei weg.', 'Too much text in total. Leave one file out.'],
@@ -266,6 +298,16 @@ export function t(key, values = {}) {
   const [one, many] = texts[key][index].split(' | ')
   return (many && values.n !== 1 ? many : one).replace(/\{(\w+)\}/g, (_, name) =>
     typeof values[name] === 'number' ? number(values[name]) : values[name])
+}
+
+/** „Heute“, „Gestern“, „28. Dezember“, in another year „28. Dezember 2025“ */
+export function day(at, now = Date.now()) {
+  const date = new Date(at), today = new Date(now)
+  const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000)
+  const year = date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+  if (days !== 0 && days !== 1) return date.toLocaleDateString(language(), { day: 'numeric', month: 'long', year })
+  const word = new Intl.RelativeTimeFormat(language(), { numeric: 'auto' }).format(-days, 'day')
+  return word[0].toUpperCase() + word.slice(1)
 }
 
 /** „um 15:00 Uhr“, on another day „am Montag um 9:00 Uhr“ */

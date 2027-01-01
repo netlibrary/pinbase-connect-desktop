@@ -8,7 +8,9 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
+#if !TESTS
 [assembly: AssemblyTitle("Pinbase Desktop Setup")]
+#endif
 
 namespace Pinbase {
     static class Setup {
@@ -123,18 +125,20 @@ namespace Pinbase {
                         if((code!=0 && code!=3010) || !placed)
                             throw new InvalidOperationException();
                     }
-                    Launch();
+                    Launch(update);
                     return 0;
                 } catch {
                     MessageBox.Show(T("Installation fehlgeschlagen. Prüfe, ob die App beendet ist, und versuche es erneut. Kopplung und Freigaben bleiben erhalten.",
                         "Installation failed. Make sure the app has closed and try again. Your pairing and approvals are kept."),Product,MessageBoxButtons.OK,MessageBoxIcon.Warning);
-                    if(update && File.Exists(App) && !Running()) try { Launch(); } catch {}
+                    if(update && File.Exists(App) && !Running()) try { Launch(true); } catch {}
                     return 1;
                 }
             }
         }
-        static void Launch() {
-            Process.Start(new ProcessStartInfo(App) {UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(App)}).Dispose();
+        static void Launch(bool update) { Process.Start(Command(update)).Dispose(); }
+        // After an update the app starts as quietly as with Windows, see Autostart.Argument. Only a start by hand opens the chats.
+        internal static ProcessStartInfo Command(bool update) {
+            return new ProcessStartInfo(App,update?"--autostart":"") {UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(App)};
         }
     }
 }

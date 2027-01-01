@@ -134,6 +134,7 @@ namespace Pinbase {
             if(args.Length==1 && args[0]==Autostart.Forget) {
                 try { OwnAutostart().Clear(); return 0; } catch { return 1; }
             }
+            // Windows starts the app this way, and so does the installer after an update.
             bool byWindows=args.Length==1 && args[0]==Autostart.Argument;
             if (args.Length == 1 && args[0] == "--check") {
                 foreach (string m in Modules) if (exe.GetManifestResourceInfo(m) == null) return 1;

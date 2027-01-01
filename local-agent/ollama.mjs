@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { win32 } from 'node:path'
+import { Readable } from 'node:stream'
+import { json } from 'node:stream/consumers'
 import { promisify } from 'node:util'
 import { readsHere } from './calls.mjs'
 
@@ -8,6 +10,12 @@ export class Trouble extends Error {}
 
 /** No answer is ever this long, in bytes. Whoever sends more is broken and would only fill the memory. */
 const longest = 4 * 2 ** 20
+/**
+ * So long a model stays on the graphics card after its last answer. It covers reading an answer and writing the next message,
+ * and loading it again takes only seconds. Ollama itself would keep it for five minutes.
+ */
+export const keepMs = 120_000
+const keep = { keep_alive: keepMs / 1000 }
 const local = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/
 /** The way to the Ollama on this computer. An address elsewhere is refused, chats stay here. */
 export function ollama(url = 'http://127.0.0.1:11434', fetcher = fetch) {
@@ -21,22 +29,24 @@ export function ollama(url = 'http://127.0.0.1:11434', fetcher = fetch) {
       signal?.throwIfAborted()
       throw new Trouble('offline', { cause: error })
     }
-    if (response.ok) return response
+    // Node 22 forgets the signal of a fetch when it cleans up its memory. The stream keeps it.
+    if (response.ok) return Readable.fromWeb(response.body, { signal })
     const text = await response.text().catch(() => '')
     throw new Trouble(response.status === 404 && path !== '/api/pull' ? 'missing' : /exceeds.*context|context length/i.test(text) ? 'full' : 'failed', { cause: text.slice(0, 500) })
   }
   return {
-    async show(model, signal) { return (await call('/api/show', { model }, signal)).json() },
-    async loaded(signal) { return (await (await call('/api/ps', undefined, signal)).json()).models ?? [] },
-    async files(signal) { return (await (await call('/api/tags', undefined, signal)).json()).models ?? [] },
+    async version(signal) { return String((await json(await call('/api/version', undefined, signal))).version) },
+    async show(model, signal) { return json(await call('/api/show', { model }, signal)) },
+    async loaded(signal) { return (await json(await call('/api/ps', undefined, signal))).models ?? [] },
+    async files(signal) { return (await json(await call('/api/tags', undefined, signal))).models ?? [] },
     /** Loads the model without asking it anything. */
     async load(model, size, signal) {
-      await (await call('/api/chat', { model, messages: [], stream: false, options: { num_ctx: size } }, signal)).json()
+      await json(await call('/api/chat', { model, messages: [], stream: false, options: { num_ctx: size }, ...keep }, signal))
     },
     /** The answer piece by piece, as Ollama sends it. The last piece has done. */
     async *chat(request, signal) {
       let done = false
-      for await (const piece of pieces(await call('/api/chat', { ...request, stream: true }, signal), signal, longest)) {
+      for await (const piece of pieces(await call('/api/chat', { ...request, stream: true, ...keep }, signal), signal, longest)) {
         done ||= !!piece.done
         yield piece
       }
@@ -48,11 +58,11 @@ export function ollama(url = 'http://127.0.0.1:11434', fetcher = fetch) {
 }
 
 /** The JSON lines of an answer. most limits all of them together, and one line always has the limit of an answer. */
-async function* pieces(response, signal, most = Infinity) {
+async function* pieces(answer, signal, most = Infinity) {
   const decoder = new TextDecoder()
   let rest = '', size = 0
   try {
-    for await (const bytes of response.body) {
+    for await (const bytes of answer) {
       if ((size += bytes.length) > most || rest.length > longest) throw new Trouble('failed', { cause: 'too much' })
       const lines = (rest + decoder.decode(bytes, { stream: true })).split('\n')
       rest = lines.pop()

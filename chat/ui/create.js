@@ -2,7 +2,7 @@ import { h } from './vendor/vue.js'
 import { Compose } from './compose.js'
 import { icon, logo } from './icons.js'
 import { button, folderPath, Menu, visible } from './parts.js'
-import { addProject, agentName, chooseProject, createChat, form, isShared, keep, pickFormFolder, projectOf, state } from './state.js'
+import { addProject, agentName, chooseProject, createChat, form, isShared, keep, noReading, pickFormFolder, projectOf, state } from './state.js'
 import { agentHint, agentLine } from './start.js'
 import { t } from './texts.js'
 
@@ -57,7 +57,7 @@ function place() {
 
 function chooseAgent(agent) {
   form.agent = agent
-  if (agent === 'codex' && form.rights === 'read' && state.agents.find(info => info.agent === agent).guard === false) form.rights = 'ask'
+  if (form.rights === 'read' && noReading(agent)) form.rights = 'ask'
   keep(form)
 }
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { moment, setLanguage, t, texts } from './texts.js'
+import { day, moment, setLanguage, t, texts } from './texts.js'
 
 const names = text => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name))].sort()
 
@@ -29,6 +29,10 @@ test('counts, numbers and times are written like in the language', () => {
   assert.equal(t('step.filesRead', { n: 1 }), 'Read 1 file')
   assert.equal(t('cut.lines', { n: 97_000 }), '97,000 lines left out')
   assert.match(moment(at, at), /^at 3:00\sPM$/)
+  setLanguage('de')
+  assert.deepEqual([0, 1, 3, 90].map(days => day(at - days * 86_400_000, at)), ['Heute', 'Gestern', '1. März', '4. Dezember 2025'])
+  setLanguage('en')
+  assert.deepEqual([0, 1, 3].map(days => day(at - days * 86_400_000, at)), ['Today', 'Yesterday', 'March 1'])
   setLanguage('fr')
   assert.equal(t('step.filesRead', { n: 0 }), '0 Dateien gelesen')
 })

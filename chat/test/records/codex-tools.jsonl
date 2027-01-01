@@ -1,0 +1,39 @@
+{"in":{"id":1,"method":"initialize"}}
+{"out":{"id":1,"result":{"codexHome":"{home}"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"account/read"}}
+{"out":{"id":2,"result":{"requiresOpenaiAuth":false}}}
+{"in":{"id":3,"method":"windowsSandbox/readiness"}}
+{"out":{"id":3,"result":{"status":"ready"}}}
+{"in":{"id":4,"method":"config/read"}}
+{"out":{"id":4,"result":{"config":{"mcp_servers":{"kalender":{}},"developer_instructions":"EIGENES"}}}}
+{"in":{"id":5,"method":"thread/start"}}
+{"out":{"id":5,"result":{"thread":{"id":"id-1"},"cwd":"{folder}"}}}
+{"in":{"id":6,"method":"turn/start"}}
+{"out":{"id":6,"result":{"turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"mcpToolCall","id":"call_1_0","status":"inProgress","server":"kalender","tool":"anlegen","arguments":{"tag":"Montag"}}}}}
+{"out":{"id":0,"method":"mcpServer/elicitation/request","params":{"threadId":"id-1","turnId":"id-2","serverName":"kalender","mode":"form","message":"Allow the kalender MCP server to run tool \"anlegen\"?","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"anlegen","tool_annotations":{"readOnlyHint":false,"destructiveHint":true},"tool_description":"legt an","tool_params":{"tag":"Montag"},"tool_params_display":[{"name":"tag","value":"Montag","display_name":"tag"}]}}}}
+{"in":{"id":0,"result":{"action":"decline","content":null,"_meta":null}}}
+{"out":{"method":"serverRequest/resolved","params":{"threadId":"id-1","requestId":0}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"mcpToolCall","id":"call_1_0","status":"failed","server":"kalender","tool":"anlegen","arguments":{"tag":"Montag"}}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"agentMessage","id":"msg_20","text":""}}}}
+{"out":{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg_20","delta":"Fertig."}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"agentMessage","id":"msg_20","text":"Fertig."}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-2","status":"completed"}}}}
+{"in":{"id":7,"method":"turn/start"}}
+{"out":{"id":7,"result":{"turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"mcpToolCall","id":"call_3_0","status":"inProgress","server":"kalender","tool":"anlegen","arguments":{"tag":"Montag"}}}}}
+{"out":{"id":1,"method":"mcpServer/elicitation/request","params":{"threadId":"id-1","turnId":"id-4","serverName":"kalender","mode":"form","message":"Allow the kalender MCP server to run tool \"anlegen\"?","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"anlegen","tool_annotations":{"readOnlyHint":false,"destructiveHint":true},"tool_description":"legt an","tool_params":{"tag":"Montag"},"tool_params_display":[{"name":"tag","value":"Montag","display_name":"tag"}]}}}}
+{"in":{"id":1,"result":{"action":"accept","content":{},"_meta":null}}}
+{"out":{"method":"serverRequest/resolved","params":{"threadId":"id-1","requestId":1}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"mcpToolCall","id":"call_3_0","status":"completed","server":"kalender","tool":"anlegen","arguments":{"tag":"Montag"},"result":{"content":[{"type":"text","text":"Montag frei"}],"structuredContent":null,"_meta":null}}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"agentMessage","id":"msg_40","text":""}}}}
+{"out":{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-4","itemId":"msg_40","delta":"Fertig."}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"agentMessage","id":"msg_40","text":"Fertig."}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-4","status":"completed"}}}}

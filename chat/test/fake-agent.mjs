@@ -15,13 +15,13 @@ function addition(path, text) {
  * An agent in the same process that does what words in the message ask for, see PLAN.md. state is what check() says and can be
  * a function. calls collects everything the core has asked of it: {name, ...}.
  */
-export function fakeAgent({ state = 'ready', account = 'plan', guard, calls = [], wait = 5 } = {}) {
+export function fakeAgent({ state = 'ready', account = 'plan', guard, rules, calls = [], wait = 5 } = {}) {
   const pause = (factor = 1) => delay(wait * factor)
   return {
     calls,
     async check(age) {
       const now = typeof state === 'function' ? state(age) : state
-      return { state: now, account: now === 'ready' ? account : null, ...(guard === undefined ? {} : { guard }), guide: 'https://code.claude.com/docs/en/setup',
+      return { state: now, account: now === 'ready' ? account : null, ...(guard === undefined ? {} : { guard }), ...(rules ? { rules } : {}), guide: 'https://code.claude.com/docs/en/setup',
         ...(now === 'login' ? { login: { exe: process.execPath, args: ['auth', 'login'] } } : {}) }
     },
     open({ folder, session, lang, dir, emit }) {

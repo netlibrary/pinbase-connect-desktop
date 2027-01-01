@@ -37,7 +37,7 @@ test('Falsche Form ergibt invalid, zu lange Nachrichten auch', async t => {
   const { pick } = await c.pick('folder', w.project)
   const { chat } = await create(c, { pick })
   await c.state(chat.id, 'idle')
-  const wrong = [['erfunden'], ['constructor'], ['drawings.list', { chat: chat.id }], ['agent.setup', { agent: 'local' }], ['agent.signIn', { agent: 'toString' }],
+  const wrong = [['erfunden'], ['constructor'], ['drawings.open', { chat: chat.id, theme: 7 }], ['agent.setup', { agent: 'local' }], ['agent.signIn', { agent: 'toString' }],
     ['chat.send', { chat: chat.id, text: 7 }], ['chat.send', { chat: chat.id, text: ' \n' }], ['chat.send', { chat: chat.id, text: 'x'.repeat(limits.text + 1) }],
     ['chat.send', { chat: chat.id, text: 'x', files: 'a' }], ['chat.send', { chat: chat.id, text: 'x', files: [{ path: 'C:\\x' }] }],
     ['chat.rights', { chat: chat.id, rights: 'alles' }], ['chat.rename', { chat: chat.id, title: ' ' }], ['chat.rename', { chat: chat.id, title: 'x'.repeat(121) }],
@@ -119,7 +119,7 @@ test('Eine Frage zeigt den ganzen Befehl und keine Umkehrzeichen', async t => {
 
 test('Ein Fehler vor dem Speichern hinterlässt nichts, Wahl und Anhang gelten weiter', async t => {
   let state = 'login'
-  const { w, c } = await opened(t, { agents: { claude: fakeAgent({ state: () => state }), codex: fakeAgent({ guard: false }) } })
+  const { w, c } = await opened(t, { agents: { claude: fakeAgent({ state: () => state }), codex: fakeAgent({ guard: false }), local: fakeAgent({ guard: true, rules: true }) } })
   const { pick, path, name } = await c.pick('folder', w.project)
   assert.deepEqual([path, name], [w.project, 'rezeptbuch'])
   const outside = join(w.base, 'notiz.txt')
@@ -127,7 +127,7 @@ test('Ein Fehler vor dem Speichern hinterlässt nichts, Wahl und Anhang gelten w
   const { files: [file] } = await c.pick('files', outside, pick)
   const files = [{ key: file.key }]
   await refused(create(c, { pick, files }), 'agent')
-  await refused(create(c, { pick, files, agent: 'codex', rights: 'read' }), 'rights')
+  for (const agent of ['codex', 'local']) await refused(create(c, { pick, files, agent, rights: 'read' }), 'rights')
   state = 'ready'
   await refused(create(c, { pick, files: [...files, { key: 'f-x' }] }), 'unknown')
   await refused(create(c, { pick, files: Array(11).fill(files[0]) }), 'file.many')

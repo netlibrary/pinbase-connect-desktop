@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { brief, changeFrom, changeOf, stampOf, textOf } from './changes.mjs'
 import { limits } from '../limits.mjs'
+import { temporary } from '../test/folders.mjs'
 
 const lines = (count, word = 'Zeile') => Array.from({ length: count }, (_, i) => word + ' ' + (i + 1))
 
@@ -53,21 +53,19 @@ test('reads the passages an agent reports', () => {
     { path: 'a', kind: 'edit', added: 2, removed: 1, lines: [[' ', 5, 'vor'], ['-', 5, 'alt'], ['+', 6, 'neu'], ['+', 7, 'dazu']], cut: 0 })
 })
 test('a stamp changes with the content, also when a file appears', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'chat-changes-')), file = join(folder, 'a.txt')
-  try {
-    const missing = stampOf(file)
-    assert.equal(textOf(file), null)
-    writeFileSync(file, 'eins')
-    const first = stampOf(file)
-    assert.notEqual(first, missing)
-    assert.equal(stampOf(file), first)
-    writeFileSync(file, 'zwei')
-    assert.notEqual(stampOf(file), first)
-    // The same missing file, but its folder leads somewhere else now
-    const inner = join(folder, 'neu', 'b.txt'), before = stampOf(inner)
-    assert.equal(stampOf(inner), before)
-    mkdirSync(join(folder, 'fremd'))
-    symlinkSync(join(folder, 'fremd'), join(folder, 'neu'), 'junction')
-    assert.notEqual(stampOf(inner), before)
-  } finally { rmSync(folder, { recursive: true }) }
+  const folder = temporary('chat-changes-'), file = join(folder, 'a.txt')
+  const missing = stampOf(file)
+  assert.equal(textOf(file), null)
+  writeFileSync(file, 'eins')
+  const first = stampOf(file)
+  assert.notEqual(first, missing)
+  assert.equal(stampOf(file), first)
+  writeFileSync(file, 'zwei')
+  assert.notEqual(stampOf(file), first)
+  // The same missing file, but its folder leads somewhere else now
+  const inner = join(folder, 'neu', 'b.txt'), before = stampOf(inner)
+  assert.equal(stampOf(inner), before)
+  mkdirSync(join(folder, 'fremd'))
+  symlinkSync(join(folder, 'fremd'), join(folder, 'neu'), 'junction')
+  assert.notEqual(stampOf(inner), before)
 })

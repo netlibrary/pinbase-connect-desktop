@@ -101,7 +101,7 @@ namespace Pinbase {
 #if WEBVIEW
     // The page from chat/ui in WebView2. Everything it loads comes from this program, nothing from the network.
     sealed class WebPage:IChatPage {
-        const string Ui="chat/ui/",Drawings="https://pinbase-drawing.example/";
+        const string Ui="chat/ui/";
         static readonly string[] Menu={"cut","copy","paste","selectAll"};
         static readonly Dictionary<string,object> site=ReadSite();
         readonly ChatHost host;
@@ -138,8 +138,9 @@ namespace Pinbase {
         void Style() { view.DefaultBackgroundColor=frame.BackColor; }
         async void Start() {
             try {
-                // Without this switch, a drawing could tell the network addresses of this PC through WebRTC.
-                var options=new CoreWebView2EnvironmentOptions("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+                // The window needs no network. Without these switches, a drawing could reach it through WebRTC, which no rule of the
+                // page can forbid: The first ends UDP, the others send everything else to a proxy that does not exist.
+                var options=new CoreWebView2EnvironmentOptions("--webrtc-ip-handling-policy=disable_non_proxied_udp --proxy-server=127.0.0.1:9 --proxy-bypass-list=<-loopback>");
                 var environment=await CoreWebView2Environment.CreateAsync(null,host.WebData,options);
                 if(closed) return;
                 await view.EnsureCoreWebView2Async(environment);
@@ -171,7 +172,7 @@ namespace Pinbase {
             settings.IsNonClientRegionSupportEnabled=true;
 
             core.NavigationStarting+=(s,e)=>{ if(!OfPage(e.Uri)) e.Cancel=true; };
-            core.FrameNavigationStarting+=(s,e)=>{ if(!e.Uri.StartsWith(Drawings,StringComparison.Ordinal)) e.Cancel=true; };
+            core.FrameNavigationStarting+=(s,e)=>{ if(DrawingOf(e.Uri)==null) e.Cancel=true; };
             core.NewWindowRequested+=(s,e)=>e.Handled=true;
             core.DownloadStarting+=(s,e)=>{ e.Cancel=true;e.Handled=true; };
             core.PermissionRequested+=(s,e)=>{ e.State=CoreWebView2PermissionState.Deny;e.Handled=true; };
@@ -197,6 +198,12 @@ namespace Pinbase {
             core.WebResourceRequested+=(s,e)=>Answer(environment,e);
         }
         static bool OfPage(string uri) { return uri!=null && uri.StartsWith(Origin,StringComparison.Ordinal); }
+        // The path of a file for a drawing, null for any other address. Uri takes no more than 65519 characters.
+        static string DrawingOf(string uri) {
+            Uri parsed;
+            return Uri.TryCreate(uri,UriKind.Absolute,out parsed) && parsed.Scheme=="https" && parsed.IsDefaultPort &&
+                parsed.Host.EndsWith(".pinbase-drawing.example",StringComparison.Ordinal) ? parsed.AbsolutePath : null;
+        }
 
         void Answer(CoreWebView2Environment environment,CoreWebView2WebResourceRequestedEventArgs e) {
             Func<Stream,int,string,CoreWebView2WebResourceResponse> make=(body,status,headers)=>
@@ -204,16 +211,17 @@ namespace Pinbase {
             string uri=e.Request.Uri;
             // These carry their content with them.
             if(uri.StartsWith("data:",StringComparison.Ordinal) || uri.StartsWith("blob:",StringComparison.Ordinal)) return;
+            string drawing=DrawingOf(uri);
             if(OfPage(uri)) {
-                string file=new Uri(uri).AbsolutePath.Substring(1);
+                string file=uri.Substring(Origin.Length);
                 if(file=="") file="index.html";
                 object type;
                 var stream=((Dictionary<string,object>)site["files"]).TryGetValue(file,out type) ? Assembly.GetExecutingAssembly().GetManifestResourceStream(Ui+file) : null;
                 e.Response=stream==null ? make(null,404,"") :
                     make(stream,200,"Content-Type: "+type+"\r\nContent-Security-Policy: "+site["csp"]+"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store");
-            } else if(uri.StartsWith(Drawings,StringComparison.Ordinal)) {
+            } else if(drawing!=null) {
                 var wait=e.GetDeferral();
-                host.Fetch(new Uri(uri).AbsolutePath,answer=>{
+                host.Fetch(drawing,answer=>{
                     if(!closed) {
                         var body=answer==null ? null : answer["body"] as string;
                         if(body==null || (int)answer["status"]!=200) e.Response=make(null,404,"");

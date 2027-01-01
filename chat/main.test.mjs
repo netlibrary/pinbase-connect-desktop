@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -91,8 +91,9 @@ test('Beenden und ein verschwundenes Fenster speichern „angehalten“ und ende
 test('Der Kern räumt seine Umgebung auf, bevor irgendetwas anderes lädt', async t => {
   const { base, root } = workspace(), home = join(base, 'heim')
   mkdirSync(home)
-  // Nothing of the real user: neither programs nor settings
-  const env = { SystemRoot: process.env.SystemRoot, TEMP: base, USERPROFILE: home, HOME: home, PATH: home, CLAUDE_CONFIG_DIR: home, Anthropic_Api_Key: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDECODE: '1',
+  // Nothing of the real user: neither programs nor settings. Codex is found without a PATH too, unless there is one that comes first.
+  writeFileSync(join(home, 'codex.exe'), '')
+  const env = { SystemRoot: process.env.SystemRoot, TEMP: base, USERPROFILE: home, HOME: home, PATH: home, CLAUDE_CONFIG_DIR: home, CODEX_HOME: home, Anthropic_Api_Key: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDECODE: '1',
     CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_CODE_SESSION_ID: 'x', CODEX_THREAD_ID: 'x', PINBASE_TOKEN: 'x', webview2_user_data_folder: 'x',
     ANTHROPIC_BASE_URL_KEPT: 'x' }
   const code = `process.argv.push('--root', ${JSON.stringify(root)}, '--lang', 'en'); await import(${JSON.stringify(new URL('./main.mjs', import.meta.url).href)});
@@ -100,10 +101,10 @@ test('Der Kern räumt seine Umgebung auf, bevor irgendetwas anderes lädt', asyn
   const core = start(['--input-type=module', '-e', code], env)
   t.after(() => core.child.kill())
   const { names } = await core.until(() => core.messages.find(m => m.names))
-  assert.deepEqual(names.filter(name => /^(anthropic|claudecode|claude_code_|codex_|pinbase_|webview2_)/i.test(name)).sort(), ['ANTHROPIC_BASE_URL_KEPT', 'PINBASE_CHAT'])
+  assert.deepEqual(names.filter(name => /^(anthropic|claudecode|claude_code_|codex_|pinbase_|webview2_)/i.test(name)).sort(), ['ANTHROPIC_BASE_URL_KEPT', 'CODEX_HOME', 'PINBASE_CHAT'])
   const hello = await core.ask('hello')
-  assert.deepEqual([hello.lang, hello.agents.map(agent => agent.agent)], ['en', ['claude']])
-  await core.until(() => core.messages.some(m => m.on === 'agents' && m.agents[0].state === 'missing'))
+  assert.deepEqual([hello.lang, hello.agents.map(agent => agent.agent)], ['en', ['claude', 'codex', 'local']])
+  await core.until(() => core.messages.some(m => m.on === 'agents' && m.agents.every(({ agent, state }) => state === (agent === 'codex' ? 'failed' : 'missing'))))
   core.child.stdin.end()
   assert.equal(await core.ended, 0)
 })

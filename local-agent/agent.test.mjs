@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import assert from 'node:assert/strict'
 import { defaults, instructions } from './agent.mjs'
 import { tokens } from './budget.mjs'
@@ -361,6 +363,20 @@ test('eine Antwort ohne Ende wird abgebrochen', async () => {
     await assert.rejects(async () => { for await (const _ of chat({})) if (sent > 2 ** 24) return }, /failed/)
     assert.ok(closed && sent < 5 * 2 ** 20, sent + ' ' + closed)
   }
+})
+
+test('eine Antwort lässt sich auch nach dem Aufräumen des Speichers anhalten', async t => {
+  const fake = await fakeOllama(t, [{ text: 'Ich denke', hang: true }]), stop = new AbortController()
+  const answer = ollama(fake.url).chat({ messages: [{ role: 'user', content: 'Hallo' }], options: { num_ctx: 8192 } }, stop.signal)
+  await answer.next()
+  const next = answer.next().then(() => 'weiter', error => error.name)
+  setFlagsFromString('--expose-gc')
+  for (let i = 0; i < 3; i++) {
+    runInNewContext('gc')()
+    await wait(20)
+  }
+  stop.abort()
+  assert.equal(await Promise.race([next, wait(2000, 'hängt')]), 'AbortError')
 })
 
 test('gibt sich eine Datei als Nutzer aus, steht das ab da in jeder Frage', async t => {

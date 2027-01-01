@@ -13,13 +13,13 @@ export const state = reactive({
   agents: [],
   view: 'start', // 'start' | 'new' | 'chat' | 'settings'
   chosen: null, // the chat marked in the sidebar, its content may still be on the way
-  open: null, // { id, items, more, folds, details, draft }
+  open: null, // { id, items, more, folds, details, draft, drawings: null or { theme, full, changes } }
   alert: '',
   confirm: null, // { text, action, run }
   spoken: '' // read out by screen readers
 })
 
-export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, rights: 'ask', from: null, hint: '', noFolder: false, ...blank() })
+export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, rights: 'ask', from: null, hint: '', given: { text: '', files: [] }, noFolder: false, ...blank() })
 
 /** The time as the window shows it, a little behind. */
 export const now = ref(Date.now())
@@ -31,6 +31,11 @@ export const projectOf = id => state.projects.find(project => project.id === id)
 export const agentOf = name => state.agents.find(agent => agent.agent === name)
 export const isReady = name => agentOf(name)?.state === 'ready'
 export const agentName = name => t(`agent.${name}`)
+/** Why an agent cannot be held to reading only, as the key of a text. undefined if it can. */
+export function noReading(name) {
+  const { guard, rules } = agentOf(name) ?? {}
+  return guard === false ? 'rights.readNoGuard' : rules ? 'rights.readOwnRules' : undefined
+}
 export const current = computed(() => state.view === 'chat' ? chatOf(state.open?.id) : null)
 export const chatsOf = project => state.chats.filter(chat => chat.project === project).sort((a, b) => b.updated - a.updated)
 const newest = without => state.chats.filter(chat => chat.project !== without).sort((a, b) => b.updated - a.updated)[0]
@@ -52,7 +57,7 @@ export const otherAgent = own => ['claude', 'codex'].find(name => name !== own &
 
 const errorText = (code, image) => {
   if (code === 'state') return ''
-  if (code === 'rights') return t('rights.readNoGuard')
+  if (code === 'rights') return t(noReading('codex') ?? 'error.failed')
   if (code === 'file.size' && image) return t('error.file.sizeImage')
   return t(texts[`error.${code}`] ? `error.${code}` : 'error.failed')
 }
@@ -143,14 +148,27 @@ async function submit(draft, request) {
   }
 }
 
+/** The local AI takes no pictures. */
+export const isBlind = draft => (draft === form ? form.agent : current.value?.agent) === 'local' && draft.files.some(({ kind }) => kind === 'image')
+
 export const canSend = draft => Boolean(draft.text.trim() || draft.files.length) && draft.text.length <= state.limits.text && !draft.sending
-  && current.value?.state !== 'stopping'
+  && !isBlind(draft) && current.value?.state !== 'stopping'
 
 // ---------- Focus
 
 export async function focusMessage() {
   await nextTick()
   document.getElementById('message')?.focus()
+}
+
+/** An agent has moved on, and the button that did it may be gone. Then the focus goes to what comes next. */
+async function keepFocus(at = document.activeElement) {
+  const place = at.closest('.agent, .end')
+  if (!place) return
+  await nextTick()
+  if (at.isConnected) return
+  const next = place.querySelector('button') ?? document.querySelector('.begin button:enabled') ?? document.getElementById('message') ?? place
+  next.focus()
 }
 
 /** The next open question, otherwise the field. */
@@ -198,6 +216,7 @@ export async function openChat(id, anew = false) {
     items: shallowReactive(items.map(shallowReactive)),
     folds: {},
     details: shallowReactive({}),
+    drawings: null,
     draft: { ...blank(), ...draft, text: merge(draft?.text ?? '', typed) }
   }
   state.view = 'chat'
@@ -214,12 +233,18 @@ export async function show(view) {
   act('agents.check')
 }
 
-/** Opens the form. Without anything typed in it, it starts with the project of the open chat. */
+/** Opens the form. Without anything typed in it, it starts with the project of the open chat. `preset` may bring text and files. */
 export async function newChat(preset) {
-  const here = current.value
-  if (preset || !form.text && !form.files.length) {
-    Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: null, rights: 'ask' })
-    if (preset?.text !== undefined) Object.assign(form, { files: [], from: null, hint: '' })
+  const here = current.value, empty = !form.text && !form.files.length
+  if (preset || empty) Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: null, rights: 'ask' })
+  if (empty) Object.assign(form, { from: null, hint: '' })
+  if (empty && state.projects.length) Object.assign(form, { pick: null, name: '' })
+  if (preset?.text !== undefined) {
+    // What the last preset has filled in makes room, but never what the user has written.
+    const { text, files } = preset, { given } = form
+    const own = { text: form.text === given.text ? '' : form.text, files: form.files.filter(({ key }) => !given.files.some(file => file.key === key)) }
+    Object.assign(form, { from: null, hint: '', given: { text, files } })
+    preset = { ...preset, text: merge(text, own.text), files: [...files, ...own.files].slice(0, state.limits.files) }
   }
   Object.assign(form, { error: '', noFolder: false, needsAgent: false }, preset)
   if (preset?.project !== undefined) form.pick = null
@@ -283,6 +308,7 @@ export function foldProject(project, open) {
 
 export async function createChat() {
   if (!hasFolder()) return askForFolder()
+  if (!canSend(form)) return
   const made = await submit(form, message => ask('chat.create', {
     project: form.project,
     ...form.pick ? { pick: form.pick.pick } : { folder: form.folder },
@@ -315,11 +341,7 @@ export async function send() {
   focusMessage()
 }
 
-/** Right after sending, the button for stopping is where the one for sending was. A double click must not stop. */
-export function stop() {
-  const { id, draft } = state.open
-  if (Date.now() - draft.sentAt > 600) act('chat.stop', { chat: id })
-}
+export const stop = () => act('chat.stop', { chat: state.open.id })
 
 export async function sendAgain() {
   const { id, draft } = state.open
@@ -356,6 +378,12 @@ export async function loadEarlier(before) {
   before()
   open.items.unshift(...found.items.map(shallowReactive))
   open.more = found.more
+}
+
+/** Shows the drawings beside the chat, or one of them large. */
+export function showDrawings(theme = null) {
+  state.open.drawings ??= { theme, full: false, changes: 0 }
+  state.open.drawings.theme = theme
 }
 
 export async function loadDetail(i) {
@@ -445,8 +473,10 @@ const events = {
     draft.text = [add.text, draft.text].filter(Boolean).join('\n\n')
     addFiles(draft, add.files.filter(({ key }) => !draft.files.some(file => file.key === key)))
   },
+  drawings({ chat }) { if (chat === state.open?.id && state.open.drawings) state.open.drawings.changes++ },
   agents({ agents }) {
     state.agents = agents
+    keepFocus()
     if (state.view === 'new' && !isReady(form.agent)) completeForm()
     if (state.open && isReady(chatOf(state.open.id)?.agent)) state.open.draft.needsAgent = false
     if (isReady(form.agent)) form.needsAgent = false

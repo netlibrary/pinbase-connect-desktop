@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startCore } from '../core.mjs'
 import { fakeAgent } from './fake-agent.mjs'
+import { temporary } from './folders.mjs'
 
-/** A new folder for a test with a project in it: {base, root, project} */
+/** A new folder for a test with a project in it: {base, root, project}. It goes when the process ends. */
 export function workspace() {
-  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'pinbase-chat-')))
+  const base = temporary('pinbase-chat-')
   const project = join(base, 'rezeptbuch')
   mkdirSync(project)
   writeFileSync(join(project, 'a.txt'), 'Inhalt A\n')

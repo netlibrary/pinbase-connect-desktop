@@ -2,21 +2,22 @@
 // PICTURES=<folder> keeps a picture of every scene, light, dark, English and in every width.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startCore } from '../core.mjs'
 import { workspace } from './client.mjs'
 import { fakeAgent, puppet } from './fake-agent.mjs'
+import { hostilePage } from './hostile.mjs'
 import { sceneCore, scenes, folderPicks } from './scenes.mjs'
-import { chromium, openWindow } from './window.mjs'
+import { launchBrowser, openWindow } from './window.mjs'
 
 const pictures = process.env.PICTURES
 if (pictures) mkdirSync(pictures, { recursive: true })
 const full = { width: 1440, height: 900 }
 const LONG = 'C:\\Users\\beispiel\\Dokumente\\Unterlagen für den Verein 2026 und 2027\\Entwürfe und Korrekturen\\vereinsseite'
 let browser
-before(async () => { browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] }) })
+before(async () => { browser = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'] }) })
 after(() => browser.close())
 
 const clean = ({ seen }) => {
@@ -41,6 +42,7 @@ async function show(name, look, { viewport = full, picture, act = true, ...optio
     clean(window)
   } finally {
     await context.close()
+    core.close()
   }
 }
 
@@ -115,10 +117,11 @@ function weakTexts() {
 function misplaced() {
   const out = []
   if (document.documentElement.scrollWidth > innerWidth || document.body.scrollHeight > innerHeight) out.push('page scrolls')
-  for (const part of document.querySelectorAll('.stream, .foot > div, .page > div, .sidebar, .head')) {
+  for (const part of document.querySelectorAll('.stream, .foot > div, .page > div, .sidebar, .head, .themes, .versions')) {
     if (part.scrollWidth > part.clientWidth + 1) out.push(`${part.className || part.parentElement.className} ${part.scrollWidth} > ${part.clientWidth}`)
   }
   for (const button of document.querySelectorAll('button:not(:disabled), textarea, input')) {
+    if (!button.checkVisibility({ visibilityProperty: true })) continue
     if (button.closest('.sidebar') && !document.querySelector('.over') && innerWidth < 760) continue
     if (document.querySelector('.over') && !button.closest('.sidebar')) continue
     if (document.querySelector('.menu') && !button.closest('.menu')) continue
@@ -139,7 +142,7 @@ for (const [look, options] of Object.entries({ light: {}, dark: { dark: true }, 
         assert.deepEqual(await page.evaluate(misplaced), [])
         assert.equal(await page.evaluate(() => document.documentElement.lang), look === 'en' ? 'en' : 'de')
         assert.doesNotMatch(await page.innerText('body'), /undefined|null|NaN|\{\w+\}|\[object/)
-      }, { ...options, picture: look === 'light' ? '' : look }))
+      }, { ...options, ...look === 'en' && scenes[name].drawn && { scene: { lang: 'en' } }, picture: look === 'light' ? '' : look }))
     }
   })
 }
@@ -156,7 +159,7 @@ for (const [name, options] of Object.entries({
         await page.getByRole('button', { name: 'Leiste ausklappen' }).click()
         await scenes[scene].act(page)
       })
-      const inside = ['DeskSchritte', 'DeskWeiter', 'noGuard'].includes(scene)
+      const inside = ['DeskSchritte', 'DeskWeiter', 'noGuard', 'ownRules'].includes(scene) || scenes[scene].drawn
       await t.test(scene, () => show(scene, async ({ page }) => {
         assert.deepEqual(await page.evaluate(misplaced), [])
       }, { ...options, picture: name.replace(/ %/, ''), scene: narrow && !inside ? { act } : {} }))
@@ -178,9 +181,9 @@ test('the sidebar of a narrow window lies over the chat and leaves after a choic
 }, { viewport: { width: 640, height: 480 } }))
 
 test('contrast mode of Windows: everything keeps a border and a visible focus', async t => {
-  for (const name of ['DeskChat', 'DeskErlauben', 'DeskNeu', 'DeskAnmelden', 'noGuard']) {
+  for (const name of ['DeskChat', 'DeskErlauben', 'DeskNeu', 'DeskAnmelden', 'DeskThemen', 'DeskZeichnungen', 'noGuard']) {
     await t.test(name, () => show(name, async ({ page }) => {
-      const bare = await page.evaluate(() => [...document.querySelectorAll('.button, .send, .compose, .card, .own, .steps, .field')]
+      const bare = await page.evaluate(() => [...document.querySelectorAll('.button, .send, .compose, .card, .own, .steps, .field, .toggle, .preview')]
         .filter(element => getComputedStyle(element).borderTopWidth === '0px').map(element => element.className))
       assert.deepEqual(bare, [])
     }, { picture: 'contrast', context: { forcedColors: 'active' } }))
@@ -393,6 +396,34 @@ test('a question out of view is announced and not declined by accident', async (
   }, { agent: p.agent })
 })
 
+test('after an answer the view goes on to the next question', async () => {
+  let n = 0
+  const ask = () => {
+    p.tell('step', { id: 's' + ++n, kind: 'program', target: 'npm test', state: 'running' })
+    p.tell('ask', { id: 'q' + n, step: 's' + n, kind: 'program', command: 'npm test', simple: false })
+  }
+  const p = puppet({ answer: () => {
+    p.tell('step', { id: 's' + n, kind: 'program', target: 'npm test', state: 'done' })
+    // The question goes, and what comes next is there one frame later.
+    for (const [i, wait] of [20, 40, 60].entries()) setTimeout(() => p.tell('text', { id: `t${n}-${i}`, text: 'Zeile\n\n'.repeat(3) }), wait)
+    setTimeout(ask, 80)
+    return true
+  } })
+  await withCore(async ({ page }) => {
+    await begin(page, 'Los')
+    await page.waitForFunction(() => document.querySelector('.steps .busy'))
+    p.tell('text', { id: 'a', text: 'Zeile\n\n'.repeat(30) })
+    ask()
+    for (let i = 1; i < 8; i++) {
+      await allow(page)
+      await page.waitForFunction(i => document.querySelectorAll('.markdown p').length === 30 + 9 * i && document.querySelector('.ask'), i)
+      await page.waitForTimeout(200)
+      const gap = await page.evaluate(() => { const { scrollHeight, clientHeight, scrollTop } = document.querySelector('.scroll'); return scrollHeight - clientHeight - scrollTop })
+      assert.ok(gap <= 1, `${gap} px are missing at question ${i}`)
+    }
+  }, { agent: p.agent })
+})
+
 test('while the agent stops nothing can be sent, and what was running did not fail', async () => {
   const p = puppet()
   await withCore(async ({ page }) => {
@@ -495,6 +526,94 @@ test('after signing in the card says so', () => show('login', async ({ page }, c
   core.tell({ on: 'agents', agents: [{ agent: 'claude', state: 'ready', account: 'plan', guard: null }] })
   await page.getByRole('heading', { name: 'Du bist wieder angemeldet' }).waitFor()
 }))
+
+test('after signing in, the focus goes to the next step', async () => {
+  const tell = (core, state) => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: 'plan', guard: null }] })
+  const at = page => page.evaluate(() => document.activeElement.textContent)
+  await show('start', async ({ page }, core) => {
+    await page.getByRole('button', { name: 'Anmelden' }).focus()
+    await page.keyboard.press('Enter')
+    tell(core, 'signing')
+    await page.getByRole('button', { name: 'Erneut öffnen' }).waitFor()
+    tell(core, 'ready')
+    await page.getByText('Bereit', { exact: true }).waitFor()
+    assert.equal(await at(page), 'Ersten Chat beginnen')
+  })
+  await show('login', async ({ page }, core) => {
+    await page.getByRole('button', { name: 'Anmelden' }).focus()
+    tell(core, 'ready')
+    await page.getByRole('heading', { name: 'Du bist wieder angemeldet' }).waitFor()
+    assert.equal(await at(page), 'Noch einmal versuchen')
+  })
+})
+
+test('a double click sets up the local AI and does not cancel it', () => show('DeskErsterStart', async ({ page }, core) => {
+  const asked = () => core.sent.filter(({ do: name }) => name.startsWith('agent.')).map(({ do: name }) => name)
+  await page.getByRole('button', { name: 'Einrichten' }).click()
+  core.tell({ on: 'agents', agents: [{ agent: 'local', state: 'loading', account: null, guard: null, done: 0, total: 5.2e9 }] })
+  const cancel = page.getByRole('button', { name: 'Abbrechen' })
+  await cancel.click()
+  assert.deepEqual(asked(), ['agent.setup'])
+  await page.waitForTimeout(650)
+  await cancel.click()
+  assert.deepEqual(asked(), ['agent.setup', 'agent.cancel'])
+}))
+
+test('going on with another AI brings the files along and keeps what was written', async () => {
+  const files = [{ name: 'liste.txt', kind: 'text' }]
+  const histories = { bilder: [{ i: 1, t: 'user', text: 'Speichere alle Bilder kleiner.', files }, { i: 2, t: 'end', code: 'limit', changed: 'none' }] }
+  const other = page => page.getByRole('button', { name: 'Mit Codex weitermachen' }).click()
+  const back = page => page.locator('.chat-row').getByText('Bilder kleiner speichern').click()
+  const text = page => page.locator('#message').inputValue()
+  const pick = async page => {
+    await page.locator('#folder').click()
+    await page.getByRole('option', { name: 'Anderen Ordner wählen' }).click()
+    await page.waitForFunction(() => document.getElementById('folder').textContent.includes('rezeptbuch'))
+  }
+  await show('limit', async ({ page }) => {
+    await other(page)
+    await page.locator('.chip').getByText('liste.txt').waitFor()
+    assert.equal(await text(page), 'Speichere alle Bilder kleiner.')
+    // Left as it is, it makes room for the next one.
+    await back(page)
+    await other(page)
+    await page.locator('.chip').waitFor()
+    assert.equal(await text(page), 'Speichere alle Bilder kleiner.')
+    assert.equal(await page.locator('.chip').count(), 1)
+    await page.locator('#message').fill('Mein eigener Text')
+    await back(page)
+    await other(page)
+    await page.locator('.chip').waitFor()
+    assert.equal(await text(page), 'Speichere alle Bilder kleiner.\n\nMein eigener Text')
+  }, { scene: { histories } })
+  // Without anything typed, „Neuer Chat“ forgets the folder that was picked before.
+  await show('DeskChat', async ({ page }) => {
+    const open = () => page.getByRole('button', { name: 'Neuer Chat' }).click()
+    await open()
+    await pick(page)
+    await page.getByRole('button', { name: 'Einstellungen' }).click()
+    await open()
+    await page.waitForFunction(() => document.getElementById('folder').textContent.includes('vereinsseite'))
+  })
+})
+
+test('the local AI takes no pictures, and says so before sending', () => show('DeskAngehalten', async ({ page }) => {
+  const send = page.getByRole('button', { name: 'Senden' }), says = page.getByText('Die lokale KI kann keine Bilder ansehen.')
+  await says.waitFor()
+  assert.equal(await send.isDisabled(), true)
+  await page.getByRole('button', { name: 'foto.png entfernen' }).click()
+  await says.waitFor({ state: 'detached' })
+  assert.equal(await send.isDisabled(), false)
+}, { scene: { drafts: { einkauf: { text: 'Was ist das?', files: [{ key: 'k', name: 'foto.png', kind: 'image' }] } } } }))
+
+test('a search without a result says so', () => show('DeskSchritte', async ({ page }) => {
+  await page.getByRole('button', { name: /Einmal gesucht/ }).click()
+  await page.getByRole('button', { name: /^Erledigt ?Gesucht/ }).click()
+  await page.getByText('Nichts gefunden').waitFor()
+}, { act: false, scene: {
+  histories: { fotos: [{ i: 1, t: 'user', text: 'Such es.', files: [] }, { i: 2, t: 'step', kind: 'search', target: 'Urlaub', state: 'done', more: true }, { i: 3, t: 'text', text: 'Das gibt es nicht.' }] },
+  details: { 2: { output: '' } }
+} }))
 
 test('text arrives without jumping, and stays put for someone who reads further up', () => withCore(async ({ page }) => {
   await begin(page, '#lesen')
@@ -681,6 +800,293 @@ test('chats that are open elsewhere say so', async () => {
   clean(window)
   await context.close()
 })
+
+// ---------- Drawings
+
+/** Puts a drawing into the folder of a project: draw(project, 'a/current/index.html', '<p>…') */
+function draw(project, path, text) {
+  const file = join(project, 'design', path)
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, text)
+}
+const sheet = page => page.locator('.sheet').boundingBox()
+const shownIn = page => page.frameLocator('.sheet iframe').locator('body')
+
+test('a new drawing appears by itself, large, with versions and in the full window', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  await page.getByRole('button', { name: 'Zeichnungen', exact: true }).click()
+  await page.getByText('Noch keine Zeichnungen in diesem Projekt').waitFor()
+  draw(project, 'kalender/current/index.html', '<title>Kalender</title><body style="margin:0"><div style="width:800px;height:3000px">Neu')
+  await page.getByRole('button', { name: /^Kalender/ }).waitFor({ timeout: 3000 })
+  await page.getByRole('button', { name: /^Kalender/ }).click()
+  await shownIn(page).getByText('Neu').waitFor()
+  // Long pages fill the width, a click on the number shows all of it.
+  await page.waitForFunction(() => {
+    const { width, height } = document.querySelector('.sheet').getBoundingClientRect(), room = document.querySelector('.stage').clientWidth - 80
+    return Math.abs(width - room) < 1 && Math.abs(height - room / 800 * 3000) < 2
+  })
+  await page.getByRole('button', { name: '64 %' }).click()
+  const stage = await page.locator('.stage').boundingBox(), whole = await sheet(page)
+  assert.ok(whole.y >= stage.y && whole.y + whole.height <= stage.y + stage.height)
+  await page.getByRole('button', { name: 'Vergrößern' }).click()
+  await page.getByRole('button', { name: '25 %' }).waitFor()
+  await page.getByRole('button', { name: 'Verkleinern' }).click()
+  await page.getByRole('button', { name: '15 %' }).waitFor()
+
+  // The agent changes it, then keeps the old one as a version.
+  draw(project, 'kalender/current/index.html', '<title>Kalender</title><p>Besser')
+  await shownIn(page).getByText('Besser').waitFor()
+  draw(project, 'kalender/variants/2026-01-02-erste-idee/index.html', '<p>Erste Idee')
+  draw(project, 'kalender/variants/2026-01-02-zweite-idee/index.html', '<p>Zweite Idee')
+  await page.locator('.version').nth(2).waitFor()
+  assert.deepEqual((await page.locator('.version').allInnerTexts()).map(text => text.replace(/ 2026/, '')), ['Aktuell', '2. Januar, Zweite idee', '2. Januar, Erste idee'])
+  await page.locator('.version').first().focus()
+  await page.keyboard.press('ArrowRight')
+  await shownIn(page).getByText('Zweite Idee').waitFor()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await shownIn(page).getByText('Erste Idee').waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement.ariaCurrent), 'true')
+  await page.keyboard.press('ArrowLeft')
+  await shownIn(page).getByText('Zweite Idee').waitFor()
+
+  await page.getByRole('button', { name: 'Im ganzen Fenster zeigen' }).click()
+  assert.deepEqual(await page.evaluate(() => { const { left, width } = document.querySelector('.drawings').getBoundingClientRect(); return [left, width] }), [0, 1440])
+  assert.equal(await page.getByRole('button', { name: 'Neuer Chat' }).isVisible(), false)
+  // Escape: also from inside the page, step by step
+  await shownIn(page).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Neuer Chat' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.theme').waitFor()
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /^Kalender/)
+  await page.keyboard.press('Enter')
+  await shownIn(page).getByText('Besser').waitFor()
+
+  // The topic goes away while it is open.
+  renameSync(join(project, 'design/kalender'), join(project, 'design/Neuer Name'))
+  await page.locator('.theme').getByText('Kalender').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.drawings').waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'drawings')
+}))
+
+test('several files, pictures and what cannot be shown', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  draw(project, 'logo/current/a-hell.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><script>document.title="x"</script></svg>')
+  draw(project, 'logo/current/b.fig', 'x')
+  await page.locator('#drawings').click()
+  await page.getByRole('button', { name: /^Logo/ }).click()
+  await page.getByRole('img', { name: 'Zeichnung A hell' }).waitFor()
+  await page.getByText('1 von 2').waitFor()
+  await page.getByRole('button', { name: '100 %' }).waitFor()
+  assert.deepEqual(await sheet(page).then(({ width, height }) => [width, height]), [200, 100])
+  assert.equal(await page.getByRole('button', { name: 'Vorherige Datei' }).isDisabled(), true)
+  await page.getByRole('button', { name: 'Nächste Datei' }).click()
+  await page.getByText('„B“ lässt sich hier nicht anzeigen.').waitFor()
+  await page.locator('.group').getByText('B', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement.className), 'stage', 'the button with the focus is off now')
+  assert.equal(await page.locator('.versions').count(), 0)
+  await page.getByRole('button', { name: 'Alle Zeichnungen' }).click()
+  await page.getByRole('button', { name: 'Zeichnungen schließen' }).click()
+}))
+
+test('a page does not take the focus, a click and Tab lead there', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  const greedy = n => `<title>Gierig</title><textarea id="x" autofocus style="width:100%;height:80vh"></textarea><p>${n}</p><script>x.focus();setInterval(() => x.focus(), 300)</script>`
+  draw(project, 'gierig/current/index.html', greedy(0))
+  await page.locator('#drawings').click()
+  await page.getByRole('button', { name: /^Gierig/ }).click()
+  await shownIn(page).getByText('0').waitFor()
+  const field = shownIn(page).locator('#x')
+  await page.locator('#message').click()
+  await page.keyboard.type('Das ist nur für den Chat', { delay: 50 })
+  draw(project, 'gierig/current/index.html', greedy(1))
+  await shownIn(page).getByText('1').waitFor()
+  await page.keyboard.type(' und das auch', { delay: 50 })
+  // A key may get lost while the focus comes back, but it never stays away.
+  assert.ok((await page.locator('#message').inputValue()).length > 30)
+  assert.ok((await field.inputValue()).length < 5)
+
+  await field.fill('')
+  const { x, y } = await sheet(page)
+  await page.mouse.click(x + 100, y + 60)
+  await page.waitForTimeout(100)
+  await page.keyboard.type('in der Zeichnung', { delay: 50 })
+  assert.equal(await field.inputValue(), 'in der Zeichnung')
+  await page.locator('.stage').focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('!')
+  assert.equal(await field.inputValue(), 'in der Zeichnung!')
+}))
+
+test('a page that hangs holds up no other', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  draw(project, 'endlos/current/index.html', '<title>Endlos</title><script>for (;;);</script>')
+  draw(project, 'gut/current/index.html', '<title>Gut</title><p>Alles gut')
+  await page.locator('#drawings').click()
+  await page.getByRole('button', { name: /^Endlos/ }).click()
+  await page.locator('.sheet').waitFor()
+  await page.locator('#message').fill('Der Chat geht weiter')
+  await page.getByRole('button', { name: 'Alle Zeichnungen' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: /^Gut/ }).click()
+  await shownIn(page).getByText('Alles gut').waitFor({ timeout: 3000 })
+}))
+
+test('what waits beside a page does not count for its size', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  const body = content => `<body style="margin:0">${content}<div style="width:400px;height:300px">Inhalt</div>`
+  draw(project, 'rand/current/a.html', body('<nav style="position:fixed;left:-300px;width:300px;height:100%">Menü</nav>'))
+  draw(project, 'rand/current/b.html', body('<div style="margin-left:-30px;width:100px">Rand</div>'))
+  await page.locator('#drawings').click()
+  await page.locator('.theme').click()
+  const width = () => page.waitForFunction(() => document.querySelector('.sheet iframe')?.style.width === '400px')
+  await width()
+  await page.getByRole('button', { name: 'Nächste Datei' }).click()
+  await shownIn(page).getByText('Rand').waitFor()
+  await width()
+}))
+
+test('a question behind the drawings is announced there', async () => {
+  const scene = { drawn: { terminseite: 0 } }
+  const announced = page => page.locator('.drawings').getByRole('button', { name: 'Frage ansehen' })
+  const atQuestion = async page => {
+    await page.waitForFunction(() => document.activeElement.classList.contains('ask'))
+    assert.equal(await page.locator('.ask').isVisible(), true)
+  }
+  await show('DeskErlauben', async ({ page }) => {
+    await page.locator('#drawings').click()
+    await page.locator('.theme').click()
+    await page.locator('.sheet').waitFor()
+    assert.equal(await announced(page).isVisible(), false)
+    await page.getByRole('button', { name: 'Im ganzen Fenster zeigen' }).click()
+    if (pictures) await page.screenshot({ path: join(pictures, 'frage-ganzes-fenster.png') })
+    await announced(page).click()
+    await atQuestion(page)
+    assert.equal(await page.locator('.drawings').count(), 1)
+  }, { scene })
+  await show('DeskErlauben', async ({ page }) => {
+    await page.locator('#drawings').click()
+    if (pictures) await page.screenshot({ path: join(pictures, 'frage-schmal.png') })
+    await announced(page).click()
+    await atQuestion(page)
+    assert.equal(await page.locator('.drawings').count(), 0)
+  }, { scene, viewport: { width: 740, height: 600 } })
+})
+
+test('drawings in another folder', async () => {
+  const picks = []
+  await withCore(async ({ page }, { project }) => {
+    picks.push(project)
+    await begin(page, '#text')
+    await idle(page)
+    draw(join(project, 'design'), 'skizze/current/a.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>')
+    await page.locator('#drawings').click()
+    picks[0] = join(project, 'design', 'design')
+    await page.getByRole('button', { name: 'Anderen Ordner wählen' }).click()
+    await page.getByRole('button', { name: /^Skizze/ }).waitFor()
+  }, { picks: () => picks })
+})
+
+test('the chip in a message opens its drawing, Escape in the field closes it before it stops the work', () => show('DeskChat', async ({ page }, core) => {
+  await page.locator('.own').getByRole('button', { name: 'Terminseite' }).click()
+  await page.locator('.version').nth(3).waitFor()
+  await page.locator('#message').focus()
+  await page.keyboard.press('Escape')
+  await page.locator('.theme').first().waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.drawings').waitFor({ state: 'detached' })
+  assert.ok(!core.sent.some(request => request.do === 'chat.stop'))
+  assert.ok(core.sent.some(request => request.do === 'drawings.close'))
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'message')
+  await page.keyboard.press('Escape')
+  assert.ok(core.sent.some(request => request.do === 'chat.stop'))
+}, { scene: { drawn: { terminseite: 0 } } }))
+
+test('without room for both, the drawings lie over the chat', () => show('DeskZeichnungen', async ({ page }) => {
+  const tabbed = new Set()
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press('Tab')
+    tabbed.add(await page.evaluate(() => document.activeElement.closest('.chat') ? 'chat' : 'else'))
+  }
+  assert.ok(!tabbed.has('chat'))
+  await page.keyboard.press('Control+b')
+  assert.deepEqual(await page.evaluate(misplaced), [])
+  await page.keyboard.press('Escape')
+  await page.locator('.stage').waitFor()
+  await page.getByRole('button', { name: 'Im ganzen Fenster zeigen' }).click()
+  await page.getByRole('button', { name: 'Leiste ausklappen' }).click()
+  await page.getByRole('button', { name: 'Einstellungen' }).waitFor()
+  assert.equal(await page.locator('.drawings.full').count(), 0)
+}, { viewport: { width: 740, height: 600 } }))
+
+test('a hostile page stays locked in', async () => {
+  const hostile = await hostilePage()
+  try {
+    await withCore(async ({ page, seen }, { project }) => {
+      await begin(page, '#text')
+      await idle(page)
+      draw(project, 'angriff/current/index.html', hostile.html)
+      const chat = await page.locator('.stream').innerText()
+      await page.locator('#drawings').click()
+      await page.getByRole('button', { name: /^Angriff/ }).click()
+      hostile.judge(await shownIn(page).locator('#t:not(:text-is("start"))').innerText())
+      const { width } = await sheet(page)
+      assert.ok(width > 100 && width < 600, 'sizes that make no sense do not count')
+      await page.waitForTimeout(1500)
+      assert.deepEqual(seen.strays, [], 'nothing has reached the network')
+      assert.equal(hostile.packets, 0)
+      assert.equal(page.context().pages().length, 1)
+      assert.match(page.url(), /^https:\/\/pinbase-desktop\.example\//)
+      assert.equal(await page.locator('.stream').innerText(), chat)
+      assert.ok(!page.frames().some(frame => frame.url().includes('boese')))
+      // The window still works and only what it said itself has arrived.
+      assert.deepEqual(seen.dropped, [])
+      seen.errors.length = 0 // Chromium names what it has blocked
+    })
+  } finally { hostile.close() }
+})
+
+test('40 topics stay smooth', () => withCore(async ({ page }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  for (let i = 0; i < 40; i++) {
+    draw(project, `thema-${i}/current/index.html`, `<title>Thema ${i}</title><body style="margin:0;background:#def">${'<p style="font:20px sans-serif">Zeile mit etwas Text darin</p>'.repeat(60)}<script>let n=0;for(let i=0;i<3e6;i++)n+=i</script>`)
+    draw(project, `thema-${i}/variants/2026-01-01/index.html`, '<p>Alt')
+  }
+  const before = Date.now()
+  await page.locator('#drawings').click()
+  await page.locator('.theme').nth(39).waitFor({ state: 'attached' })
+  const listed = Date.now() - before
+  await page.waitForTimeout(500)
+  const count = () => page.locator('.themes iframe').count()
+  const first = await count()
+  assert.ok(first > 3 && first <= 12, `${first} pages at once`)
+  const worst = await page.evaluate(async () => {
+    const box = document.querySelector('.themes')
+    let last = performance.now(), worst = 0
+    while (box.scrollTop + box.clientHeight < box.scrollHeight - 1) {
+      box.scrollTop += 60
+      await new Promise(requestAnimationFrame)
+      const now = performance.now()
+      worst = Math.max(worst, now - last)
+      last = now
+    }
+    return worst
+  })
+  const opened = Date.now()
+  await page.locator('.theme').nth(39).click()
+  await shownIn(page).getByText('Zeile mit etwas Text darin').first().waitFor()
+  const large = Date.now() - opened
+  console.log(`# 40 topics: listed in ${listed} ms, longest frame while scrolling ${Math.round(worst)} ms, large after ${large} ms`)
+  assert.ok(listed < 1500 && worst < 150 && large < 1500, JSON.stringify({ listed, worst, large }))
+}))
 
 test('links open in the browser of the user, and the page itself never leaves', () => show('markdown', async ({ page, seen }) => {
   await page.getByRole('link', { name: 'Anleitung' }).click()

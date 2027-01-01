@@ -29,6 +29,7 @@
   --plus: light-dark(#e3f3e8, #173a31);
   --minus: light-dark(#fbe6e8, #45243a);
   --own: light-dark(#ebeefd, #1c2a50);
+  --stage: light-dark(#e9edf9, #0c1221);
 }
 
 * { box-sizing: border-box; }
@@ -42,8 +43,8 @@ button { background: none; border: 0; padding: 0; text-align: inherit; cursor: p
 button:disabled { cursor: default; }
 svg { flex: none; }
 :focus-visible { outline: 2px solid var(--primary-fill); outline-offset: 2px; }
-.scroll:focus-visible, .projects:focus-visible, .what:focus-visible, .diff:focus-visible, pre:focus-visible { outline-offset: -2px; }
-.scroll, .foot, .projects, .page, .what, .diff, .box, .menu, pre, .table, textarea { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.scroll:focus-visible, .drawings:focus-visible, .stage:focus-visible, .projects:focus-visible, .what:focus-visible, .diff:focus-visible, pre:focus-visible { outline-offset: -2px; }
+.scroll, .foot, .projects, .page, .themes, .none, .stage, .versions > div, .what, .diff, .box, .menu, pre, .table, textarea { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 /* What is only read out must scroll along instead of making the window longer */
 .scroll, .projects, .page { position: relative; }
 
@@ -256,9 +257,60 @@ button.tool:hover, button.tool[aria-expanded=true] { background: var(--hover); }
 .send.second { background: var(--accent); color: var(--primary); }
 .fill { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 500; color: var(--faint); white-space: nowrap; }
 .fill i { display: block; width: 54px; height: 6px; border-radius: 9px; background: var(--line); overflow: hidden; }
-.fill b { display: block; height: 100%; border-radius: 9px; background: var(--faint); }
+.fill i > b { display: block; height: 100%; border-radius: 9px; background: var(--faint); }
+.fill > b { display: none; font-weight: inherit; }
 .fill.full { color: var(--warning); font-weight: 620; }
-.fill.full b { background: var(--warning); }
+.fill.full i > b { background: var(--warning); }
+
+/* Drawings beside the chat */
+.toggle { display: inline-flex; align-items: center; gap: 7px; height: 34px; flex: none; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; font-weight: 560; white-space: nowrap; }
+.toggle:is(:hover, [aria-expanded=true]) { background: var(--accent); }
+.toggle[aria-expanded=true] { border-color: var(--accent); color: var(--primary); }
+button.chip:hover > span { text-decoration: underline; }
+.drawings { container-type: inline-size; flex: 0 0 min(52%, max(600px, 40%)); min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); }
+/* The scroll bar takes the rest of the usual 28px. */
+.chat:has(+ .drawings) :is(.scroll, .foot) { padding-inline: 18px; }
+.drawings .head { padding: 0 12px 0 20px; background: var(--raised); }
+.drawings .head.inner { padding-left: 12px; }
+.drawings h2 { flex: 1; font-size: 16px; line-height: 1.5; font-weight: 660; letter-spacing: -.01em; color: var(--strong); }
+.group { display: flex; align-items: center; font-size: 13px; font-weight: 560; white-space: nowrap; }
+.group > .clip { max-width: 150px; }
+.group button:disabled { opacity: .4; background: none; }
+.percent { width: 46px; height: 34px; border-radius: 8px; text-align: center; }
+.percent:hover { background: var(--accent); }
+.themes { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 18px; align-content: start; }
+.theme { display: block; min-width: 0; border-radius: 10px; }
+.theme b, .theme small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme b { margin-top: 9px; font-size: 14px; line-height: 1.4; font-weight: 620; color: var(--strong); }
+.theme small { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--faint); }
+.preview { container-type: inline-size; display: grid; place-items: center; aspect-ratio: 270 / 184; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; color: #4e576b; }
+.theme:hover .preview { border-color: var(--primary-fill); }
+.preview img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+iframe { border: 0; background: #fff; color-scheme: light; transform-origin: 0 0; }
+/* Drawn in its own width and made as small as its box. tan(atan2()) divides two lengths. */
+.preview iframe { place-self: start; width: var(--width); height: calc(var(--width) * .7); transform: scale(tan(atan2(100cqw, var(--width)))); }
+.none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; padding: 0 60px 60px; text-align: center; text-wrap: balance; color: var(--faint); }
+.none h3 { margin-top: 14px; font-size: 16px; line-height: 1.5; font-weight: 640; color: var(--strong); }
+.none p { margin-top: 5px; color: var(--muted); }
+.none .button { margin-top: 18px; }
+.none .error { margin-top: 12px; color: var(--bad); }
+.stage { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 36px 40px; background: var(--stage); }
+.sheet { flex: none; margin: auto; border-radius: 6px; overflow: hidden; background: #fff; outline: 1px solid var(--line); box-shadow: 0 8px 30px rgb(14 20 48 / .2); }
+.sheet > * { display: block; }
+.sheet > img { width: 100%; height: 100%; }
+.cannot { margin: auto; color: var(--muted); }
+/* Only where the drawings hide the question */
+.drawings:not(.full) > .to-question { display: none; }
+.drawings > .to-question { margin: 10px auto; flex: none; }
+.versions { flex: none; padding: 12px 0 0; border-top: 1px solid var(--line); background: var(--raised); }
+.versions .label { margin: 0 20px 4px; }
+.versions > div:last-child { display: flex; gap: 17px; overflow-x: auto; padding: 5px 20px 14px; }
+.version { width: 126px; flex: none; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.version .preview { aspect-ratio: 126 / 88; border-radius: 7px; margin-bottom: 7px; }
+.version[aria-current] { font-weight: 640; color: var(--primary); }
+.version[aria-current] .preview { outline: 2px solid var(--primary-fill); outline-offset: 2px; }
+.drawings.full { position: absolute; z-index: 3; inset: 0; border: 0; border-top: 1px solid var(--line); }
+.columns:has(.drawings.full) :is(.sidebar, .chat) { visibility: hidden; }
 
 /* Pages: start, new chat, settings */
 .page { flex: 1; min-width: 0; display: flex; padding: 24px 28px; overflow: auto; }
@@ -318,11 +370,21 @@ button.agent:focus-visible { outline-offset: -3px; border-radius: 13px; }
 .confirm .buttons { margin-top: 18px; justify-content: flex-end; }
 .alert { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 16px; border: 1px solid var(--bad); border-radius: 10px; background: var(--raised); color: var(--bad); font-weight: 560; box-shadow: 0 8px 28px rgb(14 20 48 / .2); }
 
+/* Not enough room for both */
+@media (max-width: 1099px) {
+  .main:has(.drawings:not(.full)) { position: relative; }
+  .drawings:not(.full) { position: absolute; inset: 0; border: 0; }
+  .drawings:not(.full) > .to-question { display: flex; }
+  .chat:has(+ .drawings) { visibility: hidden; }
+}
+@media (min-width: 1100px) { .drawings .error { display: none; } }
 @media (max-width: 759px) {
   .over .sidebar { position: absolute; z-index: 2; inset: 0 auto 0 0; max-width: calc(100vw - 40px); border-right: 1px solid var(--line); border-top: 1px solid var(--line); }
   .veil { position: absolute; z-index: 1; inset: 0; background: rgb(14 20 48 / .35); }
 }
 @media (max-width: 620px) {
+  .toggle { width: 34px; padding: 0 7px; }
+  .toggle > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .head { padding: 0 10px 0 16px; }
   .scroll, .foot { padding-inline: 14px; }
   .page { padding: 18px 16px; }
@@ -334,17 +396,42 @@ button.agent:focus-visible { outline-offset: -3px; border-radius: 13px; }
   .agent-text { flex-basis: 60%; }
   .box { margin-left: 12px; }
 }
-/* The row under the field gives up the name of the agent first */
+/* The row under the field gives up the bar first, then the name of the agent */
 @container (max-width: 540px) {
-  .who > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
-}
-@container (max-width: 440px) {
   .fill i { display: none; }
+  .fill > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fill > b { display: block; }
+  .who { flex-shrink: 1000; }
+}
+@container (max-width: 430px) {
+  .who > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @container (max-width: 330px) {
   .fill i { display: block; width: 34px; }
+  .fill > b { display: none; }
   .fill { position: relative; }
   :is(.tool, .fill) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container (min-width: 900px) {
+  .themes { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+}
+@container (max-width: 460px) {
+  .drawings .head { gap: 4px; }
+  .stage { padding: 16px; }
+  .group > span { display: none; }
+  .none { padding: 16px; }
+}
+@container (max-width: 380px) {
+  .percent { display: none; }
+}
+@container (max-width: 340px) {
+  .themes { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 560px) {
+  .stage { padding: 16px; }
+  .versions .label, .version .preview { display: none; }
+  .version { width: auto; max-width: 160px; }
+  .versions > div:last-child { padding: 0 20px 10px; }
 }
 @media (max-height: 420px) {
   .head { height: 50px; }
@@ -362,9 +449,11 @@ button.agent:focus-visible { outline-offset: -3px; border-radius: 13px; }
 @media (forced-colors: active) {
   .chat-row.on, .agent.on, .button.chosen, .settings-link.on { outline: 2px solid Highlight; outline-offset: -2px; }
   .send, .icon-button, .tool { border: 1px solid ButtonText; }
-  .fill b, .progress b, .on > .radio::after, .step-mark.dot::after { background: Highlight; }
+  .fill i > b, .progress b, .on > .radio::after, .step-mark.dot::after { background: Highlight; }
   .fill i, .progress { border: 1px solid CanvasText; }
   .compose:has(textarea:focus), .search:focus-within { outline: 2px solid Highlight; }
   .menu button:focus { outline: 2px solid Highlight; outline-offset: -2px; }
   .own, .steps, .markdown pre { border: 1px solid CanvasText; }
+  .toggle[aria-expanded=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .version[aria-current] { text-decoration: underline; }
 }

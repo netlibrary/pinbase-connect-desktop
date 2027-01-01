@@ -100,8 +100,11 @@ export function endTitle(item, { agent, folder }) {
   }
 }
 
-/** A new chat with the last own message, for the same project and folder. */
-const again = (chat, agent, more) => newChat({ project: chat.project, folder: chat.folder, agent, from: chat.id, text: lastOwnText(), ...more })
+/** A new chat with the last own message and its files, for the same project and folder. */
+async function again(chat, agent, more) {
+  const files = more?.files ?? (await act('chat.files', { chat: chat.id }))?.files ?? []
+  newChat({ project: chat.project, folder: chat.folder, agent, from: chat.id, text: lastOwnText(), ...more, files })
+}
 const primary = (text, onClick) => button(text, onClick, { primary: true })
 const retry = () => primary(t('end.again'), sendAgain)
 const switchTo = (chat, agent) => button(t('stuck.switch', { agent: agentName(agent) }), () => again(chat, agent))
@@ -122,7 +125,10 @@ function next(item, chat) {
       ? [primary(t('first.choose'), () => move(chat)), button(t('end.folderCheck'), () => act('project.check', { project: chat.project }))]
       : chat.state === 'held' && retry()
     case 'broken': return primary(t('end.continue'), () => sendText(t('end.continue')))
-    case 'input': return primary(t('end.newChat'), () => again(chat, chat.agent, { text: state.open.draft.text || lastOwnText() }))
+    case 'input': return primary(t('end.newChat'), () => {
+      const { text, files } = state.open.draft
+      again(chat, chat.agent, text || files.length ? { text, files } : {})
+    })
     case 'lost': return primary(t('end.newChat'), () => again(chat, chat.agent, { text: recap() }))
     default: return retry()
   }
@@ -147,7 +153,7 @@ const summaryLine = line => {
 }
 
 function full(item, chat) {
-  const continued = { hint: t('new.summaryFrom', { chat: chat.title }), text: item.summary }
+  const continued = { hint: t('new.summaryFrom', { chat: chat.title }), text: item.summary, files: [] }
   return item.summary ? [
     h('p', t('full.body')),
     h('div', { class: 'summary' }, item.summary.split('\n').map(summaryLine)),

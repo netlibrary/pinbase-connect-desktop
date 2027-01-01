@@ -1,0 +1,75 @@
+{"in":{"id":1,"method":"initialize"}}
+{"out":{"id":1,"result":{"codexHome":"{home}"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"account/read"}}
+{"out":{"id":2,"result":{"requiresOpenaiAuth":false}}}
+{"in":{"id":3,"method":"windowsSandbox/readiness"}}
+{"out":{"id":3,"result":{"status":"notConfigured"}}}
+{"in":{"id":4,"method":"config/read"}}
+{"out":{"id":4,"result":{"config":{"mcp_servers":{"kalender":{}},"developer_instructions":"EIGENES"}}}}
+{"in":{"id":5,"method":"thread/start"}}
+{"out":{"id":5,"result":{"thread":{"id":"id-1"},"cwd":"{folder}"}}}
+{"in":{"id":6,"method":"turn/start"}}
+{"out":{"id":6,"result":{"turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1798750000}}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-2","willRetry":false,"error":{"message":"You’ve hit your usage limit. Try again at 9:46 PM.","codexErrorInfo":"usageLimitExceeded"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-2","status":"failed","error":{"message":"You’ve hit your usage limit. Try again at 9:46 PM.","codexErrorInfo":"usageLimitExceeded"}}}}}
+{"in":{"id":7,"method":"turn/start"}}
+{"out":{"id":7,"result":{"turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-4","willRetry":false,"error":{"message":"Quota exceeded. Check your plan and billing details.","codexErrorInfo":"usageLimitExceeded"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-4","status":"failed","error":{"message":"Quota exceeded. Check your plan and billing details.","codexErrorInfo":"usageLimitExceeded"}}}}}
+{"in":{"id":8,"method":"turn/start"}}
+{"out":{"id":8,"result":{"turn":{"id":"id-6","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-6","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-6","item":{"type":"userMessage","id":"id-7"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-6","item":{"type":"userMessage","id":"id-7"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-6","willRetry":false,"error":{"message":"x","codexErrorInfo":"modelNotFound"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-6","status":"failed","error":{"message":"x","codexErrorInfo":"modelNotFound"}}}}}
+{"in":{"id":9,"method":"turn/start"}}
+{"out":{"id":9,"result":{"turn":{"id":"id-8","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-8","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-8","item":{"type":"userMessage","id":"id-9"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-8","item":{"type":"userMessage","id":"id-9"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-8","willRetry":false,"error":{"message":"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.","codexErrorInfo":"contextWindowExceeded"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-8","status":"failed","error":{"message":"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.","codexErrorInfo":"contextWindowExceeded"}}}}}
+{"in":{"id":10,"method":"turn/start"}}
+{"out":{"id":10,"result":{"turn":{"id":"id-10","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-10","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-10","item":{"type":"contextCompaction","id":"id-11"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-10","willRetry":true,"error":{"message":"Reconnecting... 1/1","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":401}}}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-10","item":{"type":"userMessage","id":"id-12"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-10","item":{"type":"userMessage","id":"id-12"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-10","willRetry":false,"error":{"message":"unexpected status 401 Unauthorized: Kein Zugang, url: http://127.0.0.1:1/v1/responses","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-10","status":"failed","error":{"message":"unexpected status 401 Unauthorized: Kein Zugang, url: http://127.0.0.1:1/v1/responses","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}}}}}
+{"in":{"id":11,"method":"turn/start"}}
+{"out":{"id":11,"result":{"turn":{"id":"id-13","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-13","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-13","item":{"type":"contextCompaction","id":"id-14"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-13","willRetry":true,"error":{"message":"Reconnecting... 1/1","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-13","item":{"type":"userMessage","id":"id-15"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-13","item":{"type":"userMessage","id":"id-15"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-13","willRetry":false,"error":{"message":"We’re currently experiencing high demand, which may cause temporary errors.","codexErrorInfo":"internalServerError"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-13","status":"failed","error":{"message":"We’re currently experiencing high demand, which may cause temporary errors.","codexErrorInfo":"internalServerError"}}}}}
+{"in":{"id":12,"method":"turn/start"}}
+{"out":{"id":12,"result":{"turn":{"id":"id-16","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-16","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-16","item":{"type":"contextCompaction","id":"id-17"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-16","willRetry":true,"error":{"message":"Reconnecting... 1/1","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-16","item":{"type":"userMessage","id":"id-18"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-16","item":{"type":"userMessage","id":"id-18"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-16","willRetry":false,"error":{"message":"stream disconnected before completion: error sending request","codexErrorInfo":"other"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-16","status":"failed","error":{"message":"stream disconnected before completion: error sending request","codexErrorInfo":"other"}}}}}
+{"in":{"id":13,"method":"turn/start"}}
+{"out":{"id":13,"result":{"turn":{"id":"id-19","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-19","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-19","item":{"type":"contextCompaction","id":"id-20"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-19","item":{"type":"userMessage","id":"id-21"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-19","item":{"type":"userMessage","id":"id-21"}}}}
+{"out":{"method":"error","params":{"threadId":"id-1","turnId":"id-19","willRetry":false,"error":{"message":"{\"error\":{\"code\":\"invalid_request_error\",\"type\":\"invalid_request_error\",\"message\":\"falsch\"}}","codexErrorInfo":"other"}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-19","status":"failed","error":{"message":"{\"error\":{\"code\":\"invalid_request_error\",\"type\":\"invalid_request_error\",\"message\":\"falsch\"}}","codexErrorInfo":"other"}}}}}

@@ -2,25 +2,30 @@ import { h } from './vendor/vue.js'
 import { icon, logo, stopIcon } from './icons.js'
 import { iconButton, Menu, visible } from './parts.js'
 import { agentLine } from './start.js'
-import { agentName, agentOf, attach, canSend, detach, keep, pasteImage, state } from './state.js'
+import { agentName, agentOf, attach, canSend, detach, isBlind, keep, noReading, pasteImage, showDrawings, state } from './state.js'
 import { t } from './texts.js'
 
 const levels = ['read', 'ask', 'write']
 const symbols = { read: 'eye', ask: 'hand', write: 'edit' }
 const fileSymbols = { image: 'image', text: 'file', path: 'file' }
 
-/** An attached file or drawing. `remove` adds the button for taking it out again. */
-export const fileChip = (file, remove) => h('span', { class: ['chip', { drawing: file.drawing }], key: file.key ?? file.name }, [
-  icon(file.drawing ? 'palette' : fileSymbols[file.kind], 16),
-  h('span', { class: 'clip' }, visible(file.drawing?.name ?? file.name)),
-  remove && iconButton('close', t('compose.detach', { name: file.name }), remove, { size: 15 })
-])
+/** An attached file, or a drawing to open. `remove` adds the button for taking it out again. */
+export function fileChip(file, remove) {
+  const { drawing } = file, opens = drawing && !remove
+  return h(opens ? 'button' : 'span', {
+    class: ['chip', { drawing }], key: file.key ?? file.name, ...opens && { type: 'button', onClick: () => showDrawings(drawing.theme) }
+  }, [
+    icon(drawing ? 'palette' : fileSymbols[file.kind], 16),
+    h('span', { class: 'clip' }, visible(drawing?.name ?? file.name)),
+    remove && iconButton('close', t('compose.detach', { name: file.name }), remove, { size: 15 })
+  ])
+}
 
 function rightsItems(agent, rights, busy) {
-  const locked = agent === 'codex' && agentOf('codex')?.guard === false
+  const locked = noReading(agent)
   return ['ask', 'write', 'read'].map(level => ({
-    key: level, text: t(`rights.${level}`), icon: symbols[level], off: level === 'read' && locked,
-    hint: level === 'read' && locked ? t('rights.readNoGuard')
+    key: level, text: t(`rights.${level}`), icon: symbols[level], off: level === 'read' && Boolean(locked),
+    hint: level === 'read' && locked ? t(locked)
       : busy && levels.indexOf(level) < levels.indexOf(rights) ? t('rights.stops')
         : level === 'read' && t('rights.readHint')
   }))
@@ -44,7 +49,7 @@ export const Compose = {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
         this.$emit('send')
-      } else if (event.key === 'Escape' && this.running) this.$emit('stop')
+      } else if (event.key === 'Escape' && this.running && !state.open.drawings) this.$emit('stop')
     },
     paste(event) {
       const { items, types } = event.clipboardData
@@ -52,11 +57,15 @@ export const Compose = {
       event.preventDefault()
       pasteImage(this.draft)
     },
+    /** Right after sending, this button is where the one for sending was. A double click must not stop. */
+    pressStop() {
+      if (Date.now() - this.draft.sentAt > 600) this.$emit('stop')
+    },
     buttons() {
       const { draft, running } = this
       const filled = Boolean(draft.text || draft.files.length)
       return [
-        running && h('button', { type: 'button', key: 'stop', class: ['send', { second: filled }], 'aria-label': t('compose.stop'), title: t('compose.stop'), onClick: () => this.$emit('stop') }, stopIcon()),
+        running && h('button', { type: 'button', key: 'stop', class: ['send', { second: filled }], 'aria-label': t('compose.stop'), title: t('compose.stop'), onClick: this.pressStop }, stopIcon()),
         (filled || !running) && h('button', { type: 'button', key: 'send', class: 'send', 'aria-label': t('compose.send'), title: t('compose.send'), disabled: !canSend(draft), onClick: () => this.$emit('send') }, icon('up', 20))
       ]
     },
@@ -64,13 +73,13 @@ export const Compose = {
       const { fill } = this.chat ?? {}
       if (fill == null) return null
       return h('span', { class: ['fill', { full: fill >= 100 }], title: t('compose.usedHint') },
-        [h('i', h('b', { style: { width: `${fill}%` } })), h('span', t('compose.used', { percent: fill }))])
+        [h('i', h('b', { style: { width: `${fill}%` } })), h('span', t('compose.used', { percent: fill })), h('b', { 'aria-hidden': 'true' }, t('compose.usedShort', { percent: fill }))])
     }
   },
   render() {
     const { draft, agent, chat, closed } = this
     const long = draft.text.length > state.limits.text
-    const error = long ? t('error.long') : draft.error || state.alert
+    const error = long ? t('error.long') : isBlind(draft) ? t('error.file.image') : draft.error || state.alert
     const info = agentOf(agent)
     return [
       draft.needsAgent && info && info.state !== 'ready' && h('div', { class: 'card notice' }, agentLine(info)),

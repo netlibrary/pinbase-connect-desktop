@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { asData, callBook, ends, head, repeating, tokens } from './budget.mjs'
 import { bounds, clean, shorten } from './detail.mjs'
@@ -306,6 +307,23 @@ test('was ein Befehl im Hintergrund zurücklässt, hält den Lauf nicht auf und 
   const { use } = place(t)
   const { text } = await use('run_command', { command: `start /b "" ${node} -e "setInterval(() => {}, 1000)"` })
   assert.match(text, /left a program running, which was stopped/)
+})
+
+// The built app holds the starter: npm run build:windows
+const starter = fileURLToPath(new URL('../dist/app/Pinbase Agent Connector.exe', import.meta.url))
+test('mit dem Starter endet auch, was niemandem mehr gehört', { skip: !windows || !existsSync(starter) }, async t => {
+  const lost = 'import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs"; const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" }); writeFileSync("pid", String(c.pid)); c.unref()'
+  const stop = new AbortController(), { use, read } = place(t, { 'los.mjs': lost, 'größe.txt': 'x' }, { starter })
+  const running = use('run_command', { command: `${node} los.mjs & echo läuft & ${node} -e "setInterval(() => {}, 1000)"` }, { signal: stop.signal })
+  let pid
+  while (!(pid = (() => { try { return Number(read('pid')) } catch {} })())) await wait(50)
+  await wait(300)
+  stop.abort()
+  const stopped = await running
+  assert.deepEqual([stopped.did.ran[0].end, stopped.detail.output, alive(pid)], ['stopped', 'läuft', false])
+  assert.equal((await use('run_command', { command: 'echo äöüß€ "a & b"& dir /b *.txt & exit 7' })).text, 'Exit code 7, failed.\näöüß€ "a & b"\ngröße.txt')
+  const left = await use('run_command', { command: `start /b "" ${node} -e "setInterval(() => {}, 1000)"` })
+  assert.equal(left.text, 'Exit code 0. It left a program running, which was stopped.\n(no output)')
 })
 
 test('Werkzeuge: unbekannte Namen und falsche Angaben brechen nichts ab', async t => {

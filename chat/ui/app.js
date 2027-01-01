@@ -32,7 +32,9 @@ const App = {
   },
   methods: {
     toggle() {
-      this.side = !this.side
+      const full = state.open?.drawings?.full
+      if (full) state.open.drawings.full = false
+      this.side = full || !this.side
       if (!this.narrow) localStorage.setItem('sidebar', this.side ? 'open' : 'closed')
       this.keepFocus()
     },
@@ -50,7 +52,10 @@ const App = {
       (this.side ? document.querySelector('.sidebar button') : document.getElementById('message') ?? document.querySelector('.bar button')).focus()
     },
     async onKeydown(event) {
-      if (event.key === 'Escape' && this.narrow && this.side) return this.toggle()
+      if (event.key === 'Escape' && this.narrow && this.side) {
+        event.preventDefault()
+        return this.toggle()
+      }
       if (!event.ctrlKey || event.altKey || event.shiftKey && event.key !== '+') return
       const key = event.key.toLowerCase()
       const zoom = { '+': 0.1, '-': -0.1, 0: 0, '=': 0.1 }[event.key]

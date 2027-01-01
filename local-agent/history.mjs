@@ -131,7 +131,7 @@ export function language(messages) {
   return german > english ? 'de' : english > german ? 'en' : facts(messages).lang
 }
 
-const labels = { de: ['Aufgabe', 'Fertig', 'Offen'], en: ['Task', 'Done', 'Open'] }
+const labels = { de: ['Aufgabe', 'Fertig', 'Offen'], en: ['Task', 'Done', 'Still open'] }
 const phrases = {
   de: { edit: 'geändert', add: 'angelegt', none: 'Keine Datei geändert', unknown: 'Keine Änderung bekannt', read: 'gelesen', gap: 'Ein Teil des Verlaufs fehlt', more: n => `und ${n} weitere`,
     ok: c => `Zuletzt lief „${c}“ ohne Fehler`, failed: c => `„${c}“ endete mit einem Fehler`, late: c => `„${c}“ kam nicht zum Ende`, nothing: 'Nichts bekannt' },
@@ -178,7 +178,7 @@ export function threeLines({ task, open }, { done, failed }, lang) {
   const parts = { task, done, open: [...failed, open].filter(Boolean).join(' ') || phrases[lang].nothing + '.' }
   return { ...parts, text: Object.values(parts).map((part, i) => `${labels[lang][i]}: ${part}`).join('\n') }
 }
-const claim = /^\P{L}*(fertig|done)\b/iu, label = /^\P{L}*(aufgabe|offen|task|open)[\s*_]*:[\s*_]*/iu
+const claim = /^\P{L}*(fertig|done)\b/iu, label = /^\P{L}*(aufgabe|offen|task|(?:still )?open)[\s*_]*:[\s*_]*/iu
 /** What is known, and below it the words of the model. Its own lines about what is done go, and so do its labels. */
 export function freeLines(content, { done, failed }, lang) {
   let under = false

@@ -5,10 +5,10 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import disk, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { listOf, partsOf } from './hook-guard.mjs'
 import { commandAllowed, groupsFor, hookOrders, noticeServer, pipeName, programPath } from './hook-orders.mjs'
@@ -1554,11 +1554,13 @@ test('Setting up again names every rule that goes with the old check, or says th
 
 test('A list that stops everything in a connected project says so by name', async t => {
   const p = desk(t)
-  const at = join(p.home, 'werk', 'pinbase')
-  mkdirSync(join(at, 'packages', 'web'), { recursive: true })
-  mkdirSync(join(at, '.git'))
-  mkdirSync(join(p.home, 'anders'))
-  p.io.places = () => [at, join(at, 'packages', 'web'), join(p.home, 'anders')].map(folder => ({ folder }))
+  // A rule can only be so long. A real folder for tests may lie deeper than that.
+  const at = resolve('/werk/pinbase')
+  const { existsSync } = disk
+  t.mock.method(disk, 'existsSync', path => path === join(at, '.git') || existsSync(path))
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  p.io.places = () => [at, join(at, 'packages', 'web'), resolve('/anders')].map(folder => ({ folder }))
   for (const [rules, names] of [[['.env'], []], [['packages/'], ['web']], [[at.replaceAll('\\', '/') + '/'], ['pinbase', 'web']], [['werk/'], []]]) {
     const o = p.order('set', ['claude'], { def: guard(rules) })
     await p.beat()

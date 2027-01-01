@@ -1,4 +1,6 @@
 // The drawn pictures as messages of the core, plus the cards nobody has drawn.
+import { fileURLToPath } from 'node:url'
+import { openDrawings } from '../drawings.mjs'
 
 const minutes = 60_000
 const VEREIN = 'D:\\Arbeit\\vereinsseite', FOTO = 'D:\\Arbeit\\foto-helfer', REZEPT = 'D:\\Arbeit\\rezeptbuch', RECHNUNG = 'D:\\Arbeit\\rechnungen'
@@ -90,6 +92,18 @@ const click = (...names) => async page => {
   for (const name of names) await page.getByRole('button', { name }).first().click()
 }
 
+/** Opens the drawings, or the first one large. Waits until every page in there has come. */
+const look = large => async page => {
+  await page.locator('#drawings').click()
+  await page.locator('.theme, .none').first().waitFor()
+  if (large) await page.locator('.theme').first().click()
+  await page.waitForTimeout(300)
+  await Promise.all(page.frames().slice(1).map(frame => frame.waitForLoadState().catch(() => {})))
+  await page.waitForTimeout(100)
+}
+/** Topics in the folder "drawings" and how many days ago they have changed */
+const drawn = { terminseite: 0, startseite: 1, menue: 3, 'mitglied-werden': 10, farben: 17, anfahrt: 22 }
+
 export const scenes = {
   DeskChat: { open: 'termine', histories: { termine: running } },
   DeskNeu: {
@@ -121,7 +135,12 @@ export const scenes = {
   DeskErsterOrdner: { projects: [], chats: [], agents: [ready('claude'), ready('codex'), setup], act: click('Neuer Chat', 'Ordner wählen') }
 }
 scenes.DeskWeiter = { ...scenes.DeskVoll, act: click('Mit Zusammenfassung weiter') }
-scenes.DeskDunkel = { ...scenes.DeskChat, dark: true }
+Object.assign(scenes, {
+  DeskThemen: { ...scenes.DeskChat, drawn, act: look() },
+  DeskZeichnungen: { ...scenes.DeskChat, drawn, act: look(true) },
+  DeskOhneZeichnungen: { ...scenes.DeskErlauben, drawn: {}, act: look() }
+})
+scenes.DeskDunkel = { ...scenes.DeskZeichnungen, dark: true }
 
 const many = { ...change, path: 'src/termine.js' }
 Object.assign(scenes, {
@@ -175,13 +194,14 @@ Object.assign(scenes, {
   startReady: { projects: [], chats: [], agents: [ready('claude')] },
   signing: { projects: [], chats: [], agents: [{ ...login('claude'), state: 'signing' }] },
   settings: { open: 'lade', histories: { lade: [] }, act: click('Einstellungen') },
-  noGuard: { open: 'ordnen', histories: { ordnen: [] }, agents: [ready('claude'), { ...ready('codex'), guard: false }], act: click(/Fragt vor/) }
+  noGuard: { open: 'ordnen', histories: { ordnen: [] }, agents: [ready('claude'), { ...ready('codex'), guard: false }], act: click(/Fragt vor/) },
+  ownRules: { open: 'ordnen', histories: { ordnen: [] }, agents: [ready('claude'), { ...ready('codex'), rules: true }], act: click(/Fragt vor/) }
 })
 
 /** Stands for the core and answers from a scene. Changes nothing by itself, `sent` collects what was asked for. */
 export function sceneCore(scene) {
   const sent = []
-  let take
+  let take, drawings
   const state = {
     projects: scene.projects ?? projects(), chats: scene.chats ?? chats(), agents: scene.agents ?? all, histories: scene.histories ?? {},
     details: scene.details ?? {}, drafts: scene.drafts ?? {}
@@ -193,22 +213,35 @@ export function sceneCore(scene) {
       return { v: 1, lang: scene.lang ?? 'de', limits: { text: 100_000, files: 10 }, projects: state.projects, chats, agents: state.agents, form: scene.form ?? null }
     },
     'chat.open': ({ chat }) => ({ chat: state.chats.find(({ id }) => id === chat), items: state.histories[chat] ?? [], more: false, draft: state.drafts[chat] ?? null }),
+    'chat.files': ({ chat }) => ({ files: (state.histories[chat].findLast(({ t }) => t === 'user')?.files ?? []).map((file, n) => ({ ...file, key: `a-${n}` })) }),
     'step.detail': ({ i }) => ({ detail: state.details[i] }),
+    async 'drawings.list'() {
+      drawings ??= openDrawings(fileURLToPath(new URL('drawings', import.meta.url)), () => {})
+      const themes = (await drawings.list()).filter(({ theme }) => theme in scene.drawn).map(entry => ({ ...entry, at: Date.now() - scene.drawn[entry.theme] * 1440 * minutes }))
+      return { themes: themes.sort((a, b) => b.at - a.at) }
+    },
+    'drawings.open': async ({ theme }) => ({ versions: await drawings.versions(theme) }),
+    'drawings.close'() {
+      drawings?.close()
+      drawings = undefined
+    },
     find: () => ({ chats: [] })
   }
   return {
     sent, state,
+    close() { drawings?.close() },
     tell: message => take(JSON.stringify(message)),
     listen(to) { take = to },
-    write(line) {
+    async write(line) {
       const message = JSON.parse(line)
       if (message.host) {
+        if (message.host === 'file') take(JSON.stringify({ host: 'file', id: message.id, ...await drawings?.file(message.path) ?? { status: 404 } }))
         if (message.host === 'picked') take(JSON.stringify({ re: message.id, ok: message.paths.length ? { pick: 'p-1', path: message.paths[0], name: message.paths[0].split('\\').at(-1) } : null }))
         return
       }
       const request = JSON.parse(message.page)
       sent.push(request)
-      take(JSON.stringify({ re: request.id, ok: answers[request.do]?.(request) ?? {} }))
+      take(JSON.stringify({ re: request.id, ok: await answers[request.do]?.(request) ?? {} }))
     }
   }
 }

@@ -28,17 +28,19 @@ export async function agent(t, answers, { files = {}, size = 16_384, allow, limi
  * Like the real one it cuts off old messages silently if a request does not fit.
  * layers are the parts of a model that is not there yet, as {digest: bytes}. pull(done, digest) can stop the download by
  * returning {error}, {drop} or {hang}. What is loaded stays for the next time. have counts it.
+ * version can be a function, name is the one model it has.
  */
-export async function fakeOllama(t, answers, { model = {}, files, share = () => 1, layers, pull = () => {} } = {}) {
-  const requests = [], loads = [], cut = [], closed = [], pulls = [], have = {}
+export async function fakeOllama(t, answers, { model = {}, files, share = () => 1, layers, pull = () => {}, version = '0.9.6', name = 'klein' } = {}) {
+  const requests = [], loads = [], kept = [], cut = [], closed = [], pulls = [], have = {}
   let nr = 0, loaded = []
   const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
     const json = value => res.end(JSON.stringify(value))
     const request = body ? JSON.parse(body) : {}
+    if (req.url === '/api/version') return json({ version: typeof version === 'function' ? version() : version })
     if (req.url === '/api/ps') return json({ models: loaded })
-    if (req.url === '/api/tags') return json({ models: files ?? [{ name: 'klein', size: 5e9 }] })
+    if (req.url === '/api/tags') return json({ models: files ?? (layers ? [] : [{ name, size: 5e9 }]) })
     if (req.url === '/api/pull') {
       pulls.push(request)
       const line = value => res.write(JSON.stringify(value) + '\n')
@@ -61,13 +63,14 @@ export async function fakeOllama(t, answers, { model = {}, files, share = () => 
       return res.end()
     }
     if (req.url === '/api/show') {
-      if (request.model !== 'klein' || layers) return res.writeHead(404).end('{"error":"model not found"}')
+      if (request.model !== name || layers) return res.writeHead(404).end('{"error":"model not found"}')
       return json({ capabilities: ['completion', 'tools', 'thinking'], model_info: {}, ...model })
     }
+    kept.push(request.keep_alive)
     if (!request.messages.length) {
       const size = request.options.num_ctx
       loads.push(size)
-      loaded = [{ name: 'klein', size: 100, size_vram: 100 * share(size) }]
+      loaded = [{ name, size: 100, size_vram: 100 * share(size) }]
       return json({ done: true, done_reason: 'load' })
     }
     requests.push(request)
@@ -105,5 +108,5 @@ export async function fakeOllama(t, answers, { model = {}, files, share = () => 
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.closeAllConnections(); server.close() })
-  return { url: 'http://127.0.0.1:' + server.address().port, requests, loads, cut, closed, pulls, have }
+  return { url: 'http://127.0.0.1:' + server.address().port, requests, loads, kept, cut, closed, pulls, have }
 }

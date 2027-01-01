@@ -11,11 +11,11 @@ function loaded(start, found = new Set()) {
   for (const [, name] of read(start).matchAll(/(?:from|import|new URL)\s*\(?\s*['"](\.{1,2}\/[\w./-]+\.m?js)['"]/g)) loaded(posix.join(posix.dirname(start), name), found)
   return found
 }
-/** Alle Dateien der Chats, Pfade ab hier, mit / */
-const chatFiles = readdirSync(new URL('chat', import.meta.url), { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+/** Alle Dateien der Chats und ihrer lokalen KI, Pfade ab hier, mit / */
+const chatFiles = ['chat', 'local-agent'].flatMap(folder => readdirSync(new URL(folder, import.meta.url), { recursive: true, withFileTypes: true })).filter(f => f.isFile())
   .map(f => relative(import.meta.dirname, join(f.parentPath, f.name)).replaceAll('\\', '/'))
 /** Was der Bau davon mitnimmt, siehe windows/build.ps1 */
-const builtIn = chatFiles.filter(f => !f.endsWith('.test.mjs') && !f.startsWith('chat/test/') && f !== 'chat/PLAN.md')
+const builtIn = chatFiles.filter(f => !f.endsWith('.test.mjs') && !f.startsWith('chat/test/') && !['chat/PLAN.md', 'local-agent/fake-ollama.mjs'].includes(f))
 
 test('jedes Modul der App steht in der Windows-App, im Archiv und im Paket', () => {
   const needed = [...loaded('desktop.mjs')].sort()
@@ -41,7 +41,7 @@ test('jedes Modul der App steht in der Windows-App, im Archiv und im Paket', () 
 test('Alles, was der Kern und die Seite der Chats laden, ist in der Windows-App', () => {
   const root = [...read('./windows/ConnectDesktop.cs').match(/string\[\] Modules = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1])
   const core = [...loaded('chat/main.mjs')]
-  assert.ok(['chat/core.mjs', 'chat/agents/claude.mjs', 'process-tree.mjs'].every(f => core.includes(f)))
+  assert.ok(['chat/core.mjs', 'chat/agents/claude.mjs', 'local-agent/utf8.mjs', 'process-tree.mjs'].every(f => core.includes(f)))
   assert.deepEqual(core.filter(f => !builtIn.includes(f) && !root.includes(f)), [])
   // Die Seite liegt in der App und kann nichts neben ihrem Ordner laden. Was sie lädt, muss in site.json stehen.
   const site = JSON.parse(read('./chat/ui/site.json'))
@@ -53,7 +53,7 @@ test('Alles, was der Kern und die Seite der Chats laden, ist in der Windows-App'
   assert.deepEqual([...needed].filter(f => !page.includes(f)), [])
   // Der Bau lässt genau die Dateien weg, die nur für die Entwicklung da sind.
   const build = read('./windows/build.ps1')
-  for (const part of ["'*.test.mjs'", "'chat/test/*'", "'chat/PLAN.md'"]) assert.ok(build.includes(part), part)
+  for (const part of ["'*.test.mjs'", "'chat/test/*'", "'chat/PLAN.md','local-agent/fake-ollama.mjs'"]) assert.ok(build.includes(part), part)
 })
 
 test('npm test führt jede Testdatei aus', () => {

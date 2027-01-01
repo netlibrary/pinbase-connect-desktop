@@ -104,6 +104,16 @@ test('Anhalten gilt auch, wenn der Lauf im selben Moment anders endet', async t 
   assert.equal(c.list('end').length, 0)
 })
 
+test('Fragt der Agent noch während des Anhaltens, ist es ein Nein ohne Karte', async t => {
+  const run = await begin(t, { rights: 'write' }), { c, p, id } = run
+  await c.ask('chat.stop', { chat: id })
+  p.tell('ask', { id: 'q', step: 's', ...file(run.w) })
+  await c.until(() => p.said('answer').length)
+  assert.deepEqual([p.said('answer')[0].slice(1), c.list('ask')], [['q', { yes: false }], []])
+  p.tell('end', { code: 'stopped' })
+  await c.state(id, 'idle')
+})
+
 test('Ein Schritt, der beim Anhalten noch lief, ist nicht fehlgeschlagen', async t => {
   const { c, p, id } = await begin(t)
   for (const step of ['vorher', 'gemeldet', 'offen']) p.tell('step', { id: step, kind: 'program', target: step, state: 'running' })
@@ -272,6 +282,19 @@ test('Was der Agent nie angenommen hat, steht vor der nächsten Nachricht', asyn
   assert.equal((await sends(3)).text, 'Drittens')
 })
 
+test('Was angehalten wurde, geht nie mit der nächsten Nachricht mit', async t => {
+  const { c, p, id, sends } = await begin(t, { text: 'Lösche alles' })
+  await c.ask('chat.stop', { chat: id })
+  p.tell('end', { code: 'stopped' })
+  await c.state(id, 'idle')
+  await c.ask('chat.send', { chat: id, text: 'Zeig die Liste', files: [] })
+  assert.equal((await sends(2)).text, 'Zeig die Liste')
+  p.tell('end', { code: 'failed' })
+  await c.state(id, 'held')
+  await c.ask('chat.send', { chat: id, text: 'Noch da?', files: [] })
+  assert.equal((await sends(3)).text, 'Zeig die Liste\n\nNoch da?')
+})
+
 test('Eine niedrigere Stufe hält die Arbeit an, eine höhere gilt ab der nächsten Frage', async t => {
   for (const [from, to] of [['write', 'ask'], ['write', 'read'], ['ask', 'read']]) {
     const { c, p, id } = await begin(t, { rights: from })
@@ -393,6 +416,29 @@ test('Antwortet der Agent auf den Text nicht, geht er nicht verloren und Anhalte
   run.p.tell('end', { code: 'stopped' })
   await c.state(id, 'idle')
   assert.equal((await c.open(id)).draft.text, 'Hallo?')
+})
+
+test('Nimmt der Agent den Text erst spät mit, bekommt er ihn nicht noch einmal', async t => {
+  for (const early of [true, false]) {
+    let take
+    const run = await begin(t, { answer: () => new Promise(resolve => { take = resolve }) }), { c, p, id, sends } = run
+    p.tell('session', { id: 'k', started: true })
+    await c.ask('chat.send', { chat: id, text: 'Oder Lieber b', files: [] })
+    await askFor(run)
+    await c.ask('chat.answer', { chat: id, i: null, yes: false, text: 'Lieber b', files: [] })
+    assert.equal(c.chats.get(id).queued.text, 'Oder Lieber b\n\nLieber b')
+    await c.ask('chat.send', { chat: id, text: 'Danke', files: [] })
+    if (early) {
+      take(true)
+      await c.until(() => c.chats.get(id).queued.text === 'Oder Lieber b\n\nDanke')
+      p.tell('end', { code: 'done' })
+    } else {
+      p.tell('end', { code: 'done' })
+      take(true)
+    }
+    assert.equal((await sends(2)).text, 'Oder Lieber b\n\nDanke')
+    assert.deepEqual(c.list('user').map(item => item.text), ['Los', 'Lieber b', 'Oder Lieber b\n\nDanke'])
+  }
 })
 
 test('Textstücke kommen gebündelt an, ein Abriss beginnt neu', async t => {

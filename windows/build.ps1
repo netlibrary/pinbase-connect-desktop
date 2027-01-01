@@ -28,9 +28,9 @@ $app=Join-Path $PWD 'dist\app\Pinbase Agent Connector.exe'
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
 $files=@('connect.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agents.mjs','agent-states.mjs','agent-access.mjs','access-helper.mjs','claude-run.mjs','codex-client.mjs','desktop.mjs','claude-setup.mjs','claude-access.mjs','pinbase-claude-link.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
-# The chats: every file below chat but the tests, named chat/... The list is too long for a command line.
-$chat=@(Get-ChildItem -LiteralPath 'chat' -Recurse -File | ForEach-Object { $_.FullName.Substring($PWD.Path.Length+1).Replace('\','/') } |
-  Where-Object { $_ -notlike '*.test.mjs' -and $_ -notlike 'chat/test/*' -and $_ -ne 'chat/PLAN.md' } | Sort-Object)
+# The chats and their local agent: every file below chat and local-agent but the tests, named chat/... and local-agent/... The list is too long for a command line.
+$chat=@(Get-ChildItem -LiteralPath 'chat','local-agent' -Recurse -File | ForEach-Object { $_.FullName.Substring($PWD.Path.Length+1).Replace('\','/') } |
+  Where-Object { $_ -notlike '*.test.mjs' -and $_ -notlike 'chat/test/*' -and $_ -notin 'chat/PLAN.md','local-agent/fake-ollama.mjs' } | Sort-Object)
 $chat | ForEach-Object { '/resource:"{0}","{0}"' -f $_ } | Set-Content -Encoding Ascii 'dist\chat.rsp'
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $refs = @('WindowsBase','PresentationCore','PresentationFramework','WindowsFormsIntegration') | ForEach-Object { "/r:$wpf\$_.dll" }
@@ -53,7 +53,7 @@ $testNode=if($WithoutNode){(Get-Command node.exe -CommandType Application | Sele
 & .\dist\ApprovalTests.exe $app $testNode
 if($LASTEXITCODE){throw 'Approval checks failed'}
 # The chat window with a page and a core that stand in for the real ones, on a desktop that nobody sees
-& $compiler /target:exe /main:Pinbase.ChatTests /out:dist\ChatTests.exe $parts windows\ChatTests.cs windows\AutostartTests.cs
+& $compiler /target:exe /define:TESTS /main:Pinbase.ChatTests /out:dist\ChatTests.exe $parts windows\Setup.cs windows\ChatTests.cs windows\AutostartTests.cs
 if($LASTEXITCODE){throw 'Chat test compilation failed'}
 & .\dist\ChatTests.exe $app $testNode
 if($LASTEXITCODE){throw 'Chat checks failed'}

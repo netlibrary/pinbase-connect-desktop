@@ -42,7 +42,7 @@ The window of the chats works without a connection to Pinbase. It has three part
 
 `ChatPage.cs` shows the page only if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies. `build.ps1` does not do that yet, so the window shows a note, and a signed build stops with an error.
 
-`ConnectDesktop` starts over with every new connection. `ChatHost` lives longer: `Leave` closes the window before the message loop ends, `Enter` opens it again in the next one, and the core keeps running in between. The core starts with the first line of the page. Ten minutes after the window was closed it ends, unless a chat still works or waits. If it ends by itself, the page starts over and gets a new one. The third time within five minutes the page waits for the user, and a window that is opened again tries once more.
+`ConnectDesktop` starts over with every new connection. `ChatHost` lives longer: `Leave` closes the window before the message loop ends, `Enter` opens it again in the next one, and the core keeps running in between. The core starts with the first line of the page. Ten minutes after the window was closed it ends, unless a chat still works or waits or the local AI is being downloaded. If it ends by itself, the page starts over and gets a new one. The third time within five minutes the page waits for the user, and a window that is opened again tries once more.
 
 Everything goes as one line of JSON. Lines of the page are untrusted. The app reads only those that begin with `{"host":"` and wraps the ones that begin with `{"id":` as `{"page":"…"}`. It drops everything else and lines over 1 MiB.
 
@@ -51,11 +51,13 @@ Everything goes as one line of JSON. Lines of the page are untrusted. The app re
 | page to app | `pick{id, kind, for}` with `folder` or `files`, `paste{id, for}`, `url{url}`, `zoom{value}`, `ready`, `retry` |
 | app to page | `{on:"core"}` after the core has ended, `{on:"down"}` if it ended too often, `{on:"show", chat}` |
 | app to core | `picked{id, kind, for, paths}`, `path{value}`, `consoleEnd{agent}`, `file{id, path}`, `quit` |
-| core to app | `state{working, asking}`, `notice{kind, chat, title}`, `console{agent, exe, args}`, `file{id, status, type, headers, body}` |
+| core to app | `state{working, asking, loading}`, `notice{kind, chat, title}`, `console{agent, exe, args}`, `file{id, status, type, headers, body}` |
 
 All other lines of the core go to the page as they are. The page never learns a path from the app: the core checks what was picked and answers.
 
-`window.txt` in the app's data folder holds the place of the window and the size of the page. `chats.used` appears next to it with the first chat, or when somebody chooses to go without a connection. Once it exists, a start by hand opens the chats and does not ask for a connection. A second start sets the event `Local\Pinbase.ConnectDesktop.Chats`, and the running app opens the window.
+While drawings are open, the core watches their folder. Windows then refuses to rename or delete a folder above it, such as the project folder. This works again once the drawings are closed.
+
+`window.txt` in the app's data folder holds the place of the window and the size of the page. `chats.used` appears next to it with the first chat, or when somebody chooses to go without a connection. Once it exists, a start by hand opens the chats and does not ask for a connection. After an update the installer starts the app with `--autostart`, like Windows does, and no window opens. A second start sets the event `Local\Pinbase.ConnectDesktop.Chats`, and the running app opens the window.
 
 `ChatTests.cs` covers all of this with a page and a core that stand in for the real ones. It runs on a desktop of its own that nobody sees and never reads the clipboard.
 

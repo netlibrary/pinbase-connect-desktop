@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { sameFolder } from '../codex-client.mjs'
+import { drawingOf, openDrawings } from './drawings.mjs'
 import { limits } from './limits.mjs'
 import { attachment, projectFolder } from './paths.mjs'
 import { atMost, attach, lane, openChat } from './run.mjs'
@@ -42,26 +43,28 @@ function message(m) {
 
 /**
  * The core behind the chat window. root is the folder with all chats, agents the programs by name, send gets every message as one
- * line without its end. take() accepts one line of the window. close() saves what is running and ends the agents, closed
+ * line without its end and may return a promise that resolves once it is on its way. take() accepts one line of the window. close() saves what is running and ends the agents, closed
  * resolves after that.
  */
 export function startCore({ root, lang, agents, send, now = Date.now }) {
   const say = value => send(JSON.stringify(value))
   const chats = new Map(), keys = new Map(), picks = new Map(), missing = new Set()
   const known = Object.fromEntries(Object.keys(agents).map(agent => [agent, { state: 'checking' }]))
-  const signing = new Set()
+  const signing = new Set(), wantedFiles = []
   const inIndex = lane()
-  let store, opening, shownChat, toldState, toldAgents, picked = 0, closing, close
+  let store, opening, shownChat, drawings, toldState, toldAgents, picked = 0, readers = 0, closing, close
   const closed = new Promise(resolve => { close = resolve })
 
   // ---- Agents
 
-  const agentList = () => Object.entries(known).map(([agent, { state, account, guard, guide }]) => ({ agent,
-    state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, guard: guard ?? null, ...(guide ? { guide } : {}) }))
+  const agentList = () => Object.entries(known).map(([agent, { state, account, guard, rules, guide, done, total, trouble }]) => ({ agent,
+    state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, guard: guard ?? null, ...(rules ? { rules } : {}), ...(guide ? { guide } : {}),
+    ...(total ? { total } : {}), ...(state === 'loading' ? { done } : {}), ...(trouble ? { trouble } : {}) }))
   function tellAgents() {
     const list = JSON.stringify(agentList())
     if (list !== toldAgents) say({ on: 'agents', agents: agentList() })
     toldAgents = list
+    tellState()
   }
   async function status(agent, age) {
     let state
@@ -74,9 +77,14 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
   const checkAgents = () => Promise.all(Object.keys(agents).map(agent => status(agent, known[agent].state === 'ready' ? 10_000 : 2000)))
   /** Throws if the agent cannot work with these rights right now. */
   async function ready(agent, rights) {
-    const { state, guard } = await status(agent, 60_000)
+    const { state } = await status(agent, 60_000)
     if (state !== 'ready') throw Error('agent')
-    if (rights === 'read' && guard === false) throw Error('rights')
+    if (rights === 'read') readable(agent)
+  }
+  /** Throws if the agent cannot be held to reading only. */
+  function readable(agent) {
+    const { guard, rules } = known[agent] ?? {}
+    if (guard === false || rules) throw Error('rights')
   }
   function agentOf(value) {
     check(typeof value === 'string' && Object.hasOwn(agents, value))
@@ -124,6 +132,24 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
   const newProject = (path, name) => ({ id: randomUUID(), name: name ?? basename(path), folders: [path], open: true, drawings: null, created: now() })
   const owner = path => store.projects.find(p => p.folders.some(folder => sameFolder(folder, path)))
 
+  /** Where the drawings of a project lie: the folder the user has chosen, otherwise the one agents are told */
+  const drawingsAt = (folder, project = owner(folder)) => project?.drawings ?? join(folder, 'design')
+  /** The drawings of the chat in the window */
+  async function listDrawings({ data }) {
+    const project = projectOf(data.project), folder = drawingsAt(data.folder, project)
+    if (drawings?.chat !== data.id || drawings.folder !== folder) {
+      closeDrawings()
+      drawings = { chat: data.id, ...openDrawings(folder, () => say({ on: 'drawings', chat: data.id })) }
+    }
+    const { list } = drawings
+    if (!project.drawings && !await present(data.folder)) throw Error('folder')
+    return { themes: await list() }
+  }
+  function closeDrawings() {
+    drawings?.close()
+    drawings = undefined
+  }
+
   // ---- Chats
 
   function key(file) {
@@ -134,8 +160,9 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
   const unlinkAll = paths => paths.forEach(path => unlink(path).catch(() => {}))
   function tellState() {
     const count = (...states) => [...chats.values()].filter(chat => states.includes(chat.data.state)).length
-    const working = count('working', 'stopping'), asking = count('asking'), state = working + ' ' + asking
-    if (state !== toldState) say({ host: 'state', working, asking })
+    const state = JSON.stringify({ host: 'state', working: count('working', 'stopping'), asking: count('asking'),
+      loading: Object.values(known).some(({ state }) => state === 'loading') })
+    if (state !== toldState) send(state)
     toldState = state
   }
   function addChat({ data, files }) {
@@ -143,8 +170,9 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       page: say, now, key, keys, unlink: unlinkAll, status: tellState,
       notice: kind => say({ host: 'notice', kind, chat: data.id, title: data.title }),
       ready: rights => Object.hasOwn(agents, data.agent) ? ready(data.agent, rights) : refuse('agent'),
-      guard: () => { if (known[data.agent]?.guard === false) throw Error('rights') },
+      readable: () => readable(data.agent),
       folder: async () => { if (!await present(data.folder)) throw Error('folder') },
+      drawings: () => drawingsAt(data.folder, projectOf(data.project)),
       refused: () => Object.hasOwn(agents, data.agent) && status(data.agent, 2000),
       began() {
         for (const other of chats.values()) {
@@ -190,7 +218,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       const data = newChat({ id, project: project.id, folder, agent, rights, created, updated: created })
       try {
         await files.create(data, { id: project.id, name: project.name }).catch(() => refuse('store'))
-        const attached = await attach(list, { keys, files, folder })
+        const attached = await attach(list, { keys, files, folder, images: agents[agent].images })
         data.title = from ? nextTitle(from.data.title) : titleOf(words) || attached.files[0]?.name || project.name
         if (changed) await saveProjects(isNew ? [...before, project] : before.map(p => p.id === project.id ? project : p))
         await addChat({ data, files }).first({ text: words, files: attached.files }, () => {
@@ -284,6 +312,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       check(Number.isSafeInteger(i))
       return chatOf(chat).before(i)
     },
+    'chat.files': ({ chat }) => chatOf(chat).lastFiles(),
     'chat.close'({ chat }) { if (shownChat === chatOf(chat)) closeShown() },
     'chat.seen': ({ chat }) => chatOf(chat).seen(),
     'chat.draft': ({ chat, text: words, files }) => chatOf(chat).draft({ text: text(words), keys: keyList(files ?? []) }),
@@ -319,6 +348,22 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       return { chats: found }
     },
 
+    'drawings.list': ({ chat }) => listDrawings(chatOf(chat)),
+    async 'drawings.open'({ chat, theme }) {
+      const { data } = chatOf(chat), wanted = text(theme)
+      const versions = drawings?.chat === data.id && await drawings.versions(wanted)
+      return versions ? { versions } : refuse('unknown')
+    },
+    // The chat may be gone already.
+    'drawings.close'({ chat }) { if (drawings?.chat === chat) closeDrawings() },
+    'drawings.folder': ({ chat: id, pick }) => inIndex(async () => {
+      const chat = chatOf(id), folder = await folderAt(pickOf(pick)), { project } = chat.data
+      await saveProjects(replaced(projectOf(project), { drawings: folder }))
+      picks.delete(pick)
+      tellProject(projectOf(project))
+      return listDrawings(chat)
+    }),
+
     'agents.check'() { checkAgents() },
     async 'agent.signIn'({ agent }) {
       const { state, login } = await status(agentOf(agent), 2000)
@@ -327,14 +372,28 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       tellAgents()
       say({ host: 'console', agent, exe: login.exe, args: login.args })
     },
+    /** Only the local AI has to be downloaded or started. The answer does not wait for the download. */
+    'agent.setup'({ agent }) {
+      const { setup } = agents[agentOf(agent)]
+      check(setup)
+      setup(() => status(agent, 0))
+    },
+    async 'agent.start'({ agent }) {
+      const { start } = agents[agentOf(agent)]
+      check(start)
+      const started = start().catch(() => refuse('agent'))
+      status(agent, 0)
+      try { await started } finally { await status(agent, 0) }
+    },
     'agent.cancel'({ agent }) {
-      if (!signing.delete(agentOf(agent))) return
+      if (!signing.delete(agentOf(agent))) return agents[agent].cancel?.()
       tellAgents()
       say({ host: 'console', agent })
     }
   }
 
   function closeShown() {
+    closeDrawings()
     shownChat?.close()
     shownChat = undefined
   }
@@ -406,8 +465,8 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     const folder = baseOf(m.for), pasted = join(root, '.paste'), files = []
     if (m.paths.length > limits.files) throw Error('file.many')
     for (const path of m.paths) {
-      const { name, kind } = await attachment(path, folder)
-      files.push({ key: { name, path, temp: dirname(path) === pasted }, name, kind })
+      const { name, kind } = await attachment(path, folder), drawing = await drawingOf(drawingsAt(folder), path)
+      files.push({ key: { name, path, drawing, temp: dirname(path) === pasted }, name, kind, drawing })
     }
     return { files: files.map(file => ({ ...file, key: key(file.key) })) }
   }
@@ -427,11 +486,21 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
       // 0 asks anew, even if a run was refused a moment ago. After a cancel nothing has changed.
       return status(agent, signing.delete(agent) ? 0 : 2000)
     },
+    /** Files are large, and a drawing may ask for any number of them. So only a few are read and sent at a time. */
+    async file({ id, path }) {
+      if (wantedFiles.length === limits.drawingQueue) return say({ host: 'file', id, status: 404 })
+      wantedFiles.push({ id, path: String(path) })
+      if (readers === limits.drawingReads) return
+      readers++
+      for (let next; (next = wantedFiles.shift());) await say({ host: 'file', id: next.id, ...await drawings?.file(next.path) ?? { status: 404 } })
+      readers--
+    },
     path({ value }) { if (typeof value === 'string') process.env.PATH = value },
     quit: () => end()
   }
 
   const end = () => closing ??= (async () => {
+    closeDrawings()
     await opening?.catch(() => {})
     await Promise.all([...chats.values()].map(chat => chat.quit()))
     await atMost(1000, inIndex(() => {}))
@@ -453,7 +522,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
 
 /** Runs the core over stdin and stdout until the window says quit or is gone. */
 export function runCore(options) {
-  const core = startCore({ ...options, send: line => process.stdout.write(line + '\n') })
+  const core = startCore({ ...options, send: line => new Promise(done => process.stdout.write(line + '\n', done)) })
   let parts = []
   // Other separators such as U+2028 are part of a text, so only the line feed ends a message.
   process.stdin.on('data', chunk => {

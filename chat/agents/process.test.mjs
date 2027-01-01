@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { cleanText, outputOf, shorten, startProgram } from './process.mjs'
+import { temporary } from '../test/folders.mjs'
 
 const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
 /** Runs a script as the program and collects what it says. */
@@ -40,17 +41,15 @@ test('a line without end stops the program', async () => {
   assert.deepEqual(heard, [])
 })
 test('kill takes along what the program has started', { timeout: 60_000 }, async () => {
-  const folder = mkdtempSync(join(tmpdir(), 'chat-process-')), file = join(folder, 'pid')
+  const folder = temporary('chat-process-'), file = join(folder, 'pid')
   writeFileSync(file, '')
-  try {
-    const program = run(`const { spawn } = require('child_process'); const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })
-      require('fs').writeFileSync(${JSON.stringify(file)}, String(child.pid)); process.stdin.resume(); setInterval(() => {}, 1000)`)
-    while (!readFileSync(file, 'utf8')) await delay(20)
-    const child = Number(readFileSync(file, 'utf8'))
-    assert.ok(alive(child) && alive(program.pid))
-    await program.kill()
-    assert.deepEqual([alive(child), alive(program.pid)], [false, false])
-  } finally { rmSync(folder, { recursive: true }) }
+  const program = run(`const { spawn } = require('child_process'); const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })
+    require('fs').writeFileSync(${JSON.stringify(file)}, String(child.pid)); process.stdin.resume(); setInterval(() => {}, 1000)`)
+  while (!readFileSync(file, 'utf8')) await delay(20)
+  const child = Number(readFileSync(file, 'utf8'))
+  assert.ok(alive(child) && alive(program.pid))
+  await program.kill()
+  assert.deepEqual([alive(child), alive(program.pid)], [false, false])
 })
 test('a program that does not exist ends like any other', async () => {
   await new Promise(resolve => startProgram({ program: join(tmpdir(), 'gibt-es-nicht.exe'), args: [], cwd: tmpdir(), env: process.env, read() {}, ended: resolve }))
@@ -69,18 +68,16 @@ test('five megabytes in one line are done in no time', () => {
   }
 })
 test('of a large file only the start and the end are read, and the lines between are counted', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'chat-output-')), file = join(folder, 'a.txt')
-  try {
-    assert.equal(outputOf(file), null)
-    writeFileSync(file, 'ü\n')
-    assert.deepEqual(outputOf(file), { text: 'ü\n', missing: 0 })
-    const all = Array.from({ length: 1_000_000 }, (_, i) => String(i + 1)).join('\n')
-    writeFileSync(file, all)
-    const { text, missing } = outputOf(file), short = shorten(text)
-    assert.ok(text.length < 4 * 1024 * 1024 && missing > 0)
-    assert.equal(short.text, shorten(all).text)
-    assert.equal(short.cut + missing, shorten(all).cut)
-  } finally { rmSync(folder, { recursive: true }) }
+  const folder = temporary('chat-output-'), file = join(folder, 'a.txt')
+  assert.equal(outputOf(file), null)
+  writeFileSync(file, 'ü\n')
+  assert.deepEqual(outputOf(file), { text: 'ü\n', missing: 0 })
+  const all = Array.from({ length: 1_000_000 }, (_, i) => String(i + 1)).join('\n')
+  writeFileSync(file, all)
+  const { text, missing } = outputOf(file), short = shorten(text)
+  assert.ok(text.length < 4 * 1024 * 1024 && missing > 0)
+  assert.equal(short.text, shorten(all).text)
+  assert.equal(short.cut + missing, shorten(all).cut)
 })
 test('a long output keeps its start and its end and counts what is missing', () => {
   assert.deepEqual(shorten('kurz'), { text: 'kurz' })

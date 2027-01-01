@@ -125,10 +125,11 @@ export const commandEnv = (env = process.env) => ({
 })
 
 const gap = '\n[Cut: output too long]\n'
-const utf8 = fileURLToPath(new URL('utf8.mjs', import.meta.url))
-async function run(command, cwd, ms, signal) {
-  const options = { cwd, env: commandEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
-  const { child, run } = born(() => windows
+const utf8 = fileURLToPath(new URL('./utf8.mjs', import.meta.url))
+/** With a starter, everything the command has started ends together with it, see windows/Job.cs. */
+async function run(command, cwd, ms, signal, starter) {
+  const options = { cwd, env: commandEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }, mark = randomUUID()
+  const { child, run } = born(() => starter ? spawn(starter, ['--run', process.execPath, utf8, command, mark], options) : windows
     ? spawn(process.execPath, [utf8, command], { ...options, stdio: [...options.stdio, 'ipc'] })
     : spawn('/bin/sh', ['-c', command], options))
   // On Windows the command is a child of utf8.mjs, which says how to recognize it.
@@ -159,6 +160,13 @@ async function run(command, cwd, ms, signal) {
   })
   try {
     let end = await Promise.race([exit, limit])
+    if (starter && !end.failed) {
+      if (end.late || end.stopped) child.kill()
+      await exit
+      await closed
+      // What is left says utf8.mjs with its last word.
+      return { ...end, left: output.includes(mark), output: output.replace(mark, ''), lost }
+    }
     // A program left in the background keeps the output open.
     if (!end.late && !end.stopped && !end.failed) {
       let wait
@@ -192,7 +200,7 @@ function printed(output, lost) {
  * A question with hidden has these characters in the text or path that nobody sees. The window has to show them.
  * room is how many tokens the result may take, allow asks the user. What a tool refuses it throws as Refused.
  */
-export function toolbox(folder, { commandMs = 120_000, searchMs = 20_000 } = {}) {
+export function toolbox(folder, { commandMs = 120_000, searchMs = 20_000, starter } = {}) {
   /** Real path → what was in the file when the model read it */
   const known = new Map()
   const wholeNumber = (value, fallback) => Number.isFinite(Number(value ?? NaN)) && value !== '' ? Math.trunc(Number(value)) : fallback
@@ -414,7 +422,7 @@ export function toolbox(folder, { commandMs = 120_000, searchMs = 20_000 } = {})
       if (/ {9}/.test(line)) throw new Refused('command holds a long gap. Write it with single spaces.')
       if (await allow({ kind: 'command', command: line }) !== true) throw new Denied('The user did not allow this command. Do not try it again. The other tools still work.')
       signal.throwIfAborted()
-      const { code, late, stopped, failed, left, output, lost } = await run(line, folder.root, commandMs, signal)
+      const { code, late, stopped, failed, left, output, lost } = await run(line, folder.root, commandMs, signal, starter)
       if (failed) throw new Refused('The command could not be started.')
       const { text, cut } = ends(stripVTControlCharacters(output).replaceAll('\r\n', '\n').trimEnd(), room - 60)
       const how = stopped ? 'The user stopped it before it ended.' : late ? `Stopped after ${Math.round(commandMs / 1000)} seconds.` : `Exit code ${code}${code ? ', failed' : ''}.`

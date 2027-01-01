@@ -27,6 +27,11 @@ export const limits = Object.freeze({
   drawing: 20 * 1024 * 1024,
   drawingThemes: 40,
   drawingVersions: 30,
+  /** Files of a version whose changes are noticed */
+  drawingFiles: 2000,
+  /** Files for the drawings that are read at the same time, and requests that may wait for that */
+  drawingReads: 4,
+  drawingQueue: 500,
   /** An agent without work ends after this time */
   idle: 600_000
 })

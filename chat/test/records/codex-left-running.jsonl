@@ -1,0 +1,36 @@
+{"in":{"id":1,"method":"initialize"}}
+{"out":{"id":1,"result":{"codexHome":"{home}"}}}
+{"in":{"method":"initialized"}}
+{"in":{"id":2,"method":"account/read"}}
+{"out":{"id":2,"result":{"requiresOpenaiAuth":false}}}
+{"in":{"id":3,"method":"windowsSandbox/readiness"}}
+{"out":{"id":3,"result":{"status":"ready"}}}
+{"in":{"id":4,"method":"config/read"}}
+{"out":{"id":4,"result":{"config":{"mcp_servers":{"kalender":{}},"developer_instructions":"EIGENES"}}}}
+{"in":{"id":5,"method":"thread/start"}}
+{"out":{"id":5,"result":{"thread":{"id":"id-1"},"cwd":"{folder}"}}}
+{"in":{"id":6,"method":"turn/start"}}
+{"out":{"id":6,"result":{"turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-2","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"userMessage","id":"id-3"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"commandExecution","id":"call_1_0","command":"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command \"node -e \\\"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\\\"\"","cwd":"{folder}","commandActions":[{"type":"unknown","command":"node -e \"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\""}],"status":"inProgress"}}}}
+{"out":{"id":0,"method":"item/commandExecution/requestApproval","params":{"threadId":"id-1","turnId":"id-2","itemId":"call_1_0","kind":"command","command":"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command \"node -e \\\"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\\\"\"","cwd":"{folder}","reason":"x","commandActions":[{"type":"unknown","command":"node -e \"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\""}],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["node","-e","require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)"]}},"cancel"]}}}
+{"in":{"id":0,"result":{"decision":"accept"}}}
+{"out":{"method":"serverRequest/resolved","params":{"threadId":"id-1","requestId":0}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"agentMessage","id":"msg_20","text":""}}}}
+{"out":{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg_20","delta":"Fertig."}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"agentMessage","id":"msg_20","text":"Fertig."}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-2","status":"completed"}}}}
+{"in":{"id":7,"method":"thread/backgroundTerminals/clean"}}
+{"out":{"id":7,"result":{}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-2","item":{"type":"commandExecution","id":"call_1_0","command":"\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command \"node -e \\\"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\\\"\"","cwd":"{folder}","commandActions":[{"type":"unknown","command":"node -e \"require('fs').writeFileSync('pid.txt',String(process.pid));setInterval(()=>console.log('lebt'),500)\""}],"status":"failed","aggregatedOutput":"lebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\nlebt\n","exitCode":-1}}}}
+{"in":{"id":8,"method":"turn/start"}}
+{"out":{"id":8,"result":{"turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-4","status":"inProgress"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"userMessage","id":"id-5"}}}}
+{"out":{"method":"item/started","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"agentMessage","id":"msg_30","text":""}}}}
+{"out":{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-4","itemId":"msg_30","delta":"Fertig."}}}
+{"out":{"method":"item/completed","params":{"threadId":"id-1","turnId":"id-4","item":{"type":"agentMessage","id":"msg_30","text":"Fertig."}}}}
+{"out":{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-4","status":"completed"}}}}

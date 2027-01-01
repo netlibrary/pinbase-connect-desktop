@@ -10,7 +10,7 @@ const same = name => windows ? name.toLowerCase() : name
 export const visible = text => text.replace(/[\u202A-\u202E\u2066-\u2069]/g, '\uFFFD')
 
 /** The way from folder to path if it lies in the folder, '' for the folder itself, otherwise null. Looks at names only. */
-function within(folder, path) {
+export function within(folder, path) {
   const way = relative(folder, path)
   return way === '..' || way.startsWith('..' + sep) || isAbsolute(way) ? null : way
 }

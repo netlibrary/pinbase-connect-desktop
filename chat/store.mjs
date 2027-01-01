@@ -19,7 +19,8 @@ async function patient(task) {
   }
 }
 
-async function writeJson(file, value) {
+/** Replaces a file as a whole or not at all. */
+export async function writeJson(file, value) {
   const temp = file + '.tmp'
   try {
     const handle = await open(temp, 'w')
@@ -35,7 +36,7 @@ async function writeJson(file, value) {
 }
 
 /** The content of a file, undefined if it is missing or broken. A broken one is kept under another name. */
-async function readJson(file, valid) {
+export async function readJson(file, valid) {
   let text
   try { text = await patient(() => readFile(file, 'utf8')) } catch (error) {
     if (error.code === 'ENOENT') return

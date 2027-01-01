@@ -357,7 +357,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             Do("child",null,5);
             Until(()=>Has("{\"re\":5"),"an agent runs");
             int agent=(int)((Dictionary<string,object>)json.DeserializeObject(Page.Heard.Last()))["ok"];
-            Says(new{host="state",working=1,asking=2});
+            Says(new{host="state",working=1,asking=2,loading=false});
             Until(()=>waiting==2,"two wait");
             Expect(!Gone(agent),"alive");
             for(int i=1;i<=2;i++) {
@@ -434,14 +434,18 @@ createInterface({ input: process.stdin }).on('line', line => {
                 host.Open();
                 Do("hello");
                 Until(()=>Has("{\"re\":1"),"core");
-                Says(new{host="state",working=1,asking=0});
+                Says(new{host="state",working=1,asking=0,loading=false});
                 Until(()=>(int)Get(host,"working")==1,"works");
                 var page=Page;
                 ((ChatFrame)Get(host,"frame")).Close();
                 Expect(page.Closed,"the page is gone");
                 Pump(400);
                 Expect(Get(host,"core")!=null,"still works");
-                Call(Get(host,"core"),"Write","{\"page\":"+Quoted("{\"do\":\"say\",\"text\":"+Quoted("{\"host\":\"state\",\"working\":0,\"asking\":0}")+"}")+"}");
+                Call(Get(host,"core"),"Write","{\"page\":"+Quoted("{\"do\":\"say\",\"text\":"+Quoted("{\"host\":\"state\",\"loading\":true,\"working\":0,\"asking\":0}")+"}")+"}");
+                Until(()=>(bool)Get(host,"loading"),"downloads the local AI");
+                Pump(400);
+                Expect(Get(host,"core")!=null,"still downloads");
+                Call(Get(host,"core"),"Write","{\"page\":"+Quoted("{\"do\":\"say\",\"text\":"+Quoted("{\"host\":\"state\",\"loading\":false,\"working\":0,\"asking\":0}")+"}")+"}");
                 Until(()=>Get(host,"core")==null,"rests");
                 Expect(Heard("resting").Last()=="{\"host\":\"quit\"}","in order");
                 host.Open();
@@ -462,10 +466,13 @@ createInterface({ input: process.stdin }).on('line', line => {
             bool yes=false;
             Set(host,"confirm",(Func<string,bool>)(text=>{asked=text;return yes;}));
             Expect(host.MayEnd() && asked==null,"no question without work");
-            Says(new{host="state",working=1,asking=0});
+            Says(new{host="state",working=0,asking=0,loading=true});
+            Until(()=>(bool)Get(host,"loading"),"downloads the local AI");
+            Expect(!host.MayEnd() && asked=="The local AI is still downloading. Quit anyway?","asks: "+asked);
+            Says(new{host="state",working=1,asking=0,loading=false});
             Until(()=>(int)Get(host,"working")==1,"works");
             Expect(!host.MayEnd() && asked=="1 chat is not finished. Quit anyway?","asks: "+asked);
-            Says(new{host="state",working=1,asking=1});
+            Says(new{host="state",working=1,asking=1,loading=false});
             Until(()=>(int)Get(host,"asking")==1,"one waits as well");
             yes=true;
             Expect(host.MayEnd() && asked=="2 chats are not finished. Quit anyway?","asks: "+asked);
@@ -528,14 +535,14 @@ createInterface({ input: process.stdin }).on('line', line => {
                     Press(Row(desktop,"Chats"));
                     Do("hello");
                     Until(()=>Has("{\"re\":1"),"core");
-                    Says(new{host="state",working=0,asking=2});
+                    Says(new{host="state",working=0,asking=2,loading=false});
                     Until(()=>((string)Row(desktop,"Chats").Content).Contains("2"),"the menu says who waits");
                     core=((Process)Get(Get(host,"core"),"process")).Id;
                     before=Page;
                 });
                 Expect(Get(host,"frame")==null && before.Closed && !Gone(core),"the window closes with the loop, the core goes on");
                 // Between two loops, messages wait.
-                Call(Get(host,"core"),"Write","{\"page\":"+Quoted("{\"do\":\"say\",\"text\":"+Quoted("{\"host\":\"state\",\"working\":0,\"asking\":3}")+"}")+"}");
+                Call(Get(host,"core"),"Write","{\"page\":"+Quoted("{\"do\":\"say\",\"text\":"+Quoted("{\"host\":\"state\",\"loading\":false,\"working\":0,\"asking\":3}")+"}")+"}");
                 Thread.Sleep(200);
                 Expect((int)Get(host,"asking")==2,"nobody there");
                 Loop(registry,desktop=>{
@@ -634,6 +641,8 @@ createInterface({ input: process.stdin }).on('line', line => {
                     Loop(registry,desktop=>{ Call(desktop,"Listen",again);Tell(desktop,new{type="online"});Until(()=>open(host),"a start between two loops"); });
                 }
             });
+            // The installer: an update starts the app like Windows does, an installation by hand opens the chats.
+            Expect(Setup.Command(true).Arguments==Autostart.Argument && Setup.Command(false).Arguments=="","quiet after an update");
             // Not connected, never used: the first start leads to a connection. After it, the agents come as before.
             With("new",(host,registry)=>Loop(registry,desktop=>{
                 Call(desktop,"Launch");
@@ -691,9 +700,9 @@ createInterface({ input: process.stdin }).on('line', line => {
                 });
                 Loop(registry,desktop=>{
                     host.Open();
-                    Says(new{host="state",working=1,asking=0});
+                    Says(new{host="state",working=1,asking=0,loading=false});
                     Until(()=>File.Exists(Path.Combine(folder,"seen","chats.used")),"a chat has begun");
-                    Says(new{host="state",working=0,asking=0});
+                    Says(new{host="state",working=0,asking=0,loading=false});
                     Until(()=>(int)Get(host,"working")==0,"and is done");
                     ((ChatFrame)Get(host,"frame")).Close();
                     Tell(desktop,new{type="welcome"});

@@ -1,18 +1,18 @@
 import { after, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { claudeAgent, claudeArguments } from './claude.mjs'
 import { agents } from './index.mjs'
 import { limits } from '../limits.mjs'
+import { temporary } from '../test/folders.mjs'
 
 const fake = fileURLToPath(new URL('../test/fake-claude.mjs', import.meta.url))
 const record = name => fileURLToPath(new URL(`../test/records/${name}.jsonl`, import.meta.url))
-const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'chat-claude-')))
+const root = temporary('chat-claude-')
 const chats = []
 let home, folder, count = 0
 
@@ -24,10 +24,7 @@ beforeEach(() => {
   // The imitation keeps everything in here, like the real one.
   process.env.CLAUDE_CONFIG_DIR = home
 })
-after(async () => {
-  await Promise.all(chats.map(chat => chat.close()))
-  rmSync(root, { recursive: true, force: true })
-})
+after(() => Promise.all(chats.map(chat => chat.close())))
 
 const kept = name => readFileSync(join(home, 'fake', name), 'utf8')
 const rows = name => kept(name).trim().split('\n').map(line => JSON.parse(line))
