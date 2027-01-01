@@ -453,9 +453,6 @@ function openChat({ folder, session, emit, state, installed, starter }) {
       ask.detail = { text: readable(input) }
       Object.assign(event, { kind: 'other', label: step.label ?? name, detail: ask.detail.text })
     }
-    // A question that cannot be shown in full is no question.
-    const shown = event.command ?? event.detail ?? event.changes?.flatMap(change => change.lines.map(line => line[2])).join('\n') ?? ''
-    if (shown.length > limits.ask) return refuse(now, id, ask, tooLong)
     now.asks.set(id, ask)
     tell(now, event)
   }
@@ -471,12 +468,12 @@ function openChat({ folder, session, emit, state, installed, starter }) {
       now.ended = new Promise(resolve => { now.over = resolve })
       begin(now, message).catch(() => finish(now, 'failed'))
     },
-    answer(id, { yes, text }) {
+    answer(id, { yes, text, long }) {
       const now = turn, ask = now?.asks.get(id)
       if (!ask || now.halt) return false
       now.asks.delete(id)
       if (!yes) {
-        refuse(now, id, ask, text ? 'The user did not allow this and says: ' + text : refusal)
+        refuse(now, id, ask, long ? tooLong : text ? 'The user did not allow this and says: ' + text : refusal)
         return !!text
       }
       if (ask.path && stampOf(ask.path) !== ask.stamp) {

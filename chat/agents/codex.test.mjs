@@ -2,7 +2,7 @@ import { after, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { codexAgent, codexArguments } from './codex.mjs'
@@ -78,18 +78,17 @@ const shell = command => `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -
 
 // ---- Start
 
-test('nothing in the project folder is trusted, however its name is written', () => {
-  const args = codexArguments('C:\\Ä b"c')
-  assert.deepEqual(args.slice(0, -1), ['app-server', '--listen', 'stdio://', '-c', 'features.multi_agent=false', '-c', 'features.goals=false', '-c', 'sandbox_workspace_write.writable_roots=[]', '-c'])
-  assert.equal(args.at(-1), 'projects={"C:\\\\Ä b\\"c"={trust_level="untrusted"},"c:\\\\ä b\\"c"={trust_level="untrusted"},"c:\\\\Ä b\\"c"={trust_level="untrusted"}}')
+test('nothing in the project folder and in those above it is trusted, however their names are written', () => {
+  const folder = join(parse(root).root, 'Repo', 'Ä b'), args = codexArguments(folder)
+  assert.deepEqual(args.slice(0, -1), ['app-server', '--listen', 'stdio://', '-c'])
+  const names = [folder, dirname(folder), parse(root).root].flatMap(path => [path, path.toLowerCase(), path.replace(/[A-Z]/g, letter => letter.toLowerCase())])
+  assert.equal(args.at(-1), 'projects={' + [...new Set(names)].map(name => JSON.stringify(name) + '={trust_level="untrusted"}').join(',') + '}')
 })
-test('says whether Codex is ready, who pays and whether it is protected, but never who it is', async () => {
+test('says whether Codex is ready and who pays, but never who it is', async () => {
   const program = [process.execPath, fake], guide = 'https://learn.chatgpt.com/docs/codex/cli', check = () => agents({ lang: 'de', programs: { codex: program } }).codex.check(0)
-  assert.deepEqual(await check(), { state: 'ready', account: 'plan', guard: true, guide })
-  mark('unprotected')
-  assert.deepEqual(await check(), { state: 'ready', account: 'plan', guard: false, guide })
+  assert.deepEqual(await check(), { state: 'ready', account: 'plan', guide })
   mark('signed-out')
-  assert.deepEqual(await check(), { state: 'login', account: null, guard: null, guide, login: { exe: process.execPath, args: [fake, 'login'] } })
+  assert.deepEqual(await check(), { state: 'login', account: null, guide, login: { exe: process.execPath, args: [fake, 'login'] } })
   assert.equal((await codexAgent({ program: [process.execPath, '-e', 'process.exit(1)'] }).check(0)).state, 'old')
   assert.equal((await codexAgent({ program: fake }).check(0)).state, 'failed')
 })
@@ -103,55 +102,77 @@ test('one that is slow to answer is not called too old', async t => {
   }
   assert.equal(now.state, 'failed')
 })
-test('every level has its exact settings, and another one goes on with the same conversation', async () => {
+test('both levels have the same exact settings, and other drawings go on with the same conversation', async () => {
   const own = chat({ on: yes })
   await own.ask('#text')
-  await own.ask('#text', { drawings: 'D:\\Bilder' })
-  await own.ask('#text', { rights: 'write', drawings: 'D:\\Bilder' })
-  await own.ask('#lesen #aendern #werkzeug', { rights: 'read' })
-  await own.ask('#erinnern', { rights: 'read' })
-  assert.equal(own.all('text').at(-1).text, 'Bisher: #text #text #text #lesen #aendern #werkzeug #erinnern')
-  const [{ params: { developerInstructions, ...start } }] = heard('thread/start'), resumed = heard('thread/resume').map(m => m.params), { id } = own.find('session', {}, 1)
-  const always = { cwd: folder, approvalsReviewer: 'user' }, again = { ...always, threadId: id, excludeTurns: true }
-  assert.deepEqual(start, { ...always, sandbox: 'read-only', approvalPolicy: 'on-request' })
+  await own.ask('#text', { rights: 'write' })
+  assert.equal(heard('thread/resume').length, 0)
+  await own.ask('#erinnern', { rights: 'write', drawings: 'D:\\Bilder' })
+  assert.equal(own.all('text').at(-1).text, 'Bisher: #text #text #erinnern')
+  const [{ params: { developerInstructions, ...start } }] = heard('thread/start'), [{ params: { developerInstructions: next, ...resumed } }] = heard('thread/resume'), { id } = own.find('session', {}, 1)
+  // Codex cannot switch off a protection the user has set up there, and that one lets programs delete without a question.
+  const exact = { cwd: folder, sandbox: 'danger-full-access', approvalPolicy: 'untrusted', approvalsReviewer: 'user', config: {
+    // All of them in here: As arguments of the program they would get lost.
+    features: { unified_exec_tty: false, multi_agent: false, multi_agent_v2: false, goals: false, view_image: false },
+    mcp_servers: { kalender: { default_tools_approval_mode: 'writes' } } } }
+  assert.deepEqual([start, resumed], [exact, { threadId: id, excludeTurns: true, ...exact }])
   assert.match(developerInstructions, /AGENTS\.md or CLAUDE\.md[^]*chat window[^]*design\/<topic>\/current/)
-  assert.deepEqual(resumed.map(({ developerInstructions, ...params }) => params), [{ ...again, sandbox: 'read-only', approvalPolicy: 'on-request' },
-    { ...again, sandbox: 'workspace-write', approvalPolicy: 'on-request' },
-    { ...again, sandbox: 'read-only', approvalPolicy: 'never', config: { features: { apps: false, plugins: false }, mcp_servers: { kalender: { enabled: false } } } }])
-  assert.match(resumed[0].developerInstructions, /D:\\Bilder/)
-  assert.doesNotMatch(resumed[2].developerInstructions, /current/)
+  assert.match(next, /D:\\Bilder/)
   assert.deepEqual(own.events.filter(e => e.type === 'session'), [{ type: 'session', id, started: true, run: 1 }])
-  assert.deepEqual([own.events.filter(e => e.type === 'ask').length, readFileSync(join(folder, 'notiz.txt'), 'utf8')], [0, 'alt\nzweite Zeile\n'])
 })
-test('without the protection reading only does not begin, and the other levels say it once in a new chat', async () => {
-  mark('unprotected')
-  const own = chat({ on: yes })
-  assert.equal((await own.ask('#text', { rights: 'read' })).code, 'failed')
-  assert.deepEqual([heard('thread/start'), heard('turn/start')], [[], []])
-  await own.ask('#lesen')
-  assert.deepEqual(own.all('note').map(plain), [{ type: 'note', code: 'noGuard' }])
-  // Codex asks before every command, also before one that only reads.
-  assert.deepEqual(own.all('ask').map(e => [e.kind, e.simple, e.command]), [['program', false, shell('Get-Content notiz.txt')]])
-  assert.deepEqual(own.all('step').map(e => [e.kind, e.target ?? e.path, e.state]),
-    [['read', join(folder, 'notiz.txt'), 'running'], ['program', 'Get-Content notiz.txt', 'running'], ['program', 'Get-Content notiz.txt', 'done']])
-  await own.ask('#aendern', { rights: 'write' })
-  assert.deepEqual([own.all('ask').length, own.all('note').length], [1, 0])
-  const next = chat({ session: own.find('session', {}, 2) })
-  await next.ask('#text')
-  assert.equal(next.all('note').length, 0)
-})
-test('reading only does not begin while a tool stays on or the user has rules of his own for commands', async () => {
-  const script = data => scripted('server', { answers: { 'config/read': { config: { mcp_servers: { a: {} } } }, 'mcpServerStatus/list': { data } } })
-  assert.equal((await chat({ replay: script([{ name: 'a', runtimeStatus: 'disabled' }, { name: 'b', runtimeStatus: 'ready' }]) }).ask('#x', { rights: 'read' })).code, 'failed')
-  mkdirSync(join(home, 'rules'))
-  const rule = text => writeFileSync(join(home, 'rules', 'default.rules'), text)
-  for (const [text, code] of [['# mine\n\n  prefix_rule(pattern=["node"], decision="allow")\n', 'failed'], ['# prefix_rule(pattern=["node"])\n\n  # more', 'done'], ['', 'done']]) {
-    rule(text)
-    assert.equal((await chat().ask('#text', { rights: 'read' })).code, code, text)
+test('whatever Codex wants to do, it asks first, also before it reads', async () => {
+  const own = chat({ on: no }), before = readFileSync(join(folder, 'notiz.txt'), 'utf8')
+  for (const rights of ['ask', 'write']) {
+    await own.ask('#lesen #aendern #programm #aussen #werkzeug', { rights })
+    assert.deepEqual(own.all('ask').map(e => [e.kind, e.simple, e.command]), [['program', false, shell('Get-Content notiz.txt')], ['file', true, undefined],
+      ['program', false, shell('npm test')], ['file', true, undefined], ['other', false, undefined]])
   }
-  rule('prefix_rule(pattern=["node"], decision="allow")')
-  assert.equal((await codexAgent({ program: [process.execPath, fake] }).check(0)).rules, true)
-  assert.equal((await chat().ask('#text')).code, 'done')
+  assert.deepEqual([readFileSync(join(folder, 'notiz.txt'), 'utf8'), existsSync(join(folder, '..', 'aussen.txt'))], [before, false])
+})
+test('reading only does not begin', async () => {
+  assert.equal(codexAgent().reads, false)
+  assert.equal((await chat().ask('#text', { rights: 'read' })).code, 'failed')
+  assert.ok(!existsSync(join(home, 'fake-codex', 'starts.jsonl')))
+})
+test('it says why it asks before reading, and that the rules of the user count', async () => {
+  const notes = async () => { const own = chat({ on: no }); await own.ask('#programm'); return [own.all('note').map(plain), own.all('ask').length] }
+  const why = { type: 'note', code: 'askRead', once: true }
+  assert.deepEqual(await notes(), [[why], 1])
+  mkdirSync(join(home, 'rules'))
+  for (const [text, rules] of [['# prefix_rule(pattern=["npm"])\n\n  # more', false], ['', false], ['# mine\n\n  prefix_rule(pattern=["npm"], decision="allow")\n', true]]) {
+    writeFileSync(join(home, 'rules', 'default.rules'), text)
+    assert.deepEqual(await notes(), rules ? [[why, { type: 'note', code: 'ownRules', once: true }], 0] : [[why], 1], text)
+  }
+})
+
+test('tools ask before they write, unless the user has allowed them for good, and the chat says that', async () => {
+  const first = async servers => {
+    writeFileSync(join(home, 'fake-codex', 'servers.json'), JSON.stringify(servers))
+    const own = chat()
+    assert.equal((await own.ask('#text')).code, 'done')
+    return [heard('thread/start').at(-1).params.config.mcp_servers, own.all('note').some(({ code }) => code === 'ownRules')]
+  }
+  const writes = { default_tools_approval_mode: 'writes' }, mode = value => ({ default_tools_approval_mode: value })
+  assert.deepEqual(await first({ a: {}, b: mode(null), c: mode('auto'), d: mode('prompt'), e: { tools: { x: { approval_mode: 'prompt' } } } }), [{ a: writes, b: writes, c: writes, e: writes }, false])
+  assert.deepEqual(await first({ a: {}, b: mode('approve') }), [{ a: writes }, true])
+  assert.deepEqual(await first({ a: { tools: { x: { approval_mode: 'approve' } } } }), [{ a: writes }, true])
+  mark('no-writes')
+  assert.deepEqual(await first({ a: {} }), [{ a: mode('prompt') }, false])
+})
+test('whatever runs without a question is explained once, also a program that does not end', async () => {
+  const done = (item, more) => ({ out: { method: 'item/completed', params: { item: { type: 'commandExecution', command: 'x', cwd: '{folder}', commandActions: [], ...item, ...more } } } })
+  const notes = async (name, rows) => {
+    const own = chat({ on: yes, replay: scripted(name, { turns: [rows] }) })
+    await own.ask('#x')
+    return own.all('note').filter(({ code }) => code === 'ownRules').map(plain)
+  }
+  const note = [{ type: 'note', code: 'ownRules', once: true }], ask = asks(0, forCommand, { itemId: 'a', kind: 'command', command: 'x' })
+  assert.deepEqual(await notes('free', [command('a'), done({ id: 'a' }, { status: 'completed', exitCode: 0 })]), note)
+  assert.deepEqual(await notes('free-failed', [command('a'), done({ id: 'a' }, { status: 'failed', exitCode: 1 })]), note)
+  assert.deepEqual(await notes('free-running', [command('a'), { out: { method: 'item/commandExecution/outputDelta', params: { itemId: 'a', delta: 'x' } } }]), note)
+  assert.deepEqual(await notes('free-file', [files('a', add('{folder}\\neu.txt')), { out: { method: 'item/completed', params: { item: { type: 'fileChange', id: 'a', status: 'completed', changes: [] } } } }]), note)
+  assert.deepEqual(await notes('asked', [command('a'), ...ask, done({ id: 'a' }, { status: 'completed', exitCode: 0 })]), [])
+  assert.deepEqual(await notes('not-run', [command('a'), done({ id: 'a' }, { status: 'declined', exitCode: -1 })]), [])
 })
 
 // ---- Recordings of the real program
@@ -177,21 +198,20 @@ test('recording: text, reading, changes and programs', async () => {
   assert.deepEqual(own.all('step').slice(2).map(e => [e.path, e.state, e.added, e.removed]), [[join(folder, 'b.md'), 'done', 1, 0], [file, 'done', 1, 1]])
   await own.ask('#x')
   const [removed, moved] = own.find('ask').changes
-  assert.deepEqual([removed.kind, removed.removed, moved.kind, moved.path, moved.to, own.find('ask').simple], ['remove', 1, 'move', file, join(folder, 'um.txt'), true])
+  assert.deepEqual([removed.kind, removed.removed, moved.kind, moved.path, moved.to, own.find('ask').simple], ['remove', 1, 'move', file, join(folder, 'um.txt'), false])
   await own.ask('#x')
   assert.deepEqual(plain(own.find('ask')), { type: 'ask', id: own.find('ask').id, step: own.find('step').id, simple: false, kind: 'program', command: shell('node -p 6*7'), label: 'Darf ich rechnen?' })
   assert.deepEqual([own.all('step').at(-1).target, own.all('step').at(-1).detail], ['node -p 6*7', { command: shell('node -p 6*7'), output: '42\n' }])
   await own.ask('#x')
   assert.equal(own.all('step').at(-1).state, 'failed')
 })
-test('recording: without the protection every command asks', async () => {
-  const own = chat({ replay: record('unprotected'), on: no })
+test('recording: a command that only reads asks as well', async () => {
+  const own = chat({ replay: record('reading'), on: no })
   await own.ask('#x')
-  assert.equal(own.all('note').length, 1)
   await own.ask('#x')
   assert.deepEqual([own.find('ask').kind, own.all('step').at(-1).kind, own.all('step').at(-1).target, own.all('step').at(-1).state], ['program', 'program', 'Get-Content notiz.txt', 'declined'])
 })
-test('recording: other tools ask with their input, and reading only turns them off', async () => {
+test('recording: other tools ask with their input', async () => {
   let answer = no
   const own = chat({ replay: record('tools'), on: (...all) => answer(...all) }), input = '{\n  "tag": "Montag"\n}'
   await own.ask('#x')
@@ -202,10 +222,6 @@ test('recording: other tools ask with their input, and reading only turns them o
   await own.ask('#x')
   assert.deepEqual([own.all('step').at(-1).state, own.all('step').at(-1).detail], ['done', { text: input + '\n\nMontag frei' }])
   assert.deepEqual(answers(), [{ action: 'decline', content: null, _meta: null }, { action: 'accept', content: {}, _meta: null }])
-
-  const reading = chat({ replay: record('read-only'), session: { id: 'id-1', started: true } })
-  assert.equal((await reading.ask('#x', { rights: 'read' })).code, 'done')
-  assert.deepEqual([reading.all('ask').length, reading.all('step').at(-1).state], [0, 'failed'])
 })
 test('recording: a no with text and a file that has changed reach Codex', async () => {
   let taken
@@ -273,13 +289,6 @@ test('yes changes the file, no does not, and no with text reaches Codex in the s
   assert.equal(readFileSync(join(folder, 'notiz.txt'), 'utf8'), 'alt (neu)\nzweite Zeile\n')
   assert.deepEqual(answers().map(a => a.decision), ['decline', 'decline', 'accept'])
 })
-test('with "write" and the protection only a place outside the project asks', async () => {
-  const own = chat({ on: no })
-  await own.ask('#aendern #aussen', { rights: 'write' })
-  assert.deepEqual(own.all('ask').map(e => e.changes[0].path), [join(folder, '..', 'aussen.txt')])
-  assert.ok(!existsSync(join(folder, '..', 'aussen.txt')))
-  assert.equal(readFileSync(join(folder, 'notiz.txt'), 'utf8'), 'alt (neu)\nzweite Zeile\n')
-})
 test('two open questions are answered on their own', async () => {
   const own = chat()
   own.say('#zwei')
@@ -297,16 +306,14 @@ test('a yes never allows more than once', async () => {
 })
 
 /** Plays rows that no recording has, after a start that went well. Requests of the adapter count up from 1. */
-function scripted(name, { answers = {}, turns = [], cleaned = true }) {
+function scripted(name, { turns = [], cleaned = true }) {
   const file = join(root, `${name}-${count}.jsonl`), lines = []
   let id = 0
   const request = (method, result) => lines.push({ in: { id: ++id, method } }, { out: { id, result } })
   request('initialize', { codexHome: '{home}' })
   request('account/read', { requiresOpenaiAuth: false, account: null })
-  request('windowsSandbox/readiness', { status: 'ready' })
-  request('config/read', answers['config/read'] ?? { config: { mcp_servers: {} } })
+  request('config/read', { config: {} })
   request('thread/start', { thread: { id: 't' }, cwd: '{folder}' })
-  if (answers['mcpServerStatus/list']) request('mcpServerStatus/list', answers['mcpServerStatus/list'])
   for (const [i, rows] of turns.entries()) {
     request('turn/start', { turn: { id: 'r' + i } })
     lines.push({ out: { method: 'turn/started', params: { threadId: 't', turn: { id: 'r' + i } } } })
@@ -369,10 +376,11 @@ test('a command is only called reading if Codex has named all of it', async () =
   assert.deepEqual(own.all('step').slice(0, list.length).map(e => [e.kind, e.target]), list.map(([, , kind, target]) => [kind, target]))
   await own.end()
 })
-test('a change is only simple if the place is written out, no reason is given and nothing is replaced by moving', async () => {
+test('a change is only simple if the place is written out, no reason is given and nothing is deleted or replaced by moving', async () => {
   writeFileSync(join(folder, 'da.txt'), 'x')
   const cases = [[[add('{folder}\\neu.txt')], {}, true], [[add('neu.txt')], {}, false], [[add('{folder}\\a\\..\\neu.txt')], {}, false], [[add('{folder}\\neu.txt')], { reason: 'more' }, false],
-    [[{ path: '{folder}\\notiz.txt', kind: { type: 'update', move_path: '{folder}\\da.txt' }, diff: '' }], {}, false], [[add('{folder}\\neu.txt'), add('\\neu.txt')], {}, false]]
+    [[{ path: '{folder}\\notiz.txt', kind: { type: 'update', move_path: '{folder}\\da.txt' }, diff: '' }], {}, false], [[add('{folder}\\neu.txt'), add('\\neu.txt')], {}, false],
+    [[{ path: '{folder}\\notiz.txt', kind: { type: 'delete' }, diff: 'alt\n' }], {}, false], [[{ path: '{folder}\\notiz.txt', kind: { type: 'update', move_path: '{folder}\\um.txt' }, diff: '' }], {}, true]]
   const own = chat({ on: no, replay: scripted('simple', { turns: [cases.flatMap(([changes, more], i) => [files('f' + i, ...changes), ...asks(i, forFiles, { itemId: 'f' + i, ...more })])] }) })
   await own.ask('#x')
   assert.deepEqual(own.all('ask').map(e => e.simple), cases.map(([, , simple]) => simple))
@@ -390,15 +398,16 @@ test('a yes does not reach another place that a link has put there since', async
   symlinkSync(home + '-fremd', join(folder, 'src'), 'junction')
   own.answer(id, { yes: true })
   await own.end()
-  assert.deepEqual([own.find('note').code, own.all('step').at(-1).state, answers()], ['stale', 'declined', [{ decision: 'decline' }]])
+  assert.deepEqual([own.all('note').at(-1).code, own.all('step').at(-1).state, answers()], ['stale', 'declined', [{ decision: 'decline' }]])
 })
-test('what cannot be shown in full is refused, a long line is shown to its end', async () => {
-  const long = 'x'.repeat(limits.ask + 1), line = '// ok' + ' '.repeat(limits.diffWidth) + 'gefaehrlich()'
-  const own = chat({ on: no, replay: scripted('long', { turns: [[command('a', long), ...asks(0, forCommand, { itemId: 'a', kind: 'command', command: long }),
-    files('b', add('{folder}\\a.js', long)), ...asks(1, forFiles, { itemId: 'b' }), files('c', add('{folder}\\b.js', line)), ...asks(2, forFiles, { itemId: 'c' })]] }) })
+test('a question shows a long line to its end, and Codex hears if one is too long for the user', async () => {
+  const line = '// ok' + ' '.repeat(limits.diffWidth) + 'gefaehrlich()'
+  const own = chat({ on: (e, chat) => { if (e.type === 'ask') assert.equal(chat.answer(e.id, { yes: false, long: true }), false) },
+    replay: scripted('long', { turns: [[files('a', add('{folder}\\a.js', line)), ...asks(0, forFiles, { itemId: 'a' }), { request: 'turn/steer' }]] }) })
   await own.ask('#x')
-  assert.deepEqual(own.all('ask').map(e => e.changes[0].lines[0][2]), [line])
-  assert.deepEqual(answers(), Array(3).fill({ decision: 'decline' }))
+  assert.equal(own.find('ask').changes[0].lines[0][2], line)
+  assert.deepEqual([answers(), own.all('step').at(-1).state], [[{ decision: 'decline' }], 'declined'])
+  assert.match(heard('turn/steer')[0].params.input[0].text, /too long.*smaller steps/)
 })
 test('a message of another shape, of another chat or without a meaning ends nothing', async () => {
   const own = chat({ replay: scripted('shape', { turns: [[{ out: { method: 'item/started' } }, started(null), files('a', null), { out: { method: 'warning', params: {} } }, { out: { id: 77, result: {} } },
@@ -549,7 +558,6 @@ test('closing in the middle ends everything without a word, and the chat can go 
 // ---- Together with the core
 
 test('the core says yes to changes in the project on its own, everything else asks', { timeout: 60_000 }, async t => {
-  mark('unprotected')
   const c = client(join(home, 'chats'), { agents: { codex: codexAgent({ program: [process.execPath, fake] }) } })
   t.after(() => c.core.close())
   await c.ask('hello')
@@ -558,8 +566,14 @@ test('the core says yes to changes in the project on its own, everything else as
   await assert.rejects(c.ask('chat.create', { project: null, pick, agent: 'codex', rights: 'read', text: '#text', files: [] }), { message: 'rights' })
   const chat = await c.start(folder, '#aendern', { agent: 'codex', rights: 'write' })
   await c.state(chat, 'idle')
-  assert.deepEqual([c.list('ask').length, c.list('note').map(item => item.code)], [0, ['noGuard']])
+  assert.deepEqual([c.list('ask').length, c.list('note').map(item => item.code)], [0, ['askRead']])
   assert.equal(readFileSync(join(folder, 'notiz.txt'), 'utf8'), 'alt (neu)\nzweite Zeile\n')
+  await c.ask('chat.send', { chat, text: '#schluessel', files: [] })
+  const own = await c.question()
+  assert.deepEqual(own.changes.map(change => change.path), ['.env'])
+  await c.ask('chat.answer', { chat, i: own.i, yes: false })
+  await c.state(chat, 'idle')
+  assert.ok(!existsSync(join(folder, '.env')))
   await c.ask('chat.send', { chat, text: '#programm #aussen', files: [] })
   for (const kind of ['program', 'file']) {
     const item = await c.question()

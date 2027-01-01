@@ -87,18 +87,18 @@ export const texts = {
     '„Immer“ gilt nur für Dateien in diesem Ordner. Vor dem Start von Programmen frage ich weiter.',
     '“Always” only covers files in this folder. I will still ask before running programs.'
   ],
-  'ask.alwaysHintCodex': [
-    '„Immer“ gilt nur für Dateien in diesem Ordner. Programme laufen dann geschützt darin.',
-    '“Always” only covers files in this folder. Programs then run in a protected mode inside it.'
-  ],
   'ask.programHint': ['Vor jedem Programm frage ich neu.', 'I will ask before every program.'],
-  'ask.programHintCodex': [
-    'Dieses Programm läuft ohne Schutz. Ich frage jedes Mal neu.',
-    'This program runs without protection. I will ask every time.'
+  'note.askRead': [
+    'Codex liest Dateien mit Programmen. Deshalb fragt es hier auch beim Lesen.',
+    'Codex reads files by running programs, so it also asks before reading here.'
   ],
-  'note.noGuard': [
-    'Codex fragt hier vor jedem Programm, auch beim Lesen, weil sein Schutz unter Windows fehlt.',
-    'Codex asks before every program here, even for reading, because its Windows protection is not set up.'
+  'note.ownRules': [
+    'Was du in Codex dauerhaft erlaubt hast, läuft auch hier ohne Frage.',
+    'Anything you have permanently allowed in Codex also runs here without asking.'
+  ],
+  'note.long': [
+    'Ein Schritt war zu lang für eine Frage und wurde deshalb nicht ausgeführt.',
+    'A step was too long to ask about, so it was not done.'
   ],
   'note.stale': [
     'Die Datei hat sich inzwischen geändert. Deine erlaubte Änderung wurde deshalb nicht gemacht.',
@@ -186,14 +186,7 @@ export const texts = {
   'rights.ask': ['Fragt vor Änderungen', 'Asks before changes'],
   'rights.write': ['Darf Dateien ändern', 'Can change files'],
   'rights.readHint': ['Die KI ändert keine Dateien.', 'The AI will not change files.'],
-  'rights.readNoGuard': [
-    'Geht mit Codex erst, wenn sein Schutz unter Windows eingerichtet ist.',
-    'Works with Codex once its Windows protection is set up.'
-  ],
-  'rights.readOwnRules': [
-    'Geht mit Codex nicht, weil du dort Programme dauerhaft erlaubt hast.',
-    'Not possible with Codex because you have permanently allowed programs there.'
-  ],
+  'rights.readCodex': ['Geht mit Codex nicht, weil es zum Lesen Programme startet.', 'Not possible with Codex because it runs programs to read files.'],
   'rights.stops': ['Hält die laufende Arbeit an', 'Stops the current work'],
 
   'new.project': ['Projekt', 'Project'],

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { findCodex, sameFolder } from '../../codex-client.mjs'
 import { readiness } from '../../connect.mjs'
 import { limits } from '../limits.mjs'
@@ -11,27 +11,41 @@ import { cleanText, shorten, startProgram } from './process.mjs'
 
 const refusal = 'The user did not allow this. Do not try to reach the same in another way.'
 const stale = 'The file has changed in the meantime. Read it again, then ask again.'
+const tooLong = 'This is too long to show it to the user, so nobody was asked. Do it in smaller steps.'
 
 /**
  * How Codex is started. Without the last argument it would take servers, hooks and rules out of the project folder, and
- * note in the settings of the user that the folder is trusted. It looks a folder up in lower case.
- * Other folders the user has opened up for Codex stay closed. That has to hold from the first start of a chat on, later it has no effect.
+ * note in the settings of the user that the folder is trusted. It looks a folder up in lower case. The folders above count as
+ * well, because one of them can be the project for Codex.
  */
 export function codexArguments(folder) {
-  const names = new Set([folder, folder.toLowerCase(), folder.replace(/[A-Z]/g, letter => letter.toLowerCase())])
+  const names = new Set()
+  for (let at = folder; ; at = dirname(at)) {
+    for (const name of [at, at.toLowerCase(), at.replace(/[A-Z]/g, letter => letter.toLowerCase())]) names.add(name)
+    if (at === dirname(at)) break
+  }
   const projects = [...names].map(name => JSON.stringify(name) + '={trust_level="untrusted"}').join(',')
-  // Other agents and goals would go on after the run.
-  return ['app-server', '--listen', 'stdio://', '-c', 'features.multi_agent=false', '-c', 'features.goals=false', '-c', 'sandbox_workspace_write.writable_roots=[]', '-c', `projects={${projects}}`]
+  return ['app-server', '--listen', 'stdio://', '-c', `projects={${projects}}`]
 }
-const levels = {
-  read: { sandbox: 'read-only', approvalPolicy: 'never' },
-  ask: { sandbox: 'read-only', approvalPolicy: 'on-request' },
-  write: { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
+/**
+ * Codex asks before every command and every change, and the core answers. Its protection for Windows does not count here: While the
+ * user has it set up there, commands delete files anywhere without a question, and no switch turns it off. Any other sandbox would
+ * use it, or leave entries in the access rights of the folder.
+ */
+const careful = { sandbox: 'danger-full-access', approvalPolicy: 'untrusted', approvalsReviewer: 'user' }
+/** These only work here. As arguments of the program they get lost as soon as a conversation has settings of its own. */
+const features = {
+  // What is written into a program that is already running would come without a question, so none of them gets a terminal.
+  unified_exec_tty: false,
+  // Other agents and goals would go on after the run.
+  multi_agent: false, multi_agent_v2: false, goals: false,
+  // It would look at pictures anywhere without a question.
+  view_image: false
 }
 
 /**
  * Starts Codex and signs on. hear(message) gets everything it says or asks on its own. ready resolves with
- * {home, signedIn, account, guard}. guard says whether Windows protects this computer from its commands.
+ * {home, signedIn, account}.
  */
 function connect({ program, starter, cwd, hear, failed, ended = () => {} }) {
   const waiting = new Map()
@@ -65,24 +79,22 @@ function connect({ program, starter, cwd, hear, failed, ended = () => {} }) {
     server.say({ method: 'initialized' })
     // The answer names the user. Only the kind of the account leaves this function.
     const { account, requiresOpenaiAuth } = await call('account/read', { refreshToken: false })
-    const { status } = await call('windowsSandbox/readiness').catch(() => ({}))
     clearTimeout(patience)
-    return { home, signedIn: !requiresOpenaiAuth || !!account, account: account ? account.type === 'chatgpt' ? 'plan' : 'key' : null, guard: status === 'ready' }
+    return { home, signedIn: !requiresOpenaiAuth || !!account, account: account ? account.type === 'chatgpt' ? 'plan' : 'key' : null }
   })()
   return { ...server, call, ready }
 }
 
-/** Whether Codex can work, who pays for it, whether its protection is set up and whether the user has rules of his own */
+/** Whether Codex can work and who pays for it */
 function codexAccount({ program, starter }) {
-  let account = null, guard = null, rules = false
+  let account = null
   const ask = () => readiness({ find: async () => program ?? findCodex(10_000), absent: error => error.message === 'codex_missing' ? 'missing' : 'failed',
     async look(found) {
       let server
       try {
         server = connect({ program: found, starter, cwd: homedir(), hear() {} })
         const now = await server.ready
-        ;({ account, guard } = now)
-        rules = await hasOwnRules(now.home)
+        account = now.account
         return now.signedIn ? 'ready' : 'login'
       } catch (error) { return error.message === 'start' ? 'old' : 'failed' } finally { void server?.end() }
     } })
@@ -90,8 +102,6 @@ function codexAccount({ program, starter }) {
   return {
     get program() { return state.program },
     get account() { return account },
-    get guard() { return guard },
-    get rules() { return rules },
     /** 0 forgets everything before, also that a run was refused: The user has just signed in. */
     check(age) {
       if (age === 0) state = ask()
@@ -102,8 +112,8 @@ function codexAccount({ program, starter }) {
 }
 
 /**
- * Whether the user has rules of his own for commands. What they allow runs without the protection and without a question, even
- * with read-only. Codex writes one when somebody allows a command for good in a terminal.
+ * Whether the user has rules of his own for commands. What they allow runs without a question, whatever Pinbase sets. Codex
+ * writes one when somebody allows a command for good in a terminal.
  */
 async function hasOwnRules(home) {
   const folder = join(home, 'rules')
@@ -113,6 +123,13 @@ async function hasOwnRules(home) {
   }
   return false
 }
+
+/** The servers that do not have a permission for good: With "writes" everything asks that does not call itself reading. */
+const asking = (servers, mode) => Object.fromEntries(Object.entries(servers).filter(([, server]) => [undefined, null, 'auto'].includes(server.default_tools_approval_mode))
+  .map(([name]) => [name, { default_tools_approval_mode: mode }]))
+/** Whether the user has allowed tools for good */
+const hasOwnTools = servers => Object.values(servers).some(server =>
+  [server.default_tools_approval_mode, ...Object.values(server.tools ?? {}).map(tool => tool?.approval_mode)].includes('approve'))
 
 const words = text => ({ type: 'text', text, text_elements: [] })
 async function inputOf(folder, text, files) {
@@ -195,11 +212,12 @@ const replies = {
 /** Codex as an agent for chats. program and state replace the installed one. */
 export function codexAgent({ program, starter, state = codexAccount({ program, starter }) } = {}) {
   return {
+    // It reads with commands, and nothing tells for sure that one of them only reads.
+    reads: false,
     async check(age) {
       const now = await state.check(age)
       const [exe, ...first] = [state.program ?? []].flat()
-      return { state: now, account: now === 'ready' ? state.account : null, guard: now === 'ready' ? state.guard : null,
-        ...(now === 'ready' && state.rules ? { rules: true } : {}),
+      return { state: now, account: now === 'ready' ? state.account : null,
         guide: 'https://learn.chatgpt.com/docs/codex/cli', ...(now === 'login' ? { login: { exe, args: [...first, 'login'] } } : {}) }
     },
     open: options => openChat({ ...options, state, starter })
@@ -209,7 +227,7 @@ export function codexAgent({ program, starter, state = codexAccount({ program, s
 function openChat({ folder, session, emit, state, starter }) {
   let known = session?.started ? session.id : undefined
   // live is the running program, turn the current run, gone the end of the program before.
-  let live, turn, gone = Promise.resolve(), texts = 0, warned = !!known
+  let live, turn, gone = Promise.resolve(), texts = 0
 
   const tell = (now, event) => emit({ ...event, run: now.run })
 
@@ -265,9 +283,8 @@ function openChat({ folder, session, emit, state, starter }) {
     finish(now, now.halt)
   }
 
-  async function launch({ rights, drawings, setup }) {
-    const read = rights === 'read'
-    const self = { setup }
+  async function launch(now, drawings) {
+    const self = { drawings }
     live = Object.assign(self, connect({
       program: state.program, starter, cwd: folder,
       hear(message) { if (live === self) hear(message) },
@@ -279,33 +296,35 @@ function openChat({ folder, session, emit, state, starter }) {
         if (turn?.live === self) finish(turn, turn.halt ?? 'failed')
       }
     }))
-    turn.live = self
-    const { home, signedIn, guard } = await self.ready
-    self.guard = guard
+    now.live = self
+    const { home, signedIn } = await self.ready
     // Without a login a run would never end.
     if (!signedIn) throw Error('login')
-    if (read && (!guard || await hasOwnRules(home))) throw Error('unprotected')
+    const rules = await hasOwnRules(home)
     const { config } = await self.call('config/read', { cwd: folder })
-    const params = { cwd: folder, ...levels[rights], approvalsReviewer: 'user',
-      developerInstructions: [config.developer_instructions, agentNotes({ read, drawings })].filter(Boolean).join('\n\n'),
-      // With read-only the tools of the user stay out: What he has allowed for good would run without a question.
-      ...(read ? { config: { features: { apps: false, plugins: false },
-        mcp_servers: Object.fromEntries(Object.keys(config.mcp_servers ?? {}).map(name => [name, { enabled: false }])) } } : {}) }
-    const { thread, cwd } = await (known ? self.call('thread/resume', { threadId: known, excludeTurns: true, ...params }) : self.call('thread/start', params))
-    if (!sameFolder(cwd, folder)) throw Error('folder of the thread')
-    if (read) {
-      const { data } = await self.call('mcpServerStatus/list', { threadId: thread.id, limit: 100 })
-      if (data.some(server => server.runtimeStatus !== 'disabled')) throw Error('servers')
+    const params = { cwd: folder, ...careful, developerInstructions: [config.developer_instructions, agentNotes({ drawings })].filter(Boolean).join('\n\n') }
+    const servers = config.mcp_servers ?? {}
+    const open = mode => {
+      const all = { ...params, config: { features, mcp_servers: asking(servers, mode) } }
+      return known ? self.call('thread/resume', { threadId: known, excludeTurns: true, ...all }) : self.call('thread/start', all)
     }
+    // An older Codex does not know "writes". With "prompt" every tool asks.
+    const { thread, cwd } = await open('writes').catch(error => {
+      if (!error.message.includes('`writes`')) throw error
+      return open('prompt')
+    })
+    if (!sameFolder(cwd, folder)) throw Error('folder of the thread')
     self.thread = thread.id
+    tell(now, { type: 'note', code: 'askRead', once: true })
+    if (rules || hasOwnTools(servers)) tellRules(now)
   }
 
   async function begin(now, { text, files = [], rights, drawings }) {
+    if (rights === 'read') return finish(now, 'failed')
     if (!await stat(folder).then(found => found.isDirectory(), () => false)) return finish(now, 'folder')
     const input = await inputOf(folder, text, files)
     if (now.done) return
-    const setup = JSON.stringify([rights, drawings])
-    if (live && (live.setup !== setup || !live.thread)) {
+    if (live && (live.drawings !== drawings || !live.thread)) {
       gone = live.end()
       live = undefined
     }
@@ -316,11 +335,9 @@ function openChat({ folder, session, emit, state, starter }) {
       const ready = await state.check()
       if (now.done) return
       if (ready !== 'ready') return finish(now, ['login', 'old'].includes(ready) ? ready : 'failed')
-      await launch({ rights, drawings, setup })
+      await launch(now, drawings)
       if (now.done) return
     }
-    if (!live.guard && !warned) tell(now, { type: 'note', code: 'noGuard' })
-    warned = true
     now.sent = true
     await live.call('turn/start', { threadId: live.thread, input })
   }
@@ -350,6 +367,7 @@ function openChat({ folder, session, emit, state, starter }) {
     if (!now.id || now.id !== (params.turnId ?? params.turn?.id)) return method === 'serverRequest/resolved' && withdraw(now, params.requestId)
     switch (method) {
       case 'item/started': return begun(now, params.item)
+      case 'item/commandExecution/outputDelta': return ran(now, now.steps.get(params.itemId))
       case 'item/agentMessage/delta': return piece(now, params)
       case 'item/completed': return completed(now, params.item)
       case 'error':
@@ -438,6 +456,12 @@ function openChat({ folder, session, emit, state, starter }) {
       case 'imageView': return add(now, item.id, { kind: 'read', path: resolve(folder, item.path) })
     }
   }
+  /** Something has happened. Without a question only the user can have allowed it, for example with a hook of his own. */
+  function ran(now, step) { if (step && !step.asked) tellRules(now) }
+  function tellRules(now) {
+    if (!now.rules) tell(now, { type: 'note', code: 'ownRules', once: true })
+    now.rules = true
+  }
   function completed(now, item) {
     if (item.type === 'agentMessage') return said(now, item.text)
     if (item.type === 'userMessage') {
@@ -450,6 +474,7 @@ function openChat({ folder, session, emit, state, starter }) {
       : item.status === 'failed' || item.exitCode ? 'failed' : 'done'
     if (item.type === 'fileChange') {
       for (const step of fileSteps(now, item.id)) {
+        if (item.status === 'completed') ran(now, step)
         const { added, removed } = step.file, state = outcome(step)
         report(now, step, state, { ...(state === 'done' ? { added, removed } : {}), detail: { changes: [brief(step.file)] } })
       }
@@ -457,6 +482,7 @@ function openChat({ folder, session, emit, state, starter }) {
     }
     const step = now.steps.get(item.id)
     if (!step) return
+    if (item.type === 'commandExecution' && (item.status === 'completed' || item.exitCode > 0)) ran(now, step)
     if (item.type === 'webSearch') step.target = item.query || item.action?.url || step.target
     report(now, step, outcome(step), outcomeOf(step, item))
   }
@@ -482,12 +508,7 @@ function openChat({ folder, session, emit, state, starter }) {
       'mcpServer/elicitation/request': aboutTool }[method](now, params) : undefined
     if (!ask) return live.say(no(id, method))
     const { steps, ...event } = ask
-    // A question that cannot be shown in full is no question.
-    const shown = event.command ?? event.detail ?? event.changes.flatMap(change => change.lines.map(line => line[2])).join('\n')
-    if (shown.length > limits.ask) {
-      refuse(steps)
-      return live.say(no(id, method))
-    }
+    for (const step of steps) step.asked = true
     now.asks.set(id, { method, steps })
     tell(now, { type: 'ask', id, step: steps[0].id, simple: false, ...event })
   }
@@ -511,7 +532,8 @@ function openChat({ folder, session, emit, state, starter }) {
     if (!steps.length || grantRoot) return void refuse(steps)
     const paths = steps.flatMap(step => step.stamps.map(([path]) => path))
     return { kind: 'file', steps, changes: steps.map(step => step.file),
-      simple: !reason && paths.every(path => path === resolve(path)) && steps.every(({ file }) => !file.to || !existsSync(file.to)) }
+      // What is simple may happen without a question. Nothing gets lost that way.
+      simple: !reason && paths.every(path => path === resolve(path)) && steps.every(({ file }) => file.kind !== 'remove' && (!file.to || !existsSync(file.to))) }
   }
   function aboutTool(now, { serverName, _meta }) {
     if (_meta?.codex_approval_kind !== 'mcp_tool_call') return
@@ -531,7 +553,7 @@ function openChat({ folder, session, emit, state, starter }) {
       now.ended = new Promise(resolve => { now.over = resolve })
       begin(now, message).catch(error => broken(now, error))
     },
-    answer(id, { yes, text }) {
+    answer(id, { yes, text, long }) {
       const now = turn, ask = now?.asks.get(id)
       if (!ask || now.halt) return false
       now.asks.delete(id)
@@ -543,9 +565,9 @@ function openChat({ folder, session, emit, state, starter }) {
       }
       refuse(ask.steps)
       live.say(no(id, ask.method))
-      if (changed) {
-        tell(now, { type: 'note', code: 'stale' })
-        void steer(now, stale)
+      if (changed) tell(now, { type: 'note', code: 'stale' })
+      if (changed || long) {
+        void steer(now, changed ? stale : tooLong)
         return false
       }
       return text ? steer(now, 'The user did not allow this and says: ' + text) : false

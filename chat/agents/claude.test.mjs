@@ -385,12 +385,12 @@ const result = { out: { type: 'result', is_error: false, terminal_reason: 'compl
 const request = (id, tool_name, input) => ({ out: { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name, input, tool_use_id: 't-' + id,
   matched_ask_rule: { source: 'flagSettings', tool_name } } } })
 
-test('what cannot be shown in full is refused without a question', async () => {
-  const own = chat({ replay: script('long', request('a', 'Bash', { command: 'x'.repeat(limits.ask + 1) }), { in: { type: 'control_response' } },
-    request('b', 'mcp__a__b', { text: 'x'.repeat(limits.ask) }), { in: { type: 'control_response' } },
-    request('c', 'Write', { file_path: join(folder, 'a.js'), content: 'x'.repeat(limits.ask + 1) }), { in: { type: 'control_response' } }, result) })
+test('Claude Code hears if a question is too long for the user', async () => {
+  const own = chat({ on: (e, chat) => { if (e.type === 'ask') assert.equal(chat.answer(e.id, { yes: false, long: true }), false) },
+    replay: script('long', request('a', 'Bash', { command: 'x' }), { in: { type: 'control_response' } }, result) })
   await own.ask('#x')
-  assert.deepEqual([own.all('ask').length, own.all('step').filter(e => e.state === 'declined').length], [0, 3])
+  assert.equal(own.all('step').at(-1).state, 'declined')
+  assert.match(kept('heard.jsonl'), /too long.*smaller steps/)
 })
 test('a question shows a long line to its end, the step after it only the start', async () => {
   const line = '// ok' + ' '.repeat(limits.diffWidth) + 'gefaehrlich()'

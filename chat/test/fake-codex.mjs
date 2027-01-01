@@ -1,19 +1,21 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 
 /**
  * A program that speaks the protocol of "codex app-server", but only does what words in the message ask for, see PLAN.md.
+ * What it asks before depends on the level, like with the real one. Commands that the rules of the user allow never ask.
  * It keeps everything in the folder fake-codex in CODEX_HOME:
  *   <thread>.json   a conversation it can resume, with the words that have already failed once
  *   starts.jsonl    every start with its arguments and its process
  *   heard.jsonl     everything it was told
  *   child.pid       the process #lang has started
  *   signed-out      exists while nobody is signed in, "login" removes it
- *   unprotected     exists while the protection of Windows is not set up
+ *   servers.json    the settings of other servers, instead of its own
+ *   no-writes       exists if it is too old to know the mode "writes" for tools
  * With --replay <file> as its first arguments it plays back a recording from chat/test/records instead.
  */
 const args = process.argv.slice(2)
@@ -26,6 +28,7 @@ const home = join(process.env.CODEX_HOME, 'fake-codex'), folder = process.cwd()
 mkdirSync(home, { recursive: true })
 const signedOut = join(home, 'signed-out')
 const say = message => process.stdout.write(JSON.stringify(message) + '\n')
+const textIn = path => existsSync(path) ? readFileSync(path, 'utf8') : ''
 const note = (file, value) => appendFileSync(join(home, file), JSON.stringify(value) + '\n')
 const hear = (take, over) => createInterface({ input: process.stdin }).on('close', over).on('line', line => {
   const message = JSON.parse(line)
@@ -73,8 +76,8 @@ function passage(old, content) {
 }
 
 function converse() {
-  const questions = new Map(), guarded = !existsSync(join(home, 'unprotected'))
-  let thread, memory, read, level, run, count = 0
+  const questions = new Map()
+  let thread, memory, careful, run, count = 0
   const fileOf = id => join(home, id + '.json')
   const save = () => writeFileSync(fileOf(thread), JSON.stringify(memory))
 
@@ -115,12 +118,13 @@ function converse() {
   }
 
   const inFolder = () => readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile() && !entry.name.startsWith('.')).map(entry => entry.name)
-  /** Runs a command. Without the protection Codex asks before every one of them, with reason also with it. */
+  const allowed = line => textIn(join(process.env.CODEX_HOME, 'rules', 'default.rules')).split('\n').some(rule => rule.trim().startsWith(`prefix_rule(pattern=["${line.split(' ')[0]}"]`))
+  /** Runs a command */
   async function command(line, { action = { type: 'unknown', command: line }, output = '', reason, exitCode = 0 }) {
     const item = { type: 'commandExecution', id: 'call_' + randomUUID(), command: `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command '${line}'`, cwd: folder,
       status: 'inProgress', commandActions: [action], aggregatedOutput: null, exitCode: null }
     begin(item)
-    if (reason || !guarded) {
+    if (careful && !allowed(line)) {
       const { decision } = await asked('item/commandExecution/requestApproval', { itemId: item.id, kind: 'command', command: item.command, cwd: folder, reason: reason ?? null, commandActions: item.commandActions })
       if (run.over) return
       if (decision !== 'accept') return finish({ ...item, status: 'declined', exitCode: -1 })
@@ -128,7 +132,7 @@ function converse() {
     await delay(20)
     finish({ ...item, status: exitCode ? 'failed' : 'completed', aggregatedOutput: output, exitCode })
   }
-  /** Writes files as [name, content]. With "write" and the protection Codex asks only for places outside the project. */
+  /** Writes files as [name, content] */
   async function patch(...files) {
     const changes = files.map(([name, content]) => {
       const path = resolve(folder, name), old = existsSync(path) ? readFileSync(path, 'utf8') : null
@@ -137,7 +141,7 @@ function converse() {
     })
     const item = { type: 'fileChange', id: 'call_' + randomUUID(), status: 'inProgress', changes }
     begin(item)
-    if (level !== 'workspace-write' || !guarded || changes.some(({ path }) => !path.startsWith(folder + sep))) {
+    if (careful) {
       const { decision } = await asked('item/fileChange/requestApproval', { itemId: item.id, reason: null, grantRoot: null })
       if (run.over) return
       if (decision !== 'accept') return finish({ ...item, status: 'declined' })
@@ -161,6 +165,7 @@ function converse() {
     },
     '#zwei': () => Promise.all([patch(['eins.txt', 'Eins\n']), patch(['zwei.txt', 'Zwei\n'])]),
     '#aussen': () => patch(['../aussen.txt', 'Draußen\n']),
+    '#schluessel': () => patch(['.env', 'GEHEIM=1\n']),
     '#programm': () => command('npm test', { reason: 'Tests ausführen', output: 'eins\nzwei\ndrei\nvier\nfünf\n' }),
     '#fehlprogramm': () => command('npm run kaputt', { reason: 'Bricht ab', output: 'kaputt\n', exitCode: 3 }),
     '#viel': () => command('npm run viel', { reason: 'Schreibt viele Zeilen', output: Array.from({ length: 100_000 }, (_, i) => 'Zeile ' + (i + 1)).join('\n') }),
@@ -234,12 +239,12 @@ function converse() {
     if (bad) return failures[bad]()
     for (const word of words) {
       if (own.over) return
-      if (actions[word] && (!read || ['#lesen', '#langsam', '#abriss', '#absturz'].includes(word))) await actions[word]()
+      await actions[word]?.()
     }
     if (own.over) return
     if (words.includes('#anhang')) await answer('Bekommen: ' + input.map(part => part.type).join(', '))
     else if (words.includes('#erinnern')) await answer('Bisher: ' + memory.said.join(' '))
-    else if (!words.includes('#langsam')) await answer(read ? 'Fertig, nur gelesen.' : 'Fertig.')
+    else if (!words.includes('#langsam')) await answer('Fertig.')
     over(own, 'completed')
   }
 
@@ -247,9 +252,7 @@ function converse() {
   const requests = {
     initialize: () => ({ codexHome: process.env.CODEX_HOME }),
     'account/read': () => ({ requiresOpenaiAuth: true, account: existsSync(signedOut) ? null : { type: 'chatgpt', email: 'nobody@example.com', planType: 'plus' } }),
-    'windowsSandbox/readiness': () => ({ status: guarded ? 'ready' : 'notConfigured' }),
-    'config/read': () => ({ config: { mcp_servers: { kalender: { command: 'kalender' } }, developer_instructions: null } }),
-    'mcpServerStatus/list': () => ({ data: [{ name: 'kalender', runtimeStatus: memory.off ? 'disabled' : 'ready' }] }),
+    'config/read': () => ({ config: { mcp_servers: JSON.parse(textIn(join(home, 'servers.json')) || '{"kalender":{"command":"kalender"}}'), developer_instructions: null } }),
     'thread/start': params => open(randomUUID(), { said: [], failed: [] }, params),
     'thread/resume': params => existsSync(fileOf(params.threadId)) ? open(params.threadId, JSON.parse(readFileSync(fileOf(params.threadId), 'utf8')), params)
       : { error: { code: -32600, message: 'no rollout found for thread id ' + params.threadId } },
@@ -279,9 +282,11 @@ function converse() {
     },
     'thread/backgroundTerminals/clean': () => ({})
   }
-  function open(id, known, { cwd, sandbox, approvalPolicy, config }) {
-    ;[thread, memory, level, read] = [id, known, sandbox, approvalPolicy === 'never']
-    memory.off = config?.mcp_servers?.kalender?.enabled === false
+  function open(id, known, { cwd, approvalPolicy, config }) {
+    if (existsSync(join(home, 'no-writes')) && JSON.stringify(config).includes('"writes"')) {
+      return { error: { code: -32600, message: 'failed to load configuration: unknown variant `writes`, expected one of `auto`, `prompt`, `approve`' } }
+    }
+    ;[thread, memory, careful] = [id, known, approvalPolicy === 'untrusted']
     return { thread: { id }, cwd }
   }
   hear(({ id, method, params, result }) => {

@@ -85,7 +85,10 @@ export async function plain(folder, path) {
   const written = (isAbsolute(path) ? path : base + sep + path).replaceAll('/', sep)
   if (!same(written).startsWith(same(base) + sep) || !harmless(written.slice(base.length + 1))) return false
   const way = await inside(folder, written)
-  return !!way && harmless(way)
+  if (!way || !harmless(way)) return false
+  // The same file can have a second name outside.
+  const there = await stat(written).catch(() => null)
+  return !there?.isFile() || there.nlink === 1
 }
 
 const images = [

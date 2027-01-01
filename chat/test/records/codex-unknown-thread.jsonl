@@ -3,9 +3,7 @@
 {"in":{"method":"initialized"}}
 {"in":{"id":2,"method":"account/read"}}
 {"out":{"id":2,"result":{"requiresOpenaiAuth":false}}}
-{"in":{"id":3,"method":"windowsSandbox/readiness"}}
-{"out":{"id":3,"result":{"status":"ready"}}}
-{"in":{"id":4,"method":"config/read"}}
-{"out":{"id":4,"result":{"config":{"mcp_servers":{"kalender":{}},"developer_instructions":"EIGENES"}}}}
-{"in":{"id":5,"method":"thread/resume"}}
-{"out":{"id":5,"error":{"code":-32600,"message":"no rollout found for thread id id-1"}}}
+{"in":{"id":3,"method":"config/read"}}
+{"out":{"id":3,"result":{"config":{"mcp_servers":{"kalender":{}},"developer_instructions":"EIGENES"}}}}
+{"in":{"id":4,"method":"thread/resume"}}
+{"out":{"id":4,"error":{"code":-32600,"message":"no rollout found for thread id id-1"}}}

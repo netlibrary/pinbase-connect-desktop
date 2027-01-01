@@ -13,7 +13,7 @@ export const state = reactive({
   agents: [],
   view: 'start', // 'start' | 'new' | 'chat' | 'settings'
   chosen: null, // the chat marked in the sidebar, its content may still be on the way
-  open: null, // { id, items, more, folds, details, draft, drawings: null or { theme, full, changes } }
+  open: null, // { id, items, more, folds, details, draft, drawings: null or { theme, full, changes, broken } }
   alert: '',
   confirm: null, // { text, action, run }
   spoken: '' // read out by screen readers
@@ -31,11 +31,8 @@ export const projectOf = id => state.projects.find(project => project.id === id)
 export const agentOf = name => state.agents.find(agent => agent.agent === name)
 export const isReady = name => agentOf(name)?.state === 'ready'
 export const agentName = name => t(`agent.${name}`)
-/** Why an agent cannot be held to reading only, as the key of a text. undefined if it can. */
-export function noReading(name) {
-  const { guard, rules } = agentOf(name) ?? {}
-  return guard === false ? 'rights.readNoGuard' : rules ? 'rights.readOwnRules' : undefined
-}
+/** Codex reads with programs, so it cannot be held to reading only. */
+export const noReading = name => name === 'codex'
 export const current = computed(() => state.view === 'chat' ? chatOf(state.open?.id) : null)
 export const chatsOf = project => state.chats.filter(chat => chat.project === project).sort((a, b) => b.updated - a.updated)
 const newest = without => state.chats.filter(chat => chat.project !== without).sort((a, b) => b.updated - a.updated)[0]
@@ -57,7 +54,7 @@ export const otherAgent = own => ['claude', 'codex'].find(name => name !== own &
 
 const errorText = (code, image) => {
   if (code === 'state') return ''
-  if (code === 'rights') return t(noReading('codex') ?? 'error.failed')
+  if (code === 'rights') return t('rights.readCodex')
   if (code === 'file.size' && image) return t('error.file.sizeImage')
   return t(texts[`error.${code}`] ? `error.${code}` : 'error.failed')
 }
@@ -382,7 +379,7 @@ export async function loadEarlier(before) {
 
 /** Shows the drawings beside the chat, or one of them large. */
 export function showDrawings(theme = null) {
-  state.open.drawings ??= { theme, full: false, changes: 0 }
+  state.open.drawings ??= { theme, full: false, changes: 0, broken: [] }
   state.open.drawings.theme = theme
 }
 
@@ -474,6 +471,8 @@ const events = {
     addFiles(draft, add.files.filter(({ key }) => !draft.files.some(file => file.key === key)))
   },
   drawings({ chat }) { if (chat === state.open?.id && state.open.drawings) state.open.drawings.changes++ },
+  /** The processes of the drawings below these addresses have ended. */
+  broken({ urls }) { state.open?.drawings?.broken.push(...urls) },
   agents({ agents }) {
     state.agents = agents
     keepFocus()

@@ -7,7 +7,7 @@ import { Markdown } from './markdown.js'
 import { button, folderPath, Menu, NameField } from './parts.js'
 import { act, agentName, current, focusMessage, isClosed, isMissing, isShared, isWorking, loadEarlier, send, showDrawings, state, stop } from './state.js'
 import { blocks, StepCard } from './steps.js'
-import { t } from './texts.js'
+import { t, texts } from './texts.js'
 
 /** So far from the end the view still follows new text. */
 const NEAR = 40
@@ -167,8 +167,9 @@ export const Chat = {
         case 'user': return h(Own, { key, item })
         case 'text': return h(Reply, { key, item })
         case 'steps': return h(StepCard, { key, fold: key, steps, working, chat })
-        case 'ask': return h(AskCard, { key, item, chat })
-        case 'note': return h('p', { key, class: 'note' }, t(`note.${item.code}`))
+        case 'ask': return h(AskCard, { key, item })
+        // Another version may have written one that has no text here.
+        case 'note': return texts[`note.${item.code}`] && h('p', { key, class: 'note' }, t(`note.${item.code}`))
         case 'end': return h(EndCard, { key, item, chat, active: item === this.activeEnd })
       }
     },

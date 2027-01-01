@@ -57,8 +57,8 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
 
   // ---- Agents
 
-  const agentList = () => Object.entries(known).map(([agent, { state, account, guard, rules, guide, done, total, trouble }]) => ({ agent,
-    state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, guard: guard ?? null, ...(rules ? { rules } : {}), ...(guide ? { guide } : {}),
+  const agentList = () => Object.entries(known).map(([agent, { state, account, guide, done, total, trouble }]) => ({ agent,
+    state: state === 'login' && signing.has(agent) ? 'signing' : state, account: account ?? null, ...(guide ? { guide } : {}),
     ...(total ? { total } : {}), ...(state === 'loading' ? { done } : {}), ...(trouble ? { trouble } : {}) }))
   function tellAgents() {
     const list = JSON.stringify(agentList())
@@ -82,10 +82,7 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
     if (rights === 'read') readable(agent)
   }
   /** Throws if the agent cannot be held to reading only. */
-  function readable(agent) {
-    const { guard, rules } = known[agent] ?? {}
-    if (guard === false || rules) throw Error('rights')
-  }
+  function readable(agent) { if (agents[agent]?.reads === false) throw Error('rights') }
   function agentOf(value) {
     check(typeof value === 'string' && Object.hasOwn(agents, value))
     return value
@@ -242,12 +239,13 @@ export function startCore({ root, lang, agents, send, now = Date.now }) {
   // ---- What the window can ask for
 
   const commands = {
-    hello() {
+    hello(m, reply) {
       closeShown()
+      // At once: An answer that is older than the events before it would undo them in the window.
+      reply({ v: 1, lang, limits: { text: limits.text, files: limits.files }, projects: store.projects.map(viewProject),
+        chats: [...chats.values()].map(chat => chat.view()), agents: agentList(), form: store.form })
       checkAgents()
       Promise.all(store.projects.flatMap(p => p.folders).map(present)).catch(() => {})
-      return { v: 1, lang, limits: { text: limits.text, files: limits.files }, projects: store.projects.map(viewProject),
-        chats: [...chats.values()].map(chat => chat.view()), agents: agentList(), form: store.form }
     },
     'project.add': ({ pick }) => inIndex(async () => {
       const path = await folderAt(pickOf(pick))

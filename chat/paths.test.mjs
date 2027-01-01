@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, parse } from 'node:path'
 import { limits } from './limits.mjs'
 import { attachment, plain, projectFolder, safeName, shown } from './paths.mjs'
@@ -34,6 +34,15 @@ test('Ohne Frage nur gewöhnliche Dateien im Ordner', async () => {
     'con', 'NUL', 'nul.txt', 'Com1', 'lpt9.log', 'aux .txt', 'a\nb', 'a\u0000b', 'unter//a.txt', './a.txt']
   for (const way of no) assert.equal(await plain(project, raw(way)), false, JSON.stringify(way))
   for (const path of [join(base, 'aussen.txt'), base, project, project + '-2/a.txt', undefined, null, 7]) assert.equal(await plain(project, path), false, String(path))
+})
+
+test('Hat eine Datei noch einen zweiten Namen, wird gefragt', async () => {
+  const { base, project } = workspace()
+  writeFileSync(join(base, 'aussen.txt'), 'Inhalt')
+  linkSync(join(base, 'aussen.txt'), join(project, 'zweiter.txt'))
+  assert.equal(await plain(project, join(project, 'zweiter.txt')), false)
+  rmSync(join(base, 'aussen.txt'))
+  assert.equal(await plain(project, join(project, 'zweiter.txt')), true)
 })
 
 test('Jeder geschützte Name bleibt geschützt, als Datei, als Ordner und in Großbuchstaben', async () => {

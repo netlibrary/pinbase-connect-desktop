@@ -8,16 +8,21 @@ import { day, t } from './texts.js'
 /** What a page gets to stand in until it has told how much it fills */
 const WIDTH = 1440, HEIGHT = 900
 /** What the page in a frame says about itself: {size?, escape, click}. Anything can come from there. */
-function saidBy(frame, { source, data }) {
-  if (!frame || source !== frame.contentWindow) return {}
-  const size = data?.pinbaseSize
+function saidBy(frame, event) {
+  if (!frame || event.source !== frame.contentWindow) return {}
+  const { data } = event, size = data?.pinbaseSize
   const fits = Array.isArray(size) && size.length === 2 && size.every(length => Number.isInteger(length) && length >= 1 && length <= 20_000)
   return { size: fits ? size : undefined, escape: data?.pinbaseEscape === true, click: data?.pinbaseClick === true }
 }
+/** So many messages in a second would leave the page no time for anything else. */
+const FLOOD = 500
 const zooms = [0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 2, 3, 4]
 
 /** Pages are strangers here: They run, but reach neither this window nor the network. */
 const frame = (file, more) => h('iframe', { key: file.url, sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', src: file.url, ...more })
+
+/** A page that floods the window with messages or whose process has ended is no longer shown, until the view or the drawing changes. */
+const isBroken = file => Boolean(file?.url && state.open.drawings?.broken.some(address => file.url.startsWith(address)))
 
 /** A drawing in small. A page without a picture of its own is only there while it can be seen. */
 const Preview = {
@@ -39,7 +44,7 @@ const Preview = {
     const { file, seen } = this, picture = file.kind === 'image' ? file.url : file.thumb
     return h('span', { class: 'preview', inert: true }, [
       picture ? h('img', { src: picture, alt: '', loading: 'lazy', decoding: 'async' })
-        : file.kind === 'page' ? seen && frame(file, { tabindex: -1, scrolling: 'no', style: { '--width': `${this.width}px` } }) : icon('file', 24)
+        : file.kind === 'page' && !isBroken(file) ? seen && frame(file, { tabindex: -1, scrolling: 'no', style: { '--width': `${this.width}px` } }) : icon('file', 24)
     ])
   }
 }
@@ -57,6 +62,7 @@ const Drawing = {
     version() { return this.versions?.find(({ key }) => key === this.key) ?? this.versions?.[0] },
     file() { return this.version?.files[Math.min(this.at, this.version.files.length - 1)] },
     address() { return this.file?.url },
+    shows() { return this.file?.kind !== 'none' && !isBroken(this.file) },
     scale() {
       if (!this.size) return 1
       const [wide, high] = this.size.map((length, i) => Math.min(1, Math.max(0.01, this.room[i] / length)))
@@ -142,7 +148,7 @@ const Drawing = {
           h('span', t('draw.fileOf', { at: at + 1, total: count })),
           iconButton('right', t('draw.next'), () => this.turn(at + 1), { disabled: at === count - 1 })
         ]),
-        size && h('div', { class: 'group' }, [
+        size && this.shows && h('div', { class: 'group' }, [
           iconButton('minus', t('draw.zoomOut'), () => this.zoomTo(zooms.findLast(zoom => zoom < scale - 0.005)), { size: 19, disabled: scale <= zooms[0] }),
           h('button', { type: 'button', class: 'percent', title: t('draw.fit'), onClick: () => this.zoomTo('whole') }, t('draw.percent', { percent: Math.round(scale * 100) })),
           iconButton('add', t('draw.zoomIn'), () => this.zoomTo(zooms.find(zoom => zoom > scale + 0.005)), { size: 19, disabled: scale >= zooms.at(-1) })
@@ -154,7 +160,7 @@ const Drawing = {
     sheet() {
       const { file, size, scale } = this
       if (!file) return null
-      if (file.kind === 'none') return h('p', { class: 'cannot' }, t('draw.cannotShow', { name: file.name }))
+      if (!this.shows) return h('p', { class: 'cannot' }, t('draw.cannotShow', { name: file.name }))
       const label = t('draw.label', { name: this.version.files.length > 1 ? file.name : this.name })
       const [width, height] = size ?? [0, 0], px = length => `${length}px`
       return h('div', { class: 'sheet', style: { width: px(width * scale), height: px(height * scale) } }, file.kind === 'page'
@@ -185,14 +191,19 @@ export const Drawings = {
   data: () => ({ themes: null }),
   computed: { view() { return state.open.drawings } },
   watch: {
-    'view.changes'() { this.load() },
+    'view.changes'() {
+      this.view.broken = []
+      this.load()
+    },
     async 'view.theme'(theme, before) {
       this.view.full &&= Boolean(theme)
+      this.view.broken = []
       if (theme || !this.holdsFocus()) return
       await nextTick()
       ;([...this.$el.querySelectorAll('.theme')].find(({ dataset }) => dataset.theme === before) ?? this.$el).focus()
     }
   },
+  created() { this.counts = new WeakMap() },
   mounted() {
     for (const [type, listener] of this.listeners()) addEventListener(type, listener, true)
     this.$el.focus()
@@ -207,7 +218,19 @@ export const Drawings = {
     if (this.focused) document.getElementById('drawings')?.focus()
   },
   methods: {
-    listeners() { return [['keydown', this.invite], ['message', this.invite], ['focusin', this.stay], ['blur', this.keepFocus]] },
+    listeners() { return [['message', this.count], ['keydown', this.invite], ['message', this.invite], ['focusin', this.stay], ['blur', this.keepFocus]] },
+    /** A page that floods the window goes, together with the frames it may have inside. */
+    count({ source }) {
+      let page = source
+      while (page && page.parent !== window && page.parent !== page) page = page.parent
+      if (!page) return
+      const count = this.counts.get(page) ?? { since: Date.now(), messages: 0 }
+      if (Date.now() - count.since > 1000) Object.assign(count, { since: Date.now(), messages: 0 })
+      this.counts.set(page, count)
+      if (++count.messages !== FLOOD) return
+      const frame = [...this.$el.querySelectorAll('iframe')].find(({ contentWindow }) => contentWindow === page)
+      if (frame) this.view.broken.push(frame.src)
+    },
     /** Tab and a click into the page lead there. */
     invite(event) {
       const page = this.$el.querySelector('.sheet iframe'), { click } = saidBy(page, event)

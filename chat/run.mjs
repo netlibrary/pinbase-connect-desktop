@@ -27,6 +27,10 @@ export function atMost(ms, promise, other) {
     .finally(() => clearTimeout(timer))
 }
 
+/** How much a question has to show */
+const sizeOf = ({ command, detail, changes = [] }) =>
+  (command ?? detail)?.length ?? changes.reduce((sum, { lines }) => sum + lines.reduce((all, line) => all + line[2].length + 1, 0), 0)
+
 /** The drawing a file belongs to, if there is one */
 const drawingIn = ({ drawing }) => drawing ? { drawing } : {}
 
@@ -306,6 +310,11 @@ export function openChat({ data, files, agent, lang, hub }) {
       const harmless = e.kind === 'file' && e.simple === true && paths.length > 0
         && (await Promise.all(paths.map(path => plain(data.folder, path)))).every(Boolean)
       if (harmless && rights === 'write') return void decide(e.id, { step: e.step }, { yes: true })
+      // A question that cannot be shown in full is no question.
+      if (sizeOf(e) > limits.ask) {
+        void decide(e.id, { step: e.step }, { yes: false, long: true })
+        return events.note({ code: 'long' })
+      }
       const ways = await Promise.all(paths.map(path => inside(data.folder, path)))
       const item = { i: data.next++, t: 'ask', at: now(), step: step.i, kind: ['file', 'program', 'read'].includes(e.kind) ? e.kind : 'other' }
       const more = { label: chars(e.label, 300), command: e.command === undefined ? undefined : visible(e.command),
@@ -335,7 +344,9 @@ export function openChat({ data, files, agent, lang, hub }) {
       slow = code ?? null
       tell()
     },
-    async note({ code }) {
+    /** once: only the first time in a chat */
+    async note({ code, once }) {
+      if (once && [...files.items.values()].some(item => item.t === 'note' && item.code === code)) return
       const item = { i: data.next++, t: 'note', at: now(), code }
       await endText()
       show(item)

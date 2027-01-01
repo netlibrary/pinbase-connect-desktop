@@ -24,8 +24,8 @@ export function fileChip(file, remove) {
 function rightsItems(agent, rights, busy) {
   const locked = noReading(agent)
   return ['ask', 'write', 'read'].map(level => ({
-    key: level, text: t(`rights.${level}`), icon: symbols[level], off: level === 'read' && Boolean(locked),
-    hint: level === 'read' && locked ? t(locked)
+    key: level, text: t(`rights.${level}`), icon: symbols[level], off: level === 'read' && locked,
+    hint: level === 'read' && locked ? t('rights.readCodex')
       : busy && levels.indexOf(level) < levels.indexOf(rights) ? t('rights.stops')
         : level === 'read' && t('rights.readHint')
   }))

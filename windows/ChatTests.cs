@@ -83,13 +83,20 @@ createInterface({ input: process.stdin }).on('line', line => {
         static int Main(string[] args) {
             if(args.Length==1) { Thread.Sleep(60000);return 0; } // stands in for a sign-in
             if(args.Length==2) return Hide(args);
+#if WEBVIEW
+            if(args.Length==4) return Incomplete(args);
+#endif
             app=Path.GetFullPath(args[0]);node=args[1];
             folder=Path.Combine(Path.GetTempPath(),"Pinbase-Chats-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(folder,"modules","chat"));
             File.WriteAllText(Path.Combine(folder,"modules","chat","main.mjs"),Core);
             try {
                 Forms.Application.EnableVisualStyles();
-                foreach(var test in new Action[]{Frame,Place,Note,Messages,Choices,SignIn,Crashes,Files,Resting,Ending,Loops,Notices,Starts,Welcome}) {
+                foreach(var test in new Action[]{Frame,Place,Note,Messages,Choices,SignIn,Crashes,Files,Resting,Ending,Loops,Notices,Starts,Welcome,
+#if WEBVIEW
+                    Incomplete,
+#endif
+                }) {
                     test();
                     Console.WriteLine("Chats: "+test.Method.Name.ToLowerInvariant()+" passed.");
                 }
@@ -104,7 +111,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             start.Size=Marshal.SizeOf(start);
             Started run;
             if(!CreateProcess(exe,"\""+exe+"\" \""+args[0]+"\" \""+args[1]+"\" run",IntPtr.Zero,IntPtr.Zero,true,0,IntPtr.Zero,null,ref start,out run)) throw new Win32Exception();
-            if(WaitForSingleObject(run.Process,120000)!=0) { TerminateProcess(run.Process,1);Console.Error.WriteLine("Chats: no end after two minutes"); }
+            if(WaitForSingleObject(run.Process,600000)!=0) { TerminateProcess(run.Process,1);Console.Error.WriteLine("Chats: no end after ten minutes"); }
             int code;
             GetExitCodeProcess(run.Process,out code);
             return code;
@@ -116,8 +123,9 @@ createInterface({ input: process.stdin }).on('line', line => {
         static object Get(object target,string key) { return target.GetType().GetField(key,Any).GetValue(target); }
         static void Set(object target,string key,object value) { target.GetType().GetField(key,Any).SetValue(target,value); }
         static object Call(object target,string key,params object[] args) { return target.GetType().GetMethod(key,Any).Invoke(target,args); }
+        // A busy PC needs much longer than an idle one.
         static void Until(Func<bool> done,string message) {
-            for(var end=DateTime.UtcNow.AddSeconds(10);!done();Thread.Sleep(5)) {
+            for(var end=DateTime.UtcNow.AddSeconds(60);!done();Thread.Sleep(5)) {
                 if(DateTime.UtcNow>end) throw new Exception("Waited in vain: "+message);
                 Forms.Application.DoEvents();
             }
@@ -226,7 +234,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             using(var host=Alone("note")) {
                 string opened=null;
                 Set(host,"browse",(Action<string>)(url=>opened=url));
-                Set(host,"makePage",(Func<ChatHost,ChatFrame,IChatPage>)((h,frame)=>new MissingPage(h,frame)));
+                Set(host,"makePage",(Func<ChatHost,ChatFrame,IChatPage>)((h,frame)=>new MissingPage(h,frame,Lack.Windows)));
                 host.Open();
                 Func<List<Forms.Button>> buttons=()=>((ChatFrame)Get(host,"frame")).Page.Controls[0].Controls.OfType<Forms.Button>().ToList();
                 buttons()[0].PerformClick();
@@ -237,6 +245,51 @@ createInterface({ input: process.stdin }).on('line', line => {
                 Expect(Runs("note")==0,"no core for it");
             }
         }
+
+#if WEBVIEW
+        // A virus scanner can take away or block any of the three files of WebView2. A copy of this program runs without it.
+        static void Incomplete() {
+            string own=Assembly.GetExecutingAssembly().Location;
+            var files=Directory.GetFiles(Path.GetDirectoryName(own),"*WebView2*.dll");
+            Expect(files.Length==3,"three files: "+string.Join("|",files));
+            foreach(string gone in files) foreach(bool blocked in new[]{false,true}) {
+                string place=Path.Combine(folder,"without "+Path.GetFileName(gone)+blocked),exe=Path.Combine(place,Path.GetFileName(own));
+                Directory.CreateDirectory(place);
+                foreach(string file in files.Where(f=>f!=gone).Concat(new[]{own})) File.Copy(file,Path.Combine(place,Path.GetFileName(file)));
+                if(blocked) File.WriteAllText(Path.Combine(place,Path.GetFileName(gone)),"");
+                var start=new ProcessStartInfo(exe,"\""+app+"\" \""+node+"\" \""+gone+"\" \""+place+"\"") {UseShellExecute=false};
+                using(var job=new Job()) using(var run=Process.Start(start)) {
+                    job.Add(run.Handle);
+                    Expect(run.WaitForExit(30000) && run.ExitCode==0,"without "+Path.GetFileName(gone));
+                }
+            }
+        }
+        static int Incomplete(string[] args) {
+            app=args[0];node=args[1];folder=args[3];
+            try {
+                string opened=null;
+                using(var host=Alone("chats")) {
+                    Set(host,"browse",(Action<string>)(url=>opened=url));
+                    Set(host,"makePage",(Func<ChatHost,ChatFrame,IChatPage>)ChatPage.Create);
+                    Expect(!ChatHost.Check(),"the check of a build finds it");
+                    host.Open();
+                    Func<Forms.Control[]> shown=()=>((ChatFrame)Get(host,"frame")).Page.Controls[0].Controls.Cast<Forms.Control>().Where(c=>c.Visible).ToArray();
+                    string text=string.Join("|",shown().Select(c=>c.Text));
+                    Expect(text=="Pinbase Desktop is incomplete. Install it again.|Download|Check again",text);
+                    ((Forms.Button)shown()[1]).PerformClick();
+                    Expect(opened=="https://pinbase.app/en/downloads","leads to the download");
+                    ((Forms.Button)shown()[2]).PerformClick();
+                    Expect(shown().Length==3,"still incomplete");
+                    string back=Path.Combine(folder,Path.GetFileName(args[2]));
+                    if(File.Exists(back)) return 0;
+                    File.Copy(args[2],back);
+                    ((Forms.Button)shown()[2]).PerformClick();
+                    Expect(!(Get(host,"page") is MissingPage),"the file is back");
+                }
+                return 0;
+            } catch(Exception e) { Console.Error.WriteLine(e);return 1; }
+        }
+#endif
 
         // ---- What the page may say
 

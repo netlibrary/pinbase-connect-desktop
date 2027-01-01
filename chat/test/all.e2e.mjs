@@ -24,13 +24,11 @@ const following = (args, name) => args.includes(name) ? args[args.indexOf(name) 
 /** The two agents with an account. state is where the imitation keeps what it knows, resumed() the conversation its last start went on with. */
 const people = {
   claude: {
-    agent: 'claude', name: 'Claude Code', account: 'Mit deinem Claude-Konto angemeldet', login: ['auth', 'login'], state: 'fake',
-    always: '„Immer“ gilt nur für Dateien in diesem Ordner. Vor dem Start von Programmen frage ich weiter.', program: 'Vor jedem Programm frage ich neu.',
+    agent: 'claude', name: 'Claude Code', account: 'Mit deinem Claude-Konto angemeldet', login: ['auth', 'login'], state: 'fake', read: '2 Dateien gelesen', opens: /Gelesen einkauf\.md/,
     resumed: () => following(rows('claude', 'starts.jsonl').at(-1).args, '--resume')
   },
   codex: {
-    agent: 'codex', name: 'Codex', account: 'Mit deinem ChatGPT-Konto angemeldet', login: ['login'], state: 'fake-codex',
-    always: '„Immer“ gilt nur für Dateien in diesem Ordner. Programme laufen dann geschützt darin.', program: 'Dieses Programm läuft ohne Schutz. Ich frage jedes Mal neu.',
+    agent: 'codex', name: 'Codex', account: 'Mit deinem ChatGPT-Konto angemeldet', login: ['login'], state: 'fake-codex', read: '2 Programme gestartet', opens: /Gestartet Get-Content einkauf\.md/,
     resumed: () => rows('codex', 'heard.jsonl').findLast(({ method }) => /^thread\/(start|resume)$/.test(method)).params.threadId
   }
 }
@@ -84,7 +82,10 @@ async function begin() {
     mkdirSync(join(config, people[agent].state), { recursive: true })
     if (options.signedOut?.includes(agent)) writeFileSync(stateOf(agent, 'signed-out'), '')
   }
-  if (options.unprotected) writeFileSync(stateOf('codex', 'unprotected'), '')
+  if (options.rules) {
+    mkdirSync(join(config, 'rules'))
+    writeFileSync(join(config, 'rules', 'default.rules'), options.rules)
+  }
   writeFileSync(join(folder, 'einkauf.md'), 'Milch\nBrot\nÄpfel\n')
   writeFileSync(join(folder, 'rezepte.md'), '# Rezepte\n\nPfannkuchen\n')
   writeFileSync(join(folder, 'bild.bin'), Buffer.from([0, 1, 2, 255, 13, 10, 0]))
@@ -115,7 +116,7 @@ after(() => browser?.close())
 
 /**
  * One scenario. run gets step(name, run), every step needs the ones before it. At the end nothing may be left over: no process, and
- * no file beside the project. signedOut: agents nobody is signed in to, unprotected: Codex without its protection, ollama(t) starts
+ * no file beside the project. signedOut: agents nobody is signed in to, rules: what the user has allowed Codex for good, ollama(t) starts
  * the one for the local AI, home: what the folder of the project is called at the end, picture: the first part of the names of pictures.
  */
 const scenario = (title, { ollama, ...more }, run) => test(title, async t => {
@@ -201,7 +202,7 @@ const chooseRights = async name => {
 }
 const sees = text => page.getByText(text, { exact: true }).last().waitFor()
 
-for (const { agent, name, account, always, program, login, resumed } of Object.values(people)) scenario(`1–8 with ${name}`, { picture: agent, signedOut: ['claude', 'codex'], home: 'umgezogen' }, async step => {
+for (const { agent, name, account, read: readsWith, opens, login, resumed } of Object.values(people)) scenario(`1–8 with ${name}`, { picture: agent, signedOut: ['claude', 'codex'], home: 'umgezogen' }, async step => {
   await step('1 first start and signing in', async () => {
     await page.getByRole('heading', { name: 'Willkommen bei Pinbase Desktop' }).waitFor()
     assert.ok(await page.getByRole('button', { name: 'Ersten Chat beginnen' }).isDisabled())
@@ -229,11 +230,14 @@ for (const { agent, name, account, always, program, login, resumed } of Object.v
     await page.getByLabel('Name des Projekts').fill('Meine Rezepte')
     await write('#lesen')
     await page.waitForSelector('.chat')
-    await until(async () => await shown() === 'Arbeitet' || await page.getByText('Fertig.').count(), 'the sidebar says that it works')
+    if (agent === 'codex') for (const file of ['bild.bin', 'einkauf.md']) {
+      await page.locator('.ask .what').getByText('Get-Content ' + file).waitFor()
+      await allow()
+    } else await until(async () => await shown() === 'Arbeitet' || await page.getByText('Fertig.').count(), 'the sidebar says that it works')
     await rests()
     await page.locator('.project').getByText('Meine Rezepte').waitFor()
-    await page.getByRole('button', { name: '2 Dateien gelesen' }).click()
-    await page.getByRole('button', { name: /Gelesen einkauf\.md/ }).click()
+    await page.getByRole('button', { name: readsWith }).click()
+    await page.getByRole('button', { name: opens }).click()
     await page.locator('.box').getByText('Milch').waitFor()
     await picture('2-steps')
   })
@@ -246,7 +250,7 @@ for (const { agent, name, account, always, program, login, resumed } of Object.v
     assert.match(await page.locator('.ask').innerText(), /Darf ich diese Datei ändern\?[\s\S]*einkauf\.md[\s\S]*Milch[\s\S]*Milch \(neu\)/)
     assert.deepEqual(await page.locator('.ask .diff-line > span:first-child').allInnerTexts(), ['1', '1', '2', '3'])
     await picture('3-ask')
-    assert.equal(await page.locator('.ask .hint').innerText(), always)
+    assert.equal(await page.locator('.ask .hint').innerText(), '„Immer“ gilt nur für Dateien in diesem Ordner. Vor dem Start von Programmen frage ich weiter.')
     await press('Ablehnen')
     await rests()
     assert.deepEqual(content(), before)
@@ -271,7 +275,7 @@ for (const { agent, name, account, always, program, login, resumed } of Object.v
     await write('#programm')
     await page.getByRole('heading', { name: 'Darf ich dieses Programm starten?' }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'In diesem Chat immer erlauben' }).count(), 0)
-    assert.equal(await page.locator('.ask .hint').innerText(), program)
+    assert.equal(await page.locator('.ask .hint').innerText(), 'Vor jedem Programm frage ich neu.')
     await allow()
     await rests()
     await page.getByRole('button', { name: '1 Programm gestartet' }).click()
@@ -416,58 +420,53 @@ for (const { agent, name, account, always, program, login, resumed } of Object.v
   })
 })
 
-scenario('9 Codex without its protection, and with rules of the user', { picture: 'codex-open', signedOut: ['claude'], unprotected: true }, async step => {
-  const locked = async why => {
+scenario('9 Codex asks before everything, except for what the user has allowed for good', { picture: 'codex-asks', signedOut: ['claude'], rules: 'prefix_rule(pattern=["npm"], decision="allow")\n' }, async step => {
+  const why = 'Codex liest Dateien mit Programmen. Deshalb fragt es hier auch beim Lesen.', rules = 'Was du in Codex dauerhaft erlaubt hast, läuft auch hier ohne Frage.'
+  const locked = async () => {
     await page.locator('.compose').getByRole('button', { name: 'Fragt vor Änderungen' }).click()
     const read = page.getByRole('option', { name: /Nur lesen/ })
-    await read.getByText(why).waitFor()
+    await read.getByText('Geht mit Codex nicht, weil es zum Lesen Programme startet.').waitFor()
     assert.ok(await read.isDisabled())
     await page.keyboard.press('Escape')
   }
   await step('it says why, asks before it reads and cannot be held to reading only', async () => {
     await press('Ersten Chat beginnen')
     await page.locator('#folder').click()
-    await locked('Geht mit Codex erst, wenn sein Schutz unter Windows eingerichtet ist.')
+    await locked()
     await write('#lesen')
-    await sees('Codex fragt hier vor jedem Programm, auch beim Lesen, weil sein Schutz unter Windows fehlt.')
+    await sees(why)
+    await sees(rules)
     for (const file of ['bild.bin', 'einkauf.md']) {
       await page.locator('.ask .what').getByText('Get-Content ' + file).waitFor()
-      assert.equal(await page.locator('.ask .hint').innerText(), 'Vor jedem Programm frage ich neu.')
       await allow()
     }
     await rests()
     await page.getByRole('button', { name: '2 Programme gestartet' }).waitFor()
-    await picture('9-unprotected')
-    await locked('Geht mit Codex erst, wenn sein Schutz unter Windows eingerichtet ist.')
+    await picture('9-reading')
+    await locked()
   })
-  await step('always allowing covers files, programs still ask', async () => {
-    await write('#aendern')
-    await page.getByText('Vor dem Start von Programmen frage ich weiter.').waitFor()
-    await allow('In diesem Chat immer erlauben')
+  await step('what is allowed for good runs, files that could start something still ask', async () => {
+    await write('#programm')
     await rests()
+    await page.getByRole('button', { name: '1 Programm gestartet' }).waitFor()
+    await chooseRights('Darf Dateien ändern')
+    await write('#aendern')
+    await until(() => read('einkauf.md').startsWith('Milch (neu)'), 'changes without a question')
+    await rests()
+    await write('#schluessel')
+    await page.getByRole('heading', { name: 'Darf ich diese Datei anlegen?' }).waitFor()
+    await page.locator('.ask').getByText('.env').waitFor()
+    await press('Ablehnen')
+    await rests()
+    assert.ok(!('.env' in content()))
+  })
+  await step('it says so once, also after a new start', async () => {
+    await quit()
+    await window.restart(startCore())
     await write('#aendern')
     await until(() => read('einkauf.md').startsWith('Milch (neu) (neu)'), 'changes without a question')
     await rests()
-    await write('#programm')
-    await press('Ablehnen')
-    await rests()
-    assert.equal(await page.getByText('noch', { exact: true }).count(), 0)
-    assert.equal(await page.getByText('Codex fragt hier vor jedem Programm').count(), 1, 'it says so once')
-  })
-  await step('what the user has allowed for good would run without a question', async () => {
-    mkdirSync(join(config, 'rules'))
-    writeFileSync(join(config, 'rules', 'default.rules'), 'prefix_rule(pattern=["npm"], decision="allow")\n')
-    await quit()
-    // From now on the protection is there.
-    renameSync(stateOf('codex', 'unprotected'), stateOf('codex', 'protected'))
-    await window.restart(startCore())
-    await chooseRights(/Fragt vor Änderungen/)
-    await until(async () => {
-      await page.locator('.compose').getByRole('button', { name: 'Fragt vor Änderungen' }).click()
-      const found = await page.getByText('Geht mit Codex nicht, weil du dort Programme dauerhaft erlaubt hast.').count()
-      await page.keyboard.press('Escape')
-      return found
-    }, 'the reason')
+    for (const text of [why, rules]) assert.equal(await page.getByText(text).count(), 1, text)
   })
 })
 
@@ -664,9 +663,16 @@ let answers
       await to('Message')
       await page.keyboard.type('#lesen #aendern')
       await key('Enter')
-      await page.waitForSelector('.ask')
+      if (name === 'Codex') for (const file of ['bild.bin', 'einkauf.md']) {
+        await page.locator('.ask .what').getByText('Get-Content ' + file).waitFor()
+        await german()
+        await page.waitForTimeout(700)
+        await to('Allow', 'Shift+Tab')
+        await key('Enter')
+      }
+      await page.getByRole('heading', { name: 'May I change this file?' }).waitFor()
       assert.match(await page.locator('.ask').innerText(), /May I change this file\?[^]*einkauf\.md/)
-      assert.match(await page.locator('.ask .hint').innerText(), name === 'Codex' ? /Programs then run in a protected mode/ : /I will still ask before running programs/)
+      assert.match(await page.locator('.ask .hint').innerText(), /I will still ask before running programs/)
       await german()
       if (!i) await picture('3-ask')
       await page.waitForTimeout(700)
@@ -675,7 +681,7 @@ let answers
       await answered(name === 'Local AI' ? 'All done.' : 'Fertig.')
       await until(async () => await shown() === '', 'the chat comes to rest')
       await until(async () => await focused() === 'Message', 'the focus is back in the field')
-      await to(name === 'Local AI' ? 'Read 1 file, changed 1 file' : 'Read 2 files, changed 1 file', 'Shift+Tab')
+      await to({ Codex: 'Changed 1 file, ran 2 programs', 'Local AI': 'Read 1 file, changed 1 file' }[name] ?? 'Read 2 files, changed 1 file', 'Shift+Tab')
       await key('Enter')
       await to(/^Done Changed einkauf\.md/)
       await key('Enter')
@@ -732,7 +738,7 @@ const drawing = () => page.frameLocator('.sheet iframe').locator('body')
 
 scenario('10 drawings', { picture: 'drawings' }, async step => {
   await step('a drawing appears by itself, large and with its versions', async () => {
-    await create('#lesen')
+    await create('#lesen', 'Claude Code')
     await rests()
     await press('Zeichnungen')
     await sees('Noch keine Zeichnungen in diesem Projekt')

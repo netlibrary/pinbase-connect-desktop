@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -23,22 +24,31 @@ namespace Pinbase {
         void Close();
     }
     static class ChatPage {
+#if WEBVIEW
+        static readonly string[] Files={"Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll"};
+#endif
         // The page of the chats, or a note if this PC lacks what it needs.
         internal static IChatPage Create(ChatHost host,ChatFrame frame) {
 #if WEBVIEW
-            if(Available()) return new WebPage(host,frame);
+            if(Problem()==Lack.Nothing) return new WebPage(host,frame);
 #endif
-            return new MissingPage(host,frame);
+            return Note(host,frame);
         }
-        // Whether Windows has what the page needs. Throws if a file of this program is missing.
-        internal static bool Available() {
+        internal static IChatPage Note(ChatHost host,ChatFrame frame) { return new MissingPage(host,frame,Problem()); }
+        internal static Lack Problem() {
 #if WEBVIEW
-            return WebPage.Available();
+            // A virus scanner can take away or block the files of WebView2 next to this program. Looking for them first
+            // matters: .NET remembers a file it could not load and never tries again.
+            if(!Files.All(name=>File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name)))) return Lack.Program;
+            try { return WebPage.Available() ? Lack.Nothing : Lack.Windows; }
+            catch(Exception) { return Lack.Program; }
 #else
-            return false;
+            return Lack.Windows;
 #endif
         }
     }
+    // What the page needs and does not find: a part of Windows or of this program
+    enum Lack { Nothing,Windows,Program }
 
     sealed class MissingPage:IChatPage {
         const string Download="https://developer.microsoft.com/microsoft-edge/webview2/";
@@ -55,15 +65,18 @@ namespace Pinbase {
                 if(m.Msg==0x84) m.Result=(IntPtr)(-1); // WM_NCHITTEST: nothing here, ask the window below
             }
         }
-        // there: Windows has it, but it does not start right now.
-        internal MissingPage(ChatHost host,ChatFrame owner,bool there=false) {
+        // lack: Nothing if everything is there, but does not start right now
+        internal MissingPage(ChatHost host,ChatFrame owner,Lack lack) {
             frame=owner;
+            bool windows=lack==Lack.Windows;
             text=new Label {AutoSize=true,Anchor=AnchorStyles.None,TextAlign=ContentAlignment.MiddleCenter,
-                Text=there ? host.T("Die Chats lassen sich gerade nicht öffnen.","The chats cannot be opened right now.") :
-                    host.T("Für die Chats fehlt ein Teil von Windows.","The chats need a part of Windows that is missing.")};
-            load=ButtonOf(host.T("Bei Microsoft laden","Get it from Microsoft"),()=>host.Browse(Download));
-            load.Visible=!there;
-            again=ButtonOf(there ? host.T("Erneut versuchen","Try again") : host.T("Erneut prüfen","Check again"),host.Reload);
+                Text=lack==Lack.Nothing ? host.T("Die Chats lassen sich gerade nicht öffnen.","The chats cannot be opened right now.") :
+                    windows ? host.T("Für die Chats fehlt ein Teil von Windows.","The chats need a part of Windows that is missing.") :
+                    host.T("Pinbase Desktop ist nicht vollständig. Installiere es neu.","Pinbase Desktop is incomplete. Install it again.")};
+            load=ButtonOf(windows ? host.T("Bei Microsoft laden","Get it from Microsoft") : host.T("Herunterladen","Download"),
+                ()=>host.Browse(windows ? Download : host.T("https://pinbase.app/downloads","https://pinbase.app/en/downloads")));
+            load.Visible=lack!=Lack.Nothing;
+            again=ButtonOf(load.Visible ? host.T("Erneut prüfen","Check again") : host.T("Erneut versuchen","Try again"),host.Reload);
             body.RowStyles.Add(new RowStyle(SizeType.Percent,50));
             for(int i=0;i<3;i++) body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             body.RowStyles.Add(new RowStyle(SizeType.Percent,50));
@@ -129,6 +142,7 @@ namespace Pinbase {
         }
         static string Origin { get { return (string)site["origin"]; } }
         internal static bool Available() {
+            GC.KeepAlive(typeof(WebView2));
             try { return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()); }
             catch(WebView2RuntimeNotFoundException) { return false; }
         }
@@ -149,14 +163,23 @@ namespace Pinbase {
         void Style() { view.DefaultBackgroundColor=frame.BackColor; }
         async void Start() {
             try {
+                // If WebView2 cannot create its folder itself, it says nothing and its process never ends.
+                Directory.CreateDirectory(Path.Combine(host.WebData,"EBWebView"));
                 // The window needs no network. Without these switches, a drawing could reach it through WebRTC, which no rule of the
-                // page can forbid: The first ends UDP, the others send everything else to a proxy that does not exist.
-                var options=new CoreWebView2EnvironmentOptions("--webrtc-ip-handling-policy=disable_non_proxied_udp --proxy-server=127.0.0.1:9 --proxy-bypass-list=<-loopback>");
+                // page can forbid: The first ends UDP, the next two send everything else to a proxy that does not exist, and the last
+                // one looks up no name. A name could carry what the drawing has read.
+                var options=new CoreWebView2EnvironmentOptions("--webrtc-ip-handling-policy=disable_non_proxied_udp --proxy-server=127.0.0.1:9 --proxy-bypass-list=<-loopback> --host-resolver-rules=\"MAP * ~NOTFOUND\"");
+                // What a crash leaves behind can hold parts of a chat. It does not go to Microsoft and does not stay.
+                options.IsCustomCrashReportingEnabled=true;
+                DropCrashes();
                 var environment=await CoreWebView2Environment.CreateAsync(null,host.WebData,options);
                 if(closed) return;
                 await view.EnsureCoreWebView2Async(environment);
                 if(closed) return;
                 core=view.CoreWebView2;
+                // In frames only, and before anything in them runs: A click there must not change the clipboard.
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window!==top) Object.defineProperty(Document.prototype,'execCommand',{value:()=>false})");
+                if(closed) return;
                 Lock(environment);
                 view.ZoomFactor=zoom;
                 core.Navigate(Origin);
@@ -201,12 +224,35 @@ namespace Pinbase {
                 if(text!=null) host.Later(()=>{ if(!closed && Said!=null) Said(text); });
             };
             core.ProcessFailed+=(s,e)=>{
-                // The page asks for everything again with "hello". Other processes are replaced by WebView2 itself.
-                if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited || e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
-                    host.Later(host.Reload);
+                // The page asks for everything again with "hello" and hears which drawings are gone. Any other process
+                // is replaced by WebView2 itself.
+                switch(e.ProcessFailedKind) {
+                    case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive: Ask();break;
+                    case CoreWebView2ProcessFailedKind.BrowserProcessExited:
+                    case CoreWebView2ProcessFailedKind.RenderProcessExited: Crashed();break;
+                    case CoreWebView2ProcessFailedKind.FrameRenderProcessExited:
+                        var origins=e.FrameInfosForFailedProcess.Select(f=>f.Source).Where(uri=>DrawingOf(uri)!=null).Select(uri=>new Uri(uri).GetLeftPart(UriPartial.Authority)+"/").Distinct().ToArray();
+                        if(origins.Length>0) Say(new JavaScriptSerializer().Serialize(new {on="broken",urls=origins}));
+                        break;
+                }
             };
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested+=(s,e)=>Answer(environment,e);
+        }
+        // One crash can be told more than once.
+        void Crashed() { host.Later(()=>{ if(!closed) host.Crashed(); }); }
+        void DropCrashes() {
+            try { foreach(string file in Directory.GetFiles(Path.Combine(host.WebData,"EBWebView","Crashpad","reports"))) File.Delete(file); }
+            catch(IOException) {} catch(UnauthorizedAccessException) {} // none yet, or still being written
+        }
+        // The page has not taken a click or a key for about 16 seconds. If it is only slow, it answers within ten more.
+        async void Ask() {
+            var answer=core.ExecuteScriptAsync("1");
+            for(int i=0;i<10;i++) {
+                await Task.Delay(1000);
+                if(closed || answer.IsCompleted) return;
+            }
+            Crashed();
         }
         static bool OfPage(string uri) { return uri!=null && uri.StartsWith(Origin,StringComparison.Ordinal); }
         // The path of a file for a drawing, null for any other address. Uri takes no more than 65519 characters.
@@ -258,6 +304,7 @@ namespace Pinbase {
             closed=true;
             frame.Themed-=Style;
             view.Dispose();
+            DropCrashes();
         }
     }
 #endif

@@ -5,11 +5,11 @@ import { openDrawings } from '../drawings.mjs'
 const minutes = 60_000
 const VEREIN = 'D:\\Arbeit\\vereinsseite', FOTO = 'D:\\Arbeit\\foto-helfer', REZEPT = 'D:\\Arbeit\\rezeptbuch', RECHNUNG = 'D:\\Arbeit\\rechnungen'
 
-export const ready = agent => ({ agent, state: 'ready', account: agent === 'local' ? null : 'plan', guard: agent === 'codex' ? true : null })
+export const ready = agent => ({ agent, state: 'ready', account: agent === 'local' ? null : 'plan' })
 const all = ['claude', 'codex', 'local'].map(ready)
-const setup = { agent: 'local', state: 'setup', account: null, guard: null, total: 5.2e9 }
-const loading = { agent: 'local', state: 'loading', account: null, guard: null, done: 1.92e9, total: 5.2e9 }
-const login = agent => ({ agent, state: 'login', account: null, guard: null })
+const setup = { agent: 'local', state: 'setup', account: null, total: 5.2e9 }
+const loading = { agent: 'local', state: 'loading', account: null, done: 1.92e9, total: 5.2e9 }
+const login = agent => ({ agent, state: 'login', account: null })
 
 const project = (id, name, path, more) => ({ id, name, folders: [{ path, missing: false }], open: true, drawings: null, ...more })
 const projects = () => [
@@ -147,14 +147,15 @@ Object.assign(scenes, {
   login: ended(end('login'), {}, { agents: [login('claude'), ready('codex')] }),
   loginDone: ended(end('login'), {}),
   limit: ended(end('limit', { until: Date.now() + 90 * minutes }), {}),
+  limitOver: ended(end('limit', { until: Date.now() - 5 * minutes }), {}),
   limitAlone: ended(end('limit'), {}, { agents: [ready('claude')] }),
   credit: ended(end('credit'), {}),
   busy: ended(end('busy'), {}),
   offline: ended(end('offline'), {}),
-  offlineLocal: ended(end('offline'), { agent: 'local' }, { agents: [ready('claude'), { agent: 'local', state: 'off', account: null, guard: null }] }),
+  offlineLocal: ended(end('offline'), { agent: 'local' }, { agents: [ready('claude'), { agent: 'local', state: 'off', account: null }] }),
   model: ended(end('model'), {}),
   modelLocal: ended(end('model'), { agent: 'local' }, { agents: [ready('claude'), setup] }),
-  old: ended(end('old'), {}, { agents: [{ agent: 'claude', state: 'old', account: null, guard: null, guide: 'https://example.com/claude' }] }),
+  old: ended(end('old'), {}, { agents: [{ agent: 'claude', state: 'old', account: null, guide: 'https://example.com/claude' }] }),
   failed: ended(end('failed'), {}),
   broken: ended(end('broken', { changed: 'maybe' }), {}),
   input: ended(end('input'), {}, { scene: { drafts: { bilder: { text: 'Sehr langer Text', files: [] } } } }),
@@ -172,9 +173,9 @@ Object.assign(scenes, {
   askMany: {
     open: 'ordnen', chats: chats({ ordnen: { state: 'asking', since: Date.now() } }),
     histories: { ordnen: history([
-      user('Lege die Ordner an.'), { t: 'note', code: 'noGuard' }, step('change', 'a', { state: 'running' }), step('other', undefined, { label: 'Kalender', state: 'running' }),
-      { t: 'ask', step: 3, kind: 'file', always: true, state: 'open', changes: [many, { path: 'neu.txt', kind: 'add', added: 1, removed: 0, cut: 0, lines: [['+', 1, 'Hallo']] }, { path: 'alt.txt', to: 'archiv/alt.txt', kind: 'move', added: 0, removed: 0, cut: 0, lines: [] }] },
-      { t: 'ask', step: 4, kind: 'other', label: 'Kalender', detail: '{\n  "tag": "Montag"\n}', always: false, state: 'open' }
+      user('Lege die Ordner an.'), { t: 'note', code: 'askRead' }, { t: 'note', code: 'ownRules' }, step('change', 'a', { state: 'running' }), step('other', undefined, { label: 'Kalender', state: 'running' }),
+      { t: 'ask', step: 4, kind: 'file', always: true, state: 'open', changes: [many, { path: 'neu.txt', kind: 'add', added: 1, removed: 0, cut: 0, lines: [['+', 1, 'Hallo']] }, { path: 'alt.txt', to: 'archiv/alt.txt', kind: 'move', added: 0, removed: 0, cut: 0, lines: [] }] },
+      { t: 'ask', step: 5, kind: 'other', label: 'Kalender', detail: '{\n  "tag": "Montag"\n}', always: false, state: 'open' }
     ]) }
   },
   askLong: {
@@ -189,13 +190,14 @@ Object.assign(scenes, {
   markdown: {
     open: 'bilder', histories: { bilder: history([user('Erklär mir das.\nMit Beispiel.'), text('# So geht es\n\nDie Bilder liegen in `bilder/`. **Wichtig:** Das Original bleibt, siehe [Anleitung](https://example.com/hilfe).\n\n1. Ordner öffnen\n2. Größe prüfen\n   - bis 2 MB: nichts tun\n   - darüber: verkleinern\n\n## Beispiel\n\n```js\nconst breite = 1600 // so breit wird ein Bild höchstens, auch auf großen Bildschirmen und im Ausdruck\nsave(bild, { breite })\n```\n\n| Bild | vorher | nachher |\n|---|---:|---:|\n| start.jpg | 4,2 MB | 380 KB |\n| team.jpg | 3,1 MB | 290 KB |\n\n> Tipp: Danach die Seite neu laden.\n\nFertig.')]) }
   },
+  // The last note is from another version.
+  notes: { open: 'ordnen', histories: { ordnen: history([user('Lege die Ordner an.'), { t: 'note', code: 'ownRules' }, { t: 'note', code: 'long' }, { t: 'note', code: 'unknown' }, text('Danach geht es weiter.')]) } },
   start: { projects: [], chats: [], agents: [login('claude')] },
   checking: { projects: [], chats: [], agents: [{ ...login('claude'), state: 'checking' }] },
   startReady: { projects: [], chats: [], agents: [ready('claude')] },
   signing: { projects: [], chats: [], agents: [{ ...login('claude'), state: 'signing' }] },
   settings: { open: 'lade', histories: { lade: [] }, act: click('Einstellungen') },
-  noGuard: { open: 'ordnen', histories: { ordnen: [] }, agents: [ready('claude'), { ...ready('codex'), guard: false }], act: click(/Fragt vor/) },
-  ownRules: { open: 'ordnen', histories: { ordnen: [] }, agents: [ready('claude'), { ...ready('codex'), rules: true }], act: click(/Fragt vor/) }
+  rightsCodex: { open: 'ordnen', histories: { ordnen: [] }, act: click(/Fragt vor/) }
 })
 
 /** Stands for the core and answers from a scene. Changes nothing by itself, `sent` collects what was asked for. */

@@ -38,7 +38,7 @@ export function askTitle({ kind, changes = [] }) {
 let answeredAt = 0
 
 export const AskCard = {
-  props: { item: Object, chat: Object },
+  props: { item: Object },
   data: () => ({ answered: false, shownAt: Date.now() }),
   unmounted() { answeredAt = Date.now() },
   methods: {
@@ -53,9 +53,7 @@ export const AskCard = {
   },
   render() {
     const { kind, changes, command, detail, target, label, always, outside } = this.item
-    const guarded = this.chat.agent === 'codex' && agentOf('codex')?.guard
-    const hint = kind === 'program' ? t(guarded ? 'ask.programHintCodex' : 'ask.programHint')
-      : always && t(guarded ? 'ask.alwaysHintCodex' : 'ask.alwaysHint')
+    const hint = kind === 'program' ? t('ask.programHint') : always && t('ask.alwaysHint')
     const single = changes?.length === 1 && changes[0]
     return h('section', { class: 'card ask', tabindex: -1, 'data-i': this.item.i, 'aria-label': askTitle(this.item) }, [
       h('header', [
@@ -106,8 +104,8 @@ async function again(chat, agent, more) {
   newChat({ project: chat.project, folder: chat.folder, agent, from: chat.id, text: lastOwnText(), ...more, files })
 }
 const primary = (text, onClick) => button(text, onClick, { primary: true })
-const retry = () => primary(t('end.again'), sendAgain)
-const switchTo = (chat, agent) => button(t('stuck.switch', { agent: agentName(agent) }), () => again(chat, agent))
+const retry = (main = true) => button(t('end.again'), sendAgain, { primary: main })
+const switchTo = (chat, agent, main) => button(t('stuck.switch', { agent: agentName(agent) }), () => again(chat, agent), { primary: main })
 
 async function move(chat) {
   const found = await pickFolder()
@@ -120,7 +118,7 @@ function next(item, chat) {
   switch (item.code) {
     case 'login': case 'old': return isReady(chat.agent) ? retry() : agentActions(agentOf(chat.agent))
     case 'offline': case 'model': return chat.agent !== 'local' || isReady('local') ? retry() : agentActions(agentOf('local'))
-    case 'limit': return [other && switchTo(chat, other), (!item.until || now.value >= item.until) && retry()]
+    case 'limit': return [other && switchTo(chat, other, true), (!item.until || now.value >= item.until) && retry(!other)]
     case 'folder': return isMissing(chat)
       ? [primary(t('first.choose'), () => move(chat)), button(t('end.folderCheck'), () => act('project.check', { project: chat.project }))]
       : chat.state === 'held' && retry()

@@ -117,9 +117,19 @@ test('Eine Frage zeigt den ganzen Befehl und keine Umkehrzeichen', async t => {
   assert.equal(c.list('step')[0].target, '<img src=x onerror=alert(1)>\uFFFDgnp.txt')
 })
 
+test('Die Antwort auf hello ist nie älter als eine Meldung davor', async t => {
+  const w = workspace(), c = client(w.root, { agents: { claude: { check: async () => ({ state: 'ready' }) } } })
+  t.after(() => c.core.close())
+  const answer = c.ask('hello')
+  await c.until(() => c.messages.some(m => m.on === 'agents'))
+  await answer
+  const last = c.messages.findLast(m => m.on === 'agents' || m.ok?.agents)
+  assert.equal((last.ok ?? last).agents[0].state, 'ready')
+})
+
 test('Ein Fehler vor dem Speichern hinterlässt nichts, Wahl und Anhang gelten weiter', async t => {
   let state = 'login'
-  const { w, c } = await opened(t, { agents: { claude: fakeAgent({ state: () => state }), codex: fakeAgent({ guard: false }), local: fakeAgent({ guard: true, rules: true }) } })
+  const { w, c } = await opened(t, { agents: { claude: fakeAgent({ state: () => state }), codex: fakeAgent({ reads: false }) } })
   const { pick, path, name } = await c.pick('folder', w.project)
   assert.deepEqual([path, name], [w.project, 'rezeptbuch'])
   const outside = join(w.base, 'notiz.txt')
@@ -127,7 +137,7 @@ test('Ein Fehler vor dem Speichern hinterlässt nichts, Wahl und Anhang gelten w
   const { files: [file] } = await c.pick('files', outside, pick)
   const files = [{ key: file.key }]
   await refused(create(c, { pick, files }), 'agent')
-  for (const agent of ['codex', 'local']) await refused(create(c, { pick, files, agent, rights: 'read' }), 'rights')
+  await refused(create(c, { pick, files, agent: 'codex', rights: 'read' }), 'rights')
   state = 'ready'
   await refused(create(c, { pick, files: [...files, { key: 'f-x' }] }), 'unknown')
   await refused(create(c, { pick, files: Array(11).fill(files[0]) }), 'file.many')

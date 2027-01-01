@@ -96,6 +96,8 @@ namespace Pinbase {
         // The core ended this often in a short time. Only the user starts it again.
         bool down;
         readonly List<DateTime> crashes=new List<DateTime>();
+        // The same for the page
+        readonly List<DateTime> pageCrashes=new List<DateTime>();
         // Without a window and without work, the core ends as well.
         System.Windows.Forms.Timer rest;
         int restAfter=10*60*1000,fileWait=10*1000,endWait=8*1000;
@@ -183,7 +185,7 @@ namespace Pinbase {
             if(frame==null) {
                 reopen=false;
                 // A new window tries again.
-                down=false;crashes.Clear();
+                down=false;crashes.Clear();pageCrashes.Clear();
                 frame=ChatFrame.Create(icon,ReadPlace());
                 frame.FormClosing+=(s,e)=>SavePlace();
                 frame.FormClosed+=(s,e)=>Closed();
@@ -211,10 +213,22 @@ namespace Pinbase {
             ShowPage(makePage(this,frame));
             page.Focus();
         }
+        // The page or its browser has crashed or hangs.
+        internal void Crashed() {
+            if(!TooOften(pageCrashes)) { Reload();return; }
+            pageCrashes.Clear();
+            Missing();
+        }
+        static bool TooOften(List<DateTime> crashes) {
+            var now=DateTime.UtcNow;
+            crashes.RemoveAll(at=>now-at>CrashSpan);
+            crashes.Add(now);
+            return crashes.Count>=3;
+        }
         internal void Missing() {
             if(frame==null) return;
             page.Close();
-            ShowPage(new MissingPage(this,frame,ChatPage.Available()));
+            ShowPage(ChatPage.Note(this,frame));
         }
         void Show() {
             if(!ready || wanted==null || page==null) return;
@@ -281,10 +295,7 @@ namespace Pinbase {
             if(core!=null) core.Drop();
             Forget();
             if(page==null) return;
-            var now=DateTime.UtcNow;
-            crashes.RemoveAll(at=>now-at>CrashSpan);
-            crashes.Add(now);
-            down=crashes.Count>=3;
+            down=TooOften(crashes);
             page.Say(down ? Down : "{\"on\":\"core\"}");
         }
         void Forget() {
@@ -482,8 +493,7 @@ namespace Pinbase {
         }
         internal static bool Check() {
             var names=Assembly.GetExecutingAssembly().GetManifestResourceNames();
-            try { ChatPage.Available(); } catch(Exception) { return false; }
-            return new[]{"chat/main.mjs","chat/ui/index.html","chat/ui/site.json"}.All(names.Contains) && FolderPicker.Check();
+            return ChatPage.Problem()!=Lack.Program && new[]{"chat/main.mjs","chat/ui/index.html","chat/ui/site.json"}.All(names.Contains) && FolderPicker.Check();
         }
     }
 }

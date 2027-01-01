@@ -5,7 +5,8 @@ const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? 'C:/projekte/n
 
 /** A browser nobody sees, with the same switches as in ChatPage.cs. The whole one, because the small one treats frames differently. */
 export const launchBrowser = options => chromium.launch({ headless: true, channel: 'chromium', ...options,
-  args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--proxy-server=127.0.0.1:9', '--proxy-bypass-list=<-loopback>'] })
+  args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--proxy-server=127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
+    '--host-resolver-rules=MAP * ~NOTFOUND'] })
 
 const ui = new URL('../ui/', import.meta.url)
 const ofDrawing = url => /^https:\/\/[^/]+\.pinbase-drawing\.example\//.test(url)

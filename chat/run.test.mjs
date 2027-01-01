@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { limits } from './limits.mjs'
 import { client, workspace } from './test/client.mjs'
 import { fakeAgent, puppet } from './test/fake-agent.mjs'
 
@@ -25,6 +26,28 @@ async function askFor(run, n = 1) {
 const refused = (promise, code) => assert.rejects(promise, { message: code })
 const lines = (w, id) => readFileSync(join(w.root, id, 'log.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
 const stored = (w, id) => JSON.parse(readFileSync(join(w.root, id, 'chat.json'), 'utf8'))
+
+test('Was nur einmal je Chat gesagt werden soll, steht dort nur einmal, auch nach einem Neustart', async t => {
+  const run = await begin(t), codes = c => c.list('note').map(item => item.code)
+  const say = p => {
+    for (const code of ['askRead', 'askRead', 'ownRules']) p.tell('note', { code, once: true })
+    for (let i = 0; i < 2; i++) p.tell('note', { code: 'stale' })
+    p.tell('end', { code: 'done' })
+  }
+  say(run.p)
+  await run.c.state(run.id, 'idle')
+  assert.deepEqual(codes(run.c), ['askRead', 'ownRules', 'stale', 'stale'])
+  await run.c.core.close()
+  const p = puppet(), next = client(run.w.root, { agent: p.agent })
+  t.after(() => next.core.close())
+  await next.ask('hello')
+  await next.open(run.id)
+  await next.ask('chat.send', { chat: run.id, text: 'Mehr', files: [] })
+  await next.until(() => p.said('send').length)
+  say(p)
+  await next.state(run.id, 'idle')
+  assert.deepEqual(codes(next), ['askRead', 'ownRules', 'stale', 'stale', 'stale', 'stale'])
+})
 
 test('In jedem Zustand geht nur, was dort erlaubt ist', async t => {
   const reach = {
@@ -339,6 +362,23 @@ test('Immer erlauben sagt Ja und stellt die Stufe um', async t => {
   assert.equal(program.always, false)
   await refused(c.ask('chat.answer', { chat: id, i: program.i, yes: true, always: true }), 'invalid')
   assert.equal(c.chats.get(id).state, 'asking')
+})
+
+test('Was für eine Frage zu lang ist, wird mit einem Satz abgelehnt, eine erlaubte Änderung nicht', async t => {
+  const long = 'x'.repeat(limits.ask + 1), half = 'x'.repeat(limits.ask / 2), changes = (w, ...lines) => [{ ...file(w).changes[0], lines: lines.map((line, i) => ['+', i + 1, line]) }]
+  const { c, p, id, w } = await begin(t, { rights: 'write' })
+  p.tell('ask', { id: 'q', step: 's', ...file(w, 'neu.txt', { changes: changes(w, long) }) })
+  await c.until(() => p.said('answer').length)
+  assert.deepEqual([p.said('answer')[0].slice(1), c.list('note')], [['q', { yes: true }], []])
+  const asks = [{ kind: 'program', command: long }, { kind: 'other', detail: long }, { ...file(w), changes: changes(w, long), simple: false }, { ...file(w), changes: changes(w, half, half), simple: false }]
+  for (const [n, ask] of asks.entries()) {
+    p.tell('ask', { id: 'l' + n, step: 'l' + n, ...ask })
+    await c.until(() => p.said('answer').length === n + 2 && c.list('note').length === n + 1)
+    assert.deepEqual(p.said('answer').at(-1).slice(1), ['l' + n, { yes: false, long: true }])
+  }
+  assert.deepEqual([c.list('ask'), c.list('note').map(({ code }) => code), c.chats.get(id).state], [[], Array(4).fill('long'), 'working'])
+  p.tell('ask', { id: 'z', step: 'z', kind: 'program', command: 'x'.repeat(limits.ask) })
+  assert.equal((await c.question()).command.length, limits.ask)
 })
 
 test('Ein Text statt eines Ja lehnt ab und geht gleich mit', async t => {

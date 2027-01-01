@@ -13,15 +13,15 @@ function addition(path, text) {
 
 /**
  * An agent in the same process that does what words in the message ask for, see PLAN.md. state is what check() says and can be
- * a function. calls collects everything the core has asked of it: {name, ...}.
+ * a function, reads false if it cannot be held to reading only. calls collects everything the core has asked of it: {name, ...}.
  */
-export function fakeAgent({ state = 'ready', account = 'plan', guard, rules, calls = [], wait = 5 } = {}) {
+export function fakeAgent({ state = 'ready', account = 'plan', reads, calls = [], wait = 5 } = {}) {
   const pause = (factor = 1) => delay(wait * factor)
   return {
-    calls,
+    calls, reads,
     async check(age) {
       const now = typeof state === 'function' ? state(age) : state
-      return { state: now, account: now === 'ready' ? account : null, ...(guard === undefined ? {} : { guard }), ...(rules ? { rules } : {}), guide: 'https://code.claude.com/docs/en/setup',
+      return { state: now, account: now === 'ready' ? account : null, guide: 'https://code.claude.com/docs/en/setup',
         ...(now === 'login' ? { login: { exe: process.execPath, args: ['auth', 'login'] } } : {}) }
     },
     open({ folder, session, lang, dir, emit }) {
@@ -166,7 +166,7 @@ export function fakeAgent({ state = 'ready', account = 'plan', guard, rules, cal
 export const signedInBy = file => () => !file || existsSync(file) ? 'ready' : 'login'
 
 /** An agent that only does what the test tells it. calls holds what the core asked, as [name, ...values]. */
-export function puppet({ state = 'ready', guard, answer = () => false, stop } = {}) {
+export function puppet({ state = 'ready', answer = () => false, stop } = {}) {
   const calls = []
   let emit, run
   return {
@@ -175,7 +175,7 @@ export function puppet({ state = 'ready', guard, answer = () => false, stop } = 
     /** Reports an event, for the last run or another one */
     tell: (type, values = {}, n = run) => emit({ type, run: n, ...values }),
     agent: {
-      check: async () => ({ state: typeof state === 'function' ? state() : state, account: 'plan', ...(guard === undefined ? {} : { guard }) }),
+      check: async () => ({ state: typeof state === 'function' ? state() : state, account: 'plan' }),
       open(options) {
         calls.push(['open', options])
         emit = options.emit

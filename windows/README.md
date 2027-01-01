@@ -40,18 +40,20 @@ The window of the chats works without a connection to Pinbase. It has three part
 
 `build.ps1` embeds every file below `chat` except `*.test.mjs`, `chat/test` and `chat/PLAN.md`. The app extracts the core next to the other modules. The npm and ZIP archives do not contain the chats.
 
-`ChatPage.cs` shows the page if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies, which `-WebViewFolder` does. Without it the window only shows a note. Such a build is for trying out the rest: it needs `-Unsigned` and gets no `SHA256SUMS`. The same note appears on a PC without the WebView2 Runtime, which Windows 11 includes.
+`ChatPage.cs` shows the page if it is compiled with `/define:WEBVIEW` and the WebView2 assemblies, which `-WebViewFolder` does. Without it the window only shows a note. Such a build is for trying out the rest: it needs `-Unsigned` and gets no `SHA256SUMS`. The same note appears on a PC without the WebView2 Runtime, which Windows 11 includes. If a virus scanner has taken away or blocked one of the three files of WebView2, the note asks to install the app again. If WebView2 is there but does not start, for example because its folder cannot be used, the note offers another try.
 
-The page has no network. Three switches of the browser see to that, because no rule of the page can stop WebRTC. WebView2 ignores `--force-webrtc-ip-handling-policy`, which Chrome knows, and needs `--webrtc-ip-handling-policy`.
+The page has no network. Four switches of the browser see to that, because no rule of the page can stop WebRTC. One of them is there for names only: without it, WebRTC over TCP asked Windows for the address of a server, and the name of that server could carry what a drawing had read. WebView2 ignores `--force-webrtc-ip-handling-policy`, which Chrome knows, and needs `--webrtc-ip-handling-policy`.
 
 `ConnectDesktop` starts over with every new connection. `ChatHost` lives longer: `Leave` closes the window before the message loop ends, `Enter` opens it again in the next one, and the core keeps running in between. The core starts with the first line of the page. Ten minutes after the window was closed it ends, unless a chat still works or waits or the local AI is being downloaded. If it ends by itself, the page starts over and gets a new one. The third time within five minutes the page waits for the user, and a window that is opened again tries once more.
+
+A page or browser that has crashed starts over at once. The third time within five minutes the window shows a note with **Try again** instead. WebView2 tells when the page has taken no click or key for about 16 seconds. The window then asks the page, and only if there is no answer for another ten seconds the page starts over. The core and its chats go on, and the page gets back what the core has of it, also what was typed up to half a second before. A drawing that hangs does not stop the page, because every drawing has a process of its own. If that process crashes, or if the drawing sends the page more than 500 messages within a second, the page says that it cannot be shown. It tries again when the view or a drawing changes. The browser keeps such a process for up to ten seconds after the drawing is gone, so scrolling through 40 topics takes up to 41 of them for a moment.
 
 Everything goes as one line of JSON. Lines of the page are untrusted. The app reads only those that begin with `{"host":"` and wraps the ones that begin with `{"id":` as `{"page":"…"}`. It drops everything else and lines over 1 MiB.
 
 | Direction | Message |
 | --- | --- |
 | page to app | `pick{id, kind, for}` with `folder` or `files`, `paste{id, for}`, `url{url}`, `zoom{value}`, `ready`, `retry` |
-| app to page | `{on:"core"}` after the core has ended, `{on:"down"}` if it ended too often, `{on:"show", chat}` |
+| app to page | `{on:"core"}` after the core has ended, `{on:"down"}` if it ended too often, `{on:"show", chat}`, `{on:"broken", urls}` after the process of these drawings has crashed |
 | app to core | `picked{id, kind, for, paths}`, `path{value}`, `consoleEnd{agent}`, `file{id, path}`, `quit` |
 | core to app | `state{working, asking, loading}`, `notice{kind, chat, title}`, `console{agent, exe, args}`, `file{id, status, type, headers, body}` |
 
@@ -59,11 +61,15 @@ All other lines of the core go to the page as they are. The page never learns a 
 
 While drawings are open, the core watches their folder. Windows then refuses to rename or delete a folder above it, such as the project folder. This works again once the drawings are closed.
 
+A click into a drawing cannot change the clipboard: `document.execCommand` does nothing there. What somebody copies from a drawing with Ctrl+C or the menu is up to the drawing, as in any browser.
+
+WebView2 keeps its data in `webview2` in the app's data folder. After a crash, its reports in `EBWebView\Crashpad\reports` can hold parts of a chat. They are not sent to Microsoft, and the app deletes them whenever the page opens or closes. One that is written while the window closes stays until the next time.
+
 `window.txt` in the app's data folder holds the place of the window and the size of the page. `chats.used` appears next to it with the first chat, or when somebody chooses to go without a connection. Once it exists, a start by hand opens the chats and does not ask for a connection. After an update the installer starts the app with `--autostart`, like Windows does, and no window opens. A second start sets the event `Local\Pinbase.ConnectDesktop.Chats`, and the running app opens the window.
 
-`ChatTests.cs` covers all of this with a page and a core that stand in for the real ones. It runs on a desktop of its own that nobody sees and never reads the clipboard.
+`ChatTests.cs` covers all of this with a page and a core that stand in for the real ones. It also runs a copy of itself without each of the files of WebView2. It runs on a desktop of its own that nobody sees and never reads the clipboard.
 
-`PageTests.cs` shows the real page in WebView2 with the real core, whose agents only pretend (`chat/test/serve.mjs`). It types, clicks and pastes with messages of Windows, lets hostile drawings try to get out, crashes the page and the browser, and checks that no process is left. It has a window station of its own, so the clipboard, mouse and keyboard of the user are out of reach. It cannot try what needs a real screen or keyboard: dragging the window, the snap menu, keys of a browser such as F5, and a screen reader. Check these by hand before a release.
+`PageTests.cs` shows the real page in WebView2 with the real core, whose agents only pretend (`chat/test/serve.mjs`). It types, clicks and pastes with messages of Windows, lets hostile drawings try to get out, look up names, copy and flood the page, crashes the page, the browser and a drawing, lets the page hang, takes the folder of WebView2 away, and checks that no process is left, also not of an Ollama that the chats have started. It has a window station of its own, so the clipboard, mouse and keyboard of the user are out of reach. It cannot try what needs a real screen or keyboard: dragging the window, the snap menu, keys of a browser such as F5, and a screen reader. Check these by hand before a release.
 
 ## Project tools
 

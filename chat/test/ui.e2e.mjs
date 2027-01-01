@@ -159,7 +159,7 @@ for (const [name, options] of Object.entries({
         await page.getByRole('button', { name: 'Leiste ausklappen' }).click()
         await scenes[scene].act(page)
       })
-      const inside = ['DeskSchritte', 'DeskWeiter', 'noGuard', 'ownRules'].includes(scene) || scenes[scene].drawn
+      const inside = ['DeskSchritte', 'DeskWeiter', 'rightsCodex'].includes(scene) || scenes[scene].drawn
       await t.test(scene, () => show(scene, async ({ page }) => {
         assert.deepEqual(await page.evaluate(misplaced), [])
       }, { ...options, picture: name.replace(/ %/, ''), scene: narrow && !inside ? { act } : {} }))
@@ -181,7 +181,7 @@ test('the sidebar of a narrow window lies over the chat and leaves after a choic
 }, { viewport: { width: 640, height: 480 } }))
 
 test('contrast mode of Windows: everything keeps a border and a visible focus', async t => {
-  for (const name of ['DeskChat', 'DeskErlauben', 'DeskNeu', 'DeskAnmelden', 'DeskThemen', 'DeskZeichnungen', 'noGuard']) {
+  for (const name of ['DeskChat', 'DeskErlauben', 'DeskNeu', 'DeskAnmelden', 'DeskThemen', 'DeskZeichnungen', 'rightsCodex']) {
     await t.test(name, () => show(name, async ({ page }) => {
       const bare = await page.evaluate(() => [...document.querySelectorAll('.button, .send, .compose, .card, .own, .steps, .field, .toggle, .preview')]
         .filter(element => getComputedStyle(element).borderTopWidth === '0px').map(element => element.className))
@@ -512,7 +512,7 @@ test('the first page says what is missing only when it knows, and does not jump'
   const top = () => page.locator('h1').evaluate(element => element.getBoundingClientRect().top)
   const at = await top(), missing = page.getByText('Richte zuerst eine KI ein.')
   assert.equal(await missing.count(), 0)
-  const tell = state => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: 'plan', guard: null }] })
+  const tell = state => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: 'plan' }] })
   tell('login')
   await missing.waitFor()
   assert.equal(await top(), at)
@@ -523,12 +523,12 @@ test('the first page says what is missing only when it knows, and does not jump'
 
 test('after signing in the card says so', () => show('login', async ({ page }, core) => {
   await page.getByRole('heading', { name: 'Du bist bei Claude Code nicht angemeldet' }).waitFor()
-  core.tell({ on: 'agents', agents: [{ agent: 'claude', state: 'ready', account: 'plan', guard: null }] })
+  core.tell({ on: 'agents', agents: [{ agent: 'claude', state: 'ready', account: 'plan' }] })
   await page.getByRole('heading', { name: 'Du bist wieder angemeldet' }).waitFor()
 }))
 
 test('after signing in, the focus goes to the next step', async () => {
-  const tell = (core, state) => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: 'plan', guard: null }] })
+  const tell = (core, state) => core.tell({ on: 'agents', agents: [{ agent: 'claude', state, account: 'plan' }] })
   const at = page => page.evaluate(() => document.activeElement.textContent)
   await show('start', async ({ page }, core) => {
     await page.getByRole('button', { name: 'Anmelden' }).focus()
@@ -550,7 +550,7 @@ test('after signing in, the focus goes to the next step', async () => {
 test('a double click sets up the local AI and does not cancel it', () => show('DeskErsterStart', async ({ page }, core) => {
   const asked = () => core.sent.filter(({ do: name }) => name.startsWith('agent.')).map(({ do: name }) => name)
   await page.getByRole('button', { name: 'Einrichten' }).click()
-  core.tell({ on: 'agents', agents: [{ agent: 'local', state: 'loading', account: null, guard: null, done: 0, total: 5.2e9 }] })
+  core.tell({ on: 'agents', agents: [{ agent: 'local', state: 'loading', account: null, done: 0, total: 5.2e9 }] })
   const cancel = page.getByRole('button', { name: 'Abbrechen' })
   await cancel.click()
   assert.deepEqual(asked(), ['agent.setup'])
@@ -558,6 +558,15 @@ test('a double click sets up the local AI and does not cancel it', () => show('D
   await cancel.click()
   assert.deepEqual(asked(), ['agent.setup', 'agent.cancel'])
 }))
+
+test('with the limit reached, going on with another AI comes first', async () => {
+  for (const [name, buttons] of Object.entries({ limit: [['Mit Codex weitermachen', true]], limitOver: [['Mit Codex weitermachen', true], ['Noch einmal versuchen', false]], limitAlone: [['Noch einmal versuchen', true]] })) {
+    await show(name, async ({ page }) => {
+      await page.locator('.card.end button').first().waitFor()
+      assert.deepEqual(await page.locator('.card.end button').evaluateAll(all => all.map(button => [button.textContent, button.classList.contains('primary')])), buttons, name)
+    })
+  }
+})
 
 test('going on with another AI brings the files along and keeps what was written', async () => {
   const files = [{ name: 'liste.txt', kind: 'text' }]
@@ -938,6 +947,48 @@ test('a page that hangs holds up no other', () => withCore(async ({ page }, { pr
   await shownIn(page).getByText('Alles gut').waitFor({ timeout: 3000 })
 }))
 
+test('a page that floods the window with messages goes, and the chat goes on', () => withCore(async ({ page, seen }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  const flood = to => `setInterval(() => { for (let i = 0; i < 2000; i++) ${to}.postMessage('x'.repeat(100), '*') })`
+  draw(project, 'flut/current/index.html', `<title>Flut</title><p>Flut<script>${flood('parent')}</script>`)
+  draw(project, 'innen/current/index.html', `<title>Innen</title><p>Innen<iframe srcdoc="<script>${flood('parent.parent')}</script>"></iframe>`)
+  draw(project, 'gut/current/index.html', '<title>Gut</title><p>Alles gut<script>setInterval(() => parent.postMessage({ pinbaseSize: [400, 300] }, "*"), 16)</script>')
+  await page.locator('#drawings').click()
+  await page.waitForFunction(() => document.querySelectorAll('.theme').length === 3 && document.querySelectorAll('.theme iframe').length === 1)
+  for (const [name, text] of [['Flut', '„Flut“ lässt sich hier nicht anzeigen.'], ['Innen', '„Innen“ lässt sich hier nicht anzeigen.']]) {
+    await page.getByRole('button', { name: RegExp('^' + name) }).click()
+    await page.getByText(text).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Vergrößern' }).count(), 0)
+    await page.locator('#message').fill('Der Chat geht weiter')
+    await page.getByRole('button', { name: 'Alle Zeichnungen' }).click()
+  }
+  await page.getByRole('button', { name: /^Gut/ }).click()
+  await page.waitForTimeout(1500)
+  assert.ok(await shownIn(page).getByText('Alles gut').isVisible())
+  seen.errors.length = 0 // Chromium does not know every rule of the drawings
+}))
+
+test('a page whose process has ended says so, and comes back when it is opened again', () => withCore(async ({ page, say }, { project }) => {
+  await begin(page, '#text')
+  await idle(page)
+  draw(project, 'gut/current/index.html', '<title>Gut</title><p>Alles gut')
+  await page.locator('#drawings').click()
+  await page.getByRole('button', { name: /^Gut/ }).click()
+  await shownIn(page).getByText('Alles gut').waitFor()
+  const end = async () => {
+    await say(JSON.stringify({ on: 'broken', urls: [new URL('/', await page.locator('.sheet iframe').getAttribute('src')).href] }))
+    await page.getByText('„Gut“ lässt sich hier nicht anzeigen.').waitFor()
+  }
+  await end()
+  await page.getByRole('button', { name: 'Alle Zeichnungen' }).click()
+  await page.getByRole('button', { name: /^Gut/ }).click()
+  await shownIn(page).getByText('Alles gut').waitFor()
+  await end()
+  draw(project, 'gut/current/index.html', '<title>Gut</title><p>Wieder gut')
+  await shownIn(page).getByText('Wieder gut').waitFor()
+}))
+
 test('what waits beside a page does not count for its size', () => withCore(async ({ page }, { project }) => {
   await begin(page, '#text')
   await idle(page)
@@ -1086,6 +1137,11 @@ test('40 topics stay smooth', () => withCore(async ({ page }, { project }) => {
   const large = Date.now() - opened
   console.log(`# 40 topics: listed in ${listed} ms, longest frame while scrolling ${Math.round(worst)} ms, large after ${large} ms`)
   assert.ok(listed < 1500 && worst < 150 && large < 1500, JSON.stringify({ listed, worst, large }))
+}))
+
+test('a note of another version is left out', () => show('notes', async ({ page }) => {
+  await page.getByText('Danach geht es weiter.').waitFor()
+  assert.equal(await page.locator('.stream .note').count(), 2)
 }))
 
 test('links open in the browser of the user, and the page itself never leaves', () => show('markdown', async ({ page, seen }) => {
