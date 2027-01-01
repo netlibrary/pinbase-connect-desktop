@@ -1310,6 +1310,34 @@ test('what is typed stays with its agent when that is no longer ready, an empty 
   assert.ok(await isChosen(page, /Claude Code/))
 }))
 
+test('while it is checked, the usual agent stays chosen, and so does the one the user picks', () => show('DeskErsterChat', async ({ page }, core) => {
+  const tell = (claude, codex) => core.tell({ on: 'agents', agents: [{ agent: 'claude', state: claude, account: 'plan' }, { agent: 'codex', state: codex, account: 'plan' }] })
+  const chosen = name => page.waitForFunction(name => document.querySelector('[role=radio][aria-checked=true]')?.textContent.includes(name), name)
+  const again = () => page.getByRole('button', { name: 'Neuer Chat' }).click()
+  tell('checking', 'ready')
+  await again()
+  await chosen('Claude Code')
+  await page.getByRole('radio', { name: /Claude Code.*Wird geprüft/ }).waitFor()
+  tell('ready', 'ready')
+  await page.getByText('Wird geprüft').waitFor({ state: 'detached' })
+  await chosen('Claude Code')
+  // Picked with an empty field: It stays, whatever the check finds.
+  tell('ready', 'checking')
+  await page.getByRole('radio', { name: /Codex/ }).click()
+  tell('ready', 'login')
+  await page.locator('.notice').getByText('ChatGPT-Konto').waitFor()
+  assert.equal(await isChosen(page, /Claude Code/), false)
+  tell('ready', 'ready')
+  await chosen('Codex')
+  // Nothing picked: Without the usual one the form takes another.
+  await again()
+  tell('checking', 'ready')
+  await again()
+  await chosen('Claude Code')
+  tell('login', 'ready')
+  await chosen('Codex')
+}))
+
 test('adding a project takes along what is typed and who it is for', async () => {
   let folder
   await withCore(async ({ page }, { project }) => {

@@ -20,7 +20,7 @@ export const state = reactive({
 })
 
 /** account: 'plan' or 'key' as long as the form asks what Claude Code should work with */
-export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, rights: 'ask', from: null, hint: '', given: { text: '', files: [] }, noFolder: false, account: null, ...blank() })
+export const form = reactive({ project: null, folder: null, pick: null, name: '', agent: null, chosen: false, rights: 'ask', from: null, hint: '', given: { text: '', files: [] }, noFolder: false, account: null, ...blank() })
 
 /** The time as the window shows it, a little behind. */
 export const now = ref(Date.now())
@@ -260,7 +260,7 @@ export async function show(view) {
 /** Opens the form. Without anything typed in it, it starts with the project of the open chat. `preset` may bring text and files. */
 export async function newChat(preset) {
   const here = current.value, empty = !form.text && !form.files.length
-  if (preset || empty) Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: empty ? null : form.agent, rights: 'ask' })
+  if (preset || empty) Object.assign(form, { project: here?.project ?? newest()?.project ?? null, folder: here?.folder ?? newest()?.folder ?? null, agent: empty ? null : form.agent, chosen: !empty && form.chosen, rights: 'ask' })
   if (empty) Object.assign(form, { from: null, hint: '' })
   if (empty && state.projects.length) Object.assign(form, { pick: null, name: '' })
   if (preset?.text !== undefined) {
@@ -278,20 +278,23 @@ export async function newChat(preset) {
   focusMessage()
 }
 
-/** Fills in what is missing. With anything typed the agent stays, ready or not: The text must not go to another company by itself. */
+/**
+ * Fills in what is missing. The usual agent comes first, even while it is still being checked.
+ * Picked by the user or with anything typed it stays, ready or not: The text must not go to another company by itself.
+ */
 function completeForm() {
   const project = projectOf(form.project) ?? state.projects[0]
   form.project = project?.id ?? null
   if (project && !project.folders.some(({ path }) => path === form.folder)) form.folder = project.folders[0]?.path ?? null
   if (isReady(form.agent)) return
   const info = agentOf(form.agent)
-  if (info && (form.text || form.files.length || form.needsAgent || form.account)) {
+  if (info && (form.chosen || form.text || form.files.length || form.needsAgent || form.account)) {
     form.needsAgent ||= info.state !== 'checking'
     return
   }
   const used = state.chats.toSorted((a, b) => b.updated - a.updated).map(chat => chat.agent)
   const all = state.agents.map(({ agent }) => agent)
-  form.agent = [...used, ...all].find(agent => isReady(agent)) ?? [form.agent, ...used, ...all].find(agentOf) ?? null
+  form.agent = [...used, ...all].find(agent => isReady(agent) || agentOf(agent)?.state === 'checking') ?? [form.agent, ...used, ...all].find(agentOf) ?? null
 }
 
 export function chooseProject(id) {
@@ -347,7 +350,7 @@ export async function createChat() {
     ...form.from && { from: form.from }
   }))
   if (!made) return
-  Object.assign(form, { project: null, folder: null, pick: null, name: '', from: null, hint: '', account: null })
+  Object.assign(form, { project: null, folder: null, pick: null, name: '', from: null, hint: '', account: null, chosen: false })
   act('form.save', { form: null })
   put(state.chats, made.chat)
   const project = projectOf(made.chat.project)

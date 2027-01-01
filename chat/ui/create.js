@@ -59,12 +59,12 @@ function place() {
 
 function chooseAgent(agent) {
   if (form.agent !== agent) form.account = null
-  form.agent = agent
+  Object.assign(form, { agent, chosen: true })
   if (form.rights === 'read' && noReading(agent)) form.rights = 'ask'
   keep(form)
 }
 
-/** `first` takes the focus as long as the chosen agent is not ready and has no button here. */
+/** `first` takes the focus as long as the chosen agent has no button here. */
 function radio(info, first) {
   const on = info.agent === form.agent
   return h('button', {
@@ -87,12 +87,12 @@ function moveChoice(event) {
 }
 
 function who() {
-  const agents = agentsNow(), ready = agents.filter(({ state }) => state === 'ready')
-  const first = !ready.some(({ agent }) => agent === form.agent) && ready[0]
+  const agents = agentsNow(), choices = agents.filter(({ state }) => state === 'ready' || state === 'checking')
+  const first = !choices.some(({ agent }) => agent === form.agent) && choices[0]
   return h('div', [
     h('span', { class: 'label' }, t('new.who')),
     h('div', { class: 'card', role: 'radiogroup', 'aria-label': t('new.who'), onKeydown: moveChoice },
-      agents.map(info => info.state === 'ready' ? radio(info, info === first) : agentLine(info, true)))
+      agents.map(info => choices.includes(info) ? radio(info, info === first) : agentLine(info, true)))
   ])
 }
 
