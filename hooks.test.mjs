@@ -108,6 +108,7 @@ test('Commands keep only program and script name', () => {
     ['powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\\h\\x.ps1"', { program: 'powershell', file: 'x.ps1', more: true }],
     ['node --experimental-loader ./' + secret + '.mjs hook.mjs', { program: 'node', file: null, more: true }],
     ['node "C:/Users/R&D #1/.pinbase/memory/pinbase-memory-hook.mjs"', { program: 'node', file: 'pinbase-memory-hook.mjs', more: false }],
+    ['node "C:/Users/R&D #1/.pinbase/agents/pinbase-agents-hook.mjs"', { program: 'node', file: 'pinbase-agents-hook.mjs', more: false }],
     ['node "C:/Users/สมศักดิ์/a.mjs"', { program: 'node', file: 'a.mjs', more: false }],
     ['C:\\PROGRA~1\\nodejs\\node.exe C:\\werkzeuge\\check.mjs --fix', { program: 'node', file: 'check.mjs', more: true }],
     ['node "C:/PROGRA~2/MEINE~12.X/a.mjs"', { program: 'node', file: 'a.mjs', more: false }],

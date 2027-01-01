@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises'
 import { normalize, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
-import { memoryUrl, serverName, sessionTool, taskTool, taskTools } from './pinbase.mjs'
+import { isTool, memoryUrl, serverName, toolNames } from './pinbase.mjs'
 import { born, stopTree } from './process-tree.mjs'
 
 const uuid = value => typeof value === 'string' && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)
@@ -29,7 +29,7 @@ export function permitsTaskCall(params, context) {
       input.projectId !== projectId || !projectId || !input.id || !input.version) return false
   const only = (...keys) => Object.keys(a).every(k => keys.includes(k) ||
     (k === 'session_id' && context.sessionId && a.session_id === context.sessionId))
-  if (meta.tool_name === sessionTool) {
+  if (isTool('start', meta.tool_name)) {
     return !context.started && only('project','role','client_session','session_id','machine','folder','os','goal','branch','role_chat') &&
       a.project === projectId && (a.role ?? null) === (input.roleId ?? null) &&
       a.client_session === threadId && (a.session_id === undefined || uuid(a.session_id)) &&
@@ -38,7 +38,7 @@ export function permitsTaskCall(params, context) {
       (a.folder === undefined ? !context.ownAccess : a.folder === cwd) &&
       (a.role_chat === undefined || a.role_chat === false)
   }
-  if (meta.tool_name !== taskTool) return false
+  if (!isTool('task', meta.tool_name)) return false
   // Eine Aufgabe für ein anderes System startet erst, wenn der Nutzer sie in Pinbase sendet.
   // Ob ein Vorschlag zu diesem Chat gehört, prüft der Server.
   if (a.action === 'suggest') return only('action','id','question','subject','reason','tool','computer') &&
@@ -57,8 +57,9 @@ export function permitsTaskCall(params, context) {
   }
 }
 
-/** Mit memoryOnly nennt der Text den einen Pinbase-Server, dessen Aufrufe hier beantwortet werden. */
-export function taskPrompt(input,threadId,cwd,memoryOnly = false) {
+/** names: siehe toolNames. Mit memoryOnly nennt der Text den einen Pinbase-Server, dessen Aufrufe hier beantwortet werden. */
+export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = false) {
+  const {start:sessionTool, task:taskTool} = names
   const task = input.id
   const ticket = input.free === true ? 'this Pinbase task' : input.repo + '#' + input.number
   const start = {project:input.projectId, ...(input.roleId ? {role:input.roleId} : {}),
@@ -72,6 +73,7 @@ export function taskPrompt(input,threadId,cwd,memoryOnly = false) {
       '. Add session_id only if the startup hook supplied it for this chat. Leave role_chat unset.'
   ]
   if (memoryOnly) calls.push('For Pinbase use only the MCP server ' + serverName + ' (tools mcp__' + serverName.replaceAll('-', '_') + ').')
+  if (names.note) calls.push(names.note)
   if (input.delivery) {
     calls.push(
       'Then immediately call ' + taskTool + ' action ' + command.action + ' with ' + JSON.stringify(command) +
@@ -85,7 +87,7 @@ export function taskPrompt(input,threadId,cwd,memoryOnly = false) {
         ' and a specific question. End the turn while waiting.',
       'If a permission is missing, do not ask for it. A reply in Pinbase cannot grant it. Use finish and say what the user has to do on this computer.',
       'When done, call ' + taskTool + ' with ' + JSON.stringify({action:'finish',...run}) + ' and a verified user-facing result.',
-      'This delivery is noninteractive. For Pinbase use only ' + taskTools.join(' and ') + '. Do not send additional messages.',
+      'This delivery is noninteractive. For Pinbase use only ' + sessionTool + ' and ' + taskTool + '. Do not send additional messages.',
       'Only if the user asks you to pass a task to a different tool or computer, call ' + taskTool + ' with action suggest, the complete task as question, ' +
         'subject, reason and the target as tool or computer. The user sends it in Pinbase, nothing starts before that. ' +
         'To see its state use action read with the returned id. To correct it use suggest with that id and the target.',
@@ -202,6 +204,10 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   let settled
   // Zustellversion, die gerade startet, und der angeforderte Stopp. Danach nimmt dieser Prozess nichts mehr an.
   let starting, halt
+  // Solange turn/start läuft: Anfragen des neuen Turns. Codex schickt sie oft zusammen mit der Antwort, also bevor seine Rechte feststehen.
+  let held
+  // So nennt der Server seine Werkzeuge.
+  let names
   const finish = (id, status) => {
     // Gemeldet wird das Ende erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
     if (halt && !halt.over && !offline && turns.get(id)?.version === halt.version) {
@@ -245,8 +251,10 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   })
   const inventory = toolInventory(async () => {
     const status = await call('mcpServerStatus/list', { limit: 100 })
-    return !!status.data?.some(s => (!approvedProject || s.name === serverName) &&
-      taskTools.every(k => Object.hasOwn(s.tools || {}, k)))
+    const found = status.data?.filter(s => !approvedProject || s.name === serverName)
+      .map(s => toolNames(Object.keys(s.tools ?? {}))).find(s => s.start && s.task)
+    names = found ?? names
+    return !!found
   })
   function endProcess() {
     if (halt.over) return
@@ -283,27 +291,37 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     if (msg.method === 'configWarning' && JSON.stringify(msg.params ?? '').includes('mcp_servers.' + serverName)) conflict = true
     if (msg.id === undefined) return
     if (msg.method) {
-      const scope = permissions.get(msg.params?.turnId)
-      if (msg.method === 'mcpServer/elicitation/request' && permitsTaskCall(msg.params,scope)) {
-        if (msg.params._meta.tool_name === sessionTool) {
-          scope.started = true
-          scope.sessionId = msg.params._meta.tool_params.session_id
-        }
-        send({ id:msg.id, result:{action:'accept',content:{},_meta:null} })
-        return
-      }
-      // Einen abgelehnten Aufruf von Pinbase kann der Nutzer am Rechner nicht freigeben. Er gilt nicht als fehlendes Recht.
-      const own = msg.method === 'mcpServer/elicitation/request' && msg.params?.serverName === serverName
-      if (scope && !own) scope.denied = true
-      console.error('Codex · ' + (own ? 'Pinbase call declined' : msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
-      send({ id: msg.id, error: { code: -32601, message: own
-        ? 'This call is not available in this delivery. Use only the calls named in the task.'
-        : 'This permission can only be given on the computer. Do not ask for it. If you cannot continue without it, use ' + taskTool + ' action finish and say what the user has to do there.' } })
+      if (held && msg.params?.turnId && !permissions.has(msg.params.turnId)) held.push(msg)
+      else answer(msg)
     } else {
       pending.get(msg.id)?.(msg)
       pending.delete(msg.id)
     }
   })
+  /** Beantwortet eine Anfrage von Codex. */
+  function answer(msg) {
+    const scope = permissions.get(msg.params?.turnId)
+    if (msg.method === 'mcpServer/elicitation/request' && permitsTaskCall(msg.params,scope)) {
+      if (isTool('start', msg.params._meta.tool_name)) {
+        scope.started = true
+        scope.sessionId = msg.params._meta.tool_params.session_id
+      }
+      send({ id:msg.id, result:{action:'accept',content:{},_meta:null} })
+      return
+    }
+    // Einen abgelehnten Aufruf von Pinbase kann der Nutzer am Rechner nicht freigeben. Er gilt nicht als fehlendes Recht.
+    const own = msg.method === 'mcpServer/elicitation/request' && msg.params?.serverName === serverName
+    if (scope && !own) scope.denied = true
+    console.error('Codex · ' + (own ? 'Pinbase call declined' : msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
+    send({ id: msg.id, error: { code: -32601, message: own
+      ? 'This call is not available in this delivery. Use only the calls named in the task.'
+      : 'This permission can only be given on the computer. Do not ask for it. If you cannot continue without it, use ' + (names ?? toolNames()).task + ' action finish and say what the user has to do there.' } })
+  }
+  function release() {
+    const waiting = held ?? []
+    held = undefined
+    waiting.forEach(answer)
+  }
   try {
     await call('initialize', { clientInfo: { name: 'pinbase_local', title: 'Pinbase', version: '1' } })
     send({ method: 'initialized' })
@@ -377,17 +395,22 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         // Auch bei verlorener Antwort keinen zweiten Start auslösen.
         session.versions.add(input.version)
         if (halt) throw new Error('stopped')
-        const text = taskPrompt(input,thread.id,cwd,!!approvedProject)
+        await inventory.ready().catch(() => {})
+        if (halt) throw new Error('stopped')
+        const text = taskPrompt(input,thread.id,cwd,names,!!approvedProject)
+        held = []
         const { turn } = await call('turn/start', { threadId: thread.id, input: [{ type: 'text', text }] })
         if (approvedProject && input.delivery) {
           permissions.set(turn.id, {active:true, threadId:thread.id, turnId:turn.id, input, cwd, projectId:approvedProject, ownAccess:!!env})
         }
         turns.set(turn.id, {version:input.delivery ? input.version : null, threadId:thread.id})
+        release()
         if (halt) interrupt()
         const early = completed.get(turn.id)
         if (completed.delete(turn.id) || ['completed','failed','interrupted'].includes(turn.status)) finish(turn.id,early || turn.status)
         return thread.id
       } finally {
+        release()
         busy = false
         starting = undefined
         if (halt && !turns.size) endProcess()

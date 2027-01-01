@@ -10,7 +10,7 @@ import { connectCodex, windowsCodex } from './codex-client.mjs'
 import { claudeClient } from './connect.mjs'
 
 // Die Variable des Rechners, auf dem die Tests laufen, spielt keine Rolle.
-delete process.env.PINBASE_MEMORY_KEY_CODEX
+for (const name of ['PINBASE_AGENTS_KEY_CODEX', 'PINBASE_MEMORY_KEY_CODEX']) delete process.env[name]
 
 const place = name => ({id:randomUUID(), projectId:randomUUID(),folder:join(process.cwd(),name)})
 const a=place('a'),b=place('b')
@@ -368,6 +368,11 @@ test('mit Variable bleiben die Argumente gleich und der eigene Zugang ungenutzt'
   await readyCodex(a.folder, connect, 'win32', a.projectId, key)
   assert.deepEqual(starts.map(s => [s.args, s.env]), [[['-c','mcp_servers.pinbase-memory.url="https://api.pinbase.app/mcp"',
     '-c','mcp_servers.pinbase-memory.bearer_token_env_var="PINBASE_MEMORY_KEY_CODEX"','app-server','--listen','stdio://'], undefined]])
+  // Die neue Anleitung nennt einen anderen Namen. Stehen beide da, gilt er.
+  process.env.PINBASE_AGENTS_KEY_CODEX = 'pbm_' + 'n'.repeat(43)
+  t.after(() => { delete process.env.PINBASE_AGENTS_KEY_CODEX })
+  await readyCodex(a.folder, connect, 'win32', a.projectId, key)
+  assert.ok(starts[1].args.includes('mcp_servers.pinbase-memory.bearer_token_env_var="PINBASE_AGENTS_KEY_CODEX"'))
   const bodies = []
   const desktop = windowsApp({access:{read:() => assert.fail('nicht gelesen')}})
   await receiver(config, async()=>({busy:false,close(){}}), async (url,options) => {

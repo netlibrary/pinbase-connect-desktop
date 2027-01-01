@@ -83,7 +83,9 @@ Codex gets the access through a variable with a random name for each start. It n
 
 Claude Code always uses this access. It starts `access-helper.mjs`, which reads the encrypted file and prints the headers for `/mcp/desktop`, together with the grant of the one folder. The arguments only name the file.
 
-With `PINBASE_MEMORY_KEY_CODEX` set, only Codex uses that key, and `agentAccess` says so in `tools`. The worker asks Pinbase itself before the first start and whenever Codex cannot reach it. Only HTTP 401 counts as an invalid key, and then Codex starts in no folder for 30 minutes.
+The server renames its tools. `pinbase.mjs` is the only place that knows the names. Before each task the app asks the server with `tools/list` and uses the newest name it offers, and the permissions cover both.
+
+With `PINBASE_AGENTS_KEY_CODEX` or the former `PINBASE_MEMORY_KEY_CODEX` set, only Codex uses that key, and `agentAccess` says so in `tools`. The worker asks Pinbase itself before the first start and whenever Codex cannot reach it. Only HTTP 401 counts as an invalid key, and then Codex starts in no folder for 30 minutes.
 
 ## Stopping a run
 

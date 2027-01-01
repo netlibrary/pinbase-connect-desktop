@@ -26,13 +26,14 @@ const fakeAgent = runs => `
   const say = value => console.log(JSON.stringify(value))
   if (process.argv.includes('-p')) {
     const args = process.argv.slice(2)
-    process.stdin.resume()
-    work('claude', {args}, () => { say({type:'result', is_error:false, result:'', permission_denials:args.includes('dontAsk') ? [{tool_name:'Edit'}] : []}); process.exit(0) })
+    let prompt = ''
+    for await (const part of process.stdin) prompt += part
+    work('claude', {args, prompt}, () => { say({type:'result', is_error:false, result:'', permission_denials:args.includes('dontAsk') ? [{tool_name:'Edit'}] : []}); process.exit(0) })
   } else {
     const thread = crypto.randomUUID()
     const answers = {
       initialize:{}, 'config/read':{config:{}}, 'account/read':{account:{}}, 'command/exec':{exitCode:0, stdout:process.cwd()},
-      'mcpServerStatus/list':{data:[{name:'pinbase-memory', tools:{memory_task:{}, memory_session_start:{}}}]},
+      'mcpServerStatus/list':{data:[{name:'pinbase-memory', tools:{task:{}, session_start:{}}}]},
       'thread/start':{thread:{id:thread, status:{type:'idle'}}}
     }
     createInterface({input:process.stdin}).on('line', line => {
@@ -110,6 +111,12 @@ async function app(t, {knows = true, setup}) {
     for await (const part of request) text += part
     const data = JSON.parse(text)
     const reply = value => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(value)) }
+    // Vor einem Auftrag für Claude Code fragt die App mit dem eigenen Zugang, wie die Werkzeuge heißen.
+    if (request.url === '/mcp/desktop') {
+      assert.match(request.headers.authorization, /^Bearer pbd_/)
+      assert.deepEqual([data.method, [a.claude, b.claude].includes(request.headers['pinbase-grant'])], ['tools/list', true])
+      return reply({jsonrpc:'2.0', id:data.id, result:{tools:['session_start', 'task'].map(name => ({name}))}})
+    }
     assert.equal(request.headers.authorization, 'Bearer ' + token)
     assert.ok(!text.includes('pbd_'))
     const place = p => ({id:p.id, projectId:p.projectId, folder:p.folder})
@@ -206,6 +213,8 @@ test('beide Agenten arbeiten an einem PC: in zwei Ordnern gleichzeitig, im selbe
   const [codexA] = await io.started(a, 'codex'), [claudeB] = await io.started(b, 'claude')
   assert.ok(alive(codexA) && alive(claudeB))
   assert.ok(claudeB.args.includes('acceptEdits'))
+  assert.match(claudeB.prompt, /call task action claim .*[^]*mcp__pinbase-memory__session_start and mcp__pinbase-memory__task\)/)
+  assert.doesNotMatch(claudeB.prompt, /memory_task/)
   assert.match(claudeB.args[claudeB.args.indexOf('--mcp-config') + 1], new RegExp(a.id + '\\.bin.*' + b.claude))
 
   // Derselbe Ordner, nacheinander

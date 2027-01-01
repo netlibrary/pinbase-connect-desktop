@@ -7,7 +7,7 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 const valid = key => typeof key === 'string' && /^pbd_[\w-]{43}$/.test(key)
 
 /**
- * Zugang, mit dem Codex unter Pinbase Desktop das Gedächtnis erreicht. Er entsteht auf diesem Rechner, liegt mit DPAPI
+ * Zugang, mit dem Codex unter Pinbase Desktop den Dienst von Pinbase erreicht. Er entsteht auf diesem Rechner, liegt mit DPAPI
  * verschlüsselt in einer Datei und gehört zu genau einer Kopplung. Pinbase erfährt nur seinen Fingerabdruck.
  * Die Datei wird nie gelöscht, nur bei einer neuen Kopplung ersetzt.
  */

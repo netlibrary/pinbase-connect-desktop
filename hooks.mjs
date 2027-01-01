@@ -12,7 +12,7 @@ import { hookOrders } from './hook-orders.mjs'
 import { version } from './hook-rules.mjs'
 import { addRun, dropRuns, openRuns, readRuns, runsDir } from './hook-runs.mjs'
 import { atomic } from './mcp-bridge.mjs'
-import { computerUrl } from './pinbase.mjs'
+import { computerUrl, hookFile } from './pinbase.mjs'
 
 // Reads hooks and local schedules of Claude Code and Codex after the user turned
 // this on here. Nothing in this module writes to a file of either app; hook-orders.mjs does.
@@ -61,7 +61,7 @@ function split(command) {
 }
 const home = '(?:CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|CODEX_HOME|HOME|USERPROFILE)'
 const base = new RegExp('^(?:\\$' + home + '|\\$\\{' + home + '(?::-\\.)?\\}|\\$env:' + home + '|%' + home + '%|~)(?=[\\\\/])', 'i')
-const memoryHook = /[\\/]\.pinbase[\\/]memory[\\/](pinbase-memory-(?:hook|start|handover)\.mjs)$/
+const memoryHook = new RegExp('[\\\\/]\\.pinbase[\\\\/](?:memory|agents)[\\\\/](' + hookFile.source + ')$')
 /** Last part of a plain path. Assignments, addresses, variables and options are none. A folder may have its short Windows name (PROGRA~1). */
 function nameOf(word) {
   const path = word.replace(/["']/g, '').replace(base, '')
@@ -209,8 +209,9 @@ const filter = (matcher) =>
       ? matcher
       : '…'
 
+const ownFile = new RegExp('^' + hookFile.source + '$')
 const own = (file, program) =>
-  /^pinbase-(?:memory-(?:hook|start|handover)|claude-link)\.mjs$/.test(file ?? program ?? '') ? 'memory' : null
+  ownFile.test(file ?? program ?? '') ? 'memory' : null
 
 function claudeHooks(settings) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw Error('format')

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
 import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
 import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
-import { computerUrl, memoryUrl, serverName, taskTool, taskTools } from './pinbase.mjs'
+import { computerUrl, isTool, memoryUrl, serverName, serverNames, taskTools, toolNames } from './pinbase.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
@@ -100,7 +100,7 @@ export const claudeState = claudeReadiness()
 const claudeProblems = { missing: 'claude_missing', old: 'claude_old', login: 'claude_login', failed: 'claude' }
 
 // So heißt Pinbase in Claude Code nach der üblichen Einrichtung: als Connector aus claude.ai oder als eigener Eintrag.
-const usualServers = ['claude.ai Pinbase', 'pinbase', 'Pinbase', serverName]
+const usualServers = ['claude.ai Pinbase', 'claude.ai Pinbase Agents', 'Pinbase', ...serverNames]
 
 /** Namen der Server unter der Adresse von Pinbase aus der Ausgabe von „claude mcp list“ */
 export const pinbaseNames = (list, address = memoryUrl) => list.split(/\r?\n/).flatMap(line => {
@@ -145,7 +145,7 @@ export async function projectEntry(folder, dir = process.env.CLAUDE_CONFIG_DIR |
   return false
 }
 
-/** Nur diese beiden Werkzeuge braucht ein Auftrag für Pinbase. Alles andere bleibt bei den Regeln des Nutzers. */
+/** Nur diese beiden Werkzeuge braucht ein Auftrag für Pinbase, unter jedem ihrer Namen. Alles andere bleibt bei den Regeln des Nutzers. */
 export function pinbaseTools(servers) {
   return servers.flatMap(name => {
     // Dieselbe Umschreibung wie in Claude Code. Bei Connectoren aus claude.ai fasst es Unterstriche zusammen.
@@ -155,7 +155,7 @@ export function pinbaseTools(servers) {
   })
 }
 
-const taskCall = new RegExp('^mcp__.+__' + taskTool + '$')
+const taskCall = name => /^mcp__.+__/.test(name) && isTool('task', name.split('__').at(-1))
 const ownCall = new RegExp('__(?:' + taskTools.join('|') + ')$')
 const LONGEST_LINE = 16 * 1024 * 1024
 /**
@@ -173,7 +173,7 @@ export function readRun(stream) {
     if (event?.type === 'assistant') {
       if (event.error === 'authentication_failed') login = true
       for (const c of content) {
-        if (c?.type === 'tool_use' && taskCall.test(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
+        if (c?.type === 'tool_use' && taskCall(c.name) && ['finish', 'ask'].includes(c.input?.action)) calls.add(c.id)
       }
     } else if (event?.type === 'user') {
       if (content.some(c => c?.type === 'tool_result' && !c.is_error && calls.has(c.tool_use_id))) replied = true
@@ -213,9 +213,9 @@ export function readRun(stream) {
 
 /**
  * runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten.
- * app is set by the Windows app: {mode, access, grant, starter}. mode() returns what the user allows in this folder right
+ * app is set by the Windows app: {mode, access, grant, starter, names}. mode() returns what the user allows in this folder right
  * now, "read" or "edit". For access and grant see desktopArguments. starter is a program that ends everything Claude Code
- * has started together with it, see windows/Job.cs.
+ * has started together with it, see windows/Job.cs. names() asks Pinbase what it calls its tools, see toolNames.
  */
 export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree, app, state = claudeState,
   servers = launch === spawn ? pinbaseServers : () => [], entry = launch === spawn ? projectEntry : () => false, now = Date.now } = {}) {
@@ -277,7 +277,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
       const session = input.reply ? (route ? route.threadId : sessions.get(input.id)?.session) : randomUUID()
       if (!session || child || starting) throw new Error('unavailable')
       const executable = launch === spawn ? find() : 'claude'
-      let rules
+      let rules, tools
       starting = true
       try {
         if (!app && !names?.length) {
@@ -285,6 +285,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           if (await withoutPinbase()) throw new Error('memory')
         }
         rules = await projectRules(cwd)
+        tools = await app?.names?.().catch(() => {})
       } finally { starting = false }
       if (closing.signal.aborted) throw new Error('unavailable')
       mode = app?.mode()
@@ -323,7 +324,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           else finished(status)
         })
         child.stdin.on('error', reject)
-        child.stdin.end([taskPrompt(input, session, cwd), ...claudeNotes(mode)].join('\n'), error => {
+        child.stdin.end([taskPrompt(input, session, cwd, tools), ...claudeNotes(mode, tools)].join('\n'), error => {
           if (error) return reject(error)
           sessions.set(input.id, {session,version:input.version})
           resolve()

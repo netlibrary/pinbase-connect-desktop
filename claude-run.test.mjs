@@ -11,7 +11,8 @@ import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { agentAccess } from './agent-access.mjs'
 import { claudeEnv, desktopArguments, projectRules, terminalArguments } from './claude-run.mjs'
-import { claudeClient, claudeReadiness } from './connect.mjs'
+import { claudeClient, claudeReadiness, pinbaseTools } from './connect.mjs'
+import { toolNames } from './pinbase.mjs'
 
 const none = {deny:[], ask:[]}
 const helper = fileURLToPath(new URL('./access-helper.mjs', import.meta.url))
@@ -57,7 +58,7 @@ test('der Aufruf der Windows-App steht für beide Rechte genau fest', () => {
   assert.deepEqual(desktopArguments({...place, mode:'edit'}, rules), ['--setting-sources', 'user', '--permission-mode', 'acceptEdits',
     '--mcp-config', servers, '--settings',
     JSON.stringify({permissions:{ask:['Bash(git push *)'], deny:['Read(./geheim)', 'CronCreate', 'Edit(**/.codex/**)', 'Write(**/.codex/**)',
-      'Bash(*.codex*)', 'PowerShell(*.codex*)']}, deniedMcpServers:[{serverUrl:'https://api.pinbase.app/mcp'}]})])
+      'Bash(*.codex*)', 'PowerShell(*.codex*)']}, deniedMcpServers:[{serverUrl:'https://api.pinbase.app/mcp'}, {serverName:'pinbase-agents'}, {serverName:'pinbase'}]})])
   // Ohne bekanntes Recht startet nichts.
   for (const mode of [undefined, null, 'write', '']) assert.throws(() => desktopArguments({...place, mode}, rules), /approval/)
   assert.deepEqual(terminalArguments(none), ['--setting-sources', 'user', '--permission-mode', 'default'])
@@ -99,11 +100,12 @@ test('sind die Verbote nicht lesbar, startet nichts', async t => {
 
 test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur beim Lesen heißt ein Versuch READ_ONLY', async t => {
   let mode = 'read', stops = 0
-  const {client, starts, end} = fake(project(t), {app:{mode:() => mode, access:'C:\\a.bin', grant:randomUUID()}})
+  const {client, starts, end} = fake(project(t), {app:{mode:() => mode, access:'C:\\a.bin', grant:randomUUID(),
+    names:async () => toolNames(['memory_session_start', 'memory_task'])}})
   const first = task()
   await client.dispatch(first)
   const {args, env, prompt} = starts[0]
-  assert.equal(args[args.indexOf('--allowedTools') + 1], 'mcp__pinbase-memory__memory_session_start,mcp__pinbase-memory__memory_task')
+  assert.equal(args[args.indexOf('--allowedTools') + 1], ['session_start', 'memory_session_start', 'task', 'memory_task'].map(name => 'mcp__pinbase-memory__' + name).join(','))
   assert.ok(Object.entries(claudeEnv).every(([name, value]) => value === '1' && env[name] === value))
   assert.equal(env.PATH ?? env.Path, process.env.PATH)
   assert.equal(env.PINBASE_DESKTOP_TASK, '1')
@@ -126,6 +128,27 @@ test('ein anderes Recht gilt ab dem nächsten Auftrag im selben Chat, und nur be
   mode = undefined
   await assert.rejects(client.dispatch({...first, version:randomUUID(), reply:true}), /approval/)
   assert.deepEqual([starts.length, client.busy], [5, false])
+})
+
+test('der Auftrag nennt die Werkzeuge, wie dieser Server sie nennt, und gibt alte wie neue Namen frei', async t => {
+  let names
+  const {client, starts, end} = fake(project(t), {app:{mode:() => 'edit', access:'a', grant:randomUUID(), names:async () => names()}})
+  const old = ['memory_session_start', 'memory_task'], now = ['session_start', 'task']
+  const spoken = text => [...new Set(text.match(/\b(?:memory_)?(?:session_start|task)\b(?= (?:action|with|and)|[).])/g))].sort()
+  for (const [answer, expected] of [[() => toolNames(old), old], [() => toolNames([...now, 'rules_load']), now], [() => toolNames([...old, ...now]), now]]) {
+    names = answer
+    await client.dispatch(task())
+    const {prompt, args} = starts.at(-1)
+    assert.deepEqual(spoken(prompt), expected)
+    assert.doesNotMatch(prompt, /does not offer/)
+    assert.equal(args[args.indexOf('--allowedTools') + 1], pinbaseTools(['pinbase-memory']).join(','))
+    await end()
+  }
+  // Ist die Frage gescheitert, startet der Auftrag trotzdem und nennt beides.
+  names = () => { throw Error('offline') }
+  await client.dispatch(task())
+  assert.match(starts.at(-1).prompt, /If Pinbase does not offer session_start and task, use memory_session_start and memory_task instead\./)
+  await end()
 })
 
 test('in der Windows-App startet Claude Code über das Programm, das alles Gestartete mit beendet', async t => {

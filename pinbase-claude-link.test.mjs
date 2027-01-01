@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { connection, serve, report, workplace } from './pinbase-claude-link.mjs'
-import { sessionTool, memoryUrl } from './pinbase.mjs'
+import { memoryUrl } from './pinbase.mjs'
 
 const area = async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pb-link-'))
@@ -43,7 +43,15 @@ test('only approved Claude folders, nested approvals, exclusions and removal tak
   assert.equal((await get(child)).folder, sub)
   await writeFile(join(prefs, 'folders.json'), JSON.stringify([{ path: root, choice: 'ignore' }]))
   assert.equal(await get(child), undefined)
+  // As soon as the new hooks have saved their own choices, only those count.
+  const agents = join(dir, '.pinbase', 'agents')
+  await mkdir(agents, { recursive: true })
+  await writeFile(join(agents, 'folders.json'), '[]')
+  assert.equal((await get(child)).folder, sub)
   await writeFile(join(prefs, 'folders.json'), '[]')
+  await writeFile(join(agents, 'folders.json'), JSON.stringify([{ path: root, choice: 'ignore' }]))
+  assert.equal(await get(child), undefined)
+  await writeFile(join(agents, 'folders.json'), '[]')
   await writeFile(config, JSON.stringify(pc))
   assert.equal(await get(child), undefined)
 })
@@ -54,9 +62,9 @@ test('the first user input gets the rules, resuming uses the same session and po
   const id = randomUUID(), note = randomUUID(), calls = []
   const call = async (name, args) => {
     calls.push({ name, args })
-    if (name === 'memory_briefing') return { _meta: { 'pinbase/place': { project: 'demo' } } }
-    if (name === sessionTool) return { content: [{ text: 'Windows project rule' }], _meta: { 'pinbase/session': { id } } }
-    if (name === 'memory_session_update') return { _meta: { 'pinbase/session': { id, inbox: [{ id: note, text: 'hello' }] } } }
+    if (name === 'preview') return { _meta: { 'pinbase/place': { project: 'demo' } } }
+    if (name === 'start') return { content: [{ text: 'Windows project rule' }], _meta: { 'pinbase/session': { id } } }
+    if (name === 'update') return { _meta: { 'pinbase/session': { id, inbox: [{ id: note, text: 'hello' }] } } }
     return {}
   }
   const chat = randomUUID()
@@ -94,6 +102,27 @@ test('the first user input gets the rules, resuming uses the same session and po
   assert.equal((JSON.stringify(calls) + saved).includes('PRIVATE_INPUT'), false)
   assert.equal((JSON.stringify(calls) + saved).includes(chat), false)
   assert.equal(saved.includes('hello'), false)
+})
+
+test('each connection asks once what the server calls its tools and prefers the new names', async () => {
+  for (const [offered, expected] of [
+    [['memory_briefing', 'memory_session_start', 'memory_session_update'], ['memory_briefing', 'memory_session_update', 'memory_session_start']],
+    [['project_preview', 'session_start', 'session_update', 'memory_note'], ['project_preview', 'session_update', 'session_start']],
+    [['memory_briefing', 'project_preview', 'session_update', 'session_start', 'memory_session_start'], ['project_preview', 'session_update', 'session_start']]
+  ]) {
+    const called = []
+    const { call } = connection(async () => 'key', async (_url, opts) => {
+      const { id, method, params } = JSON.parse(opts.body)
+      called.push(method === 'tools/call' ? params.name : method)
+      return Response.json({ id, jsonrpc: '2.0', result: method === 'tools/list' ? { tools: offered.map(name => ({ name })) } : {} })
+    })
+    await call()
+    for (const kind of ['preview', 'update', 'start']) await call(kind, {})
+    assert.deepEqual(called, ['initialize', 'tools/list', ...expected])
+  }
+  const { call } = connection(async () => 'key', async (_url, opts) =>
+    Response.json({ id: JSON.parse(opts.body).id, jsonrpc: '2.0', result: { tools: [] } }))
+  await assert.rejects(call('start', {}), /reply/)
 })
 
 test('no approved folder means an empty tool list without any connection', async () => {

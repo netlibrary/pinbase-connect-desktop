@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, readdir, realpath, rmdir, unlink } from 'node:f
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
-import { memoryUrl, serverName } from './pinbase.mjs'
+import { hookFile, memoryUrl, serverName, serverNames } from './pinbase.mjs'
 import { commit, edit, groupsOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
 import { grantStore, revoke, signIn } from './claude-access.mjs'
 import { checkProject, connection } from './pinbase-claude-link.mjs'
@@ -15,10 +15,9 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const digest = value => createHash('sha256').update(value).digest('hex')
 const missing = e => { if (e.code !== 'ENOENT') throw e }
-const ownPath = /(?:pinbase-memory-(?:hook|start|handover)|pinbase-claude-link)\.mjs/i
-const linked = row => ownPath.test([row?.command, ...(Array.isArray(row?.args) ? row.args : [])].join(' '))
+const linked = row => hookFile.test([row?.command, ...(Array.isArray(row?.args) ? row.args : [])].join(' '))
 const usesPinbase = servers => object(servers) && Object.entries(servers).some(([name, row]) =>
-  /^(?:pinbase|pinbase-memory)$/i.test(name) || linked(row) ||
+  serverNames.includes(name.toLowerCase()) || linked(row) ||
   (typeof row?.url === 'string' && row.url.split(/[?#]/)[0].replace(/\/+$/, '') === memoryUrl))
 const parse = text => {
   try { const data = JSON.parse(text); if (object(data)) return data } catch { /* refuse to edit */ }

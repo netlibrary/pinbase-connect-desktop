@@ -176,7 +176,7 @@ namespace Pinbase {
                 T("Prüfe den Zugriff auf den Projektordner und die Verbindung in Connect. Versuche es danach erneut.","Check folder access and the connection in Connect, then try again.");
                 body.Children.Add(Box(Text(message,14,"#70430B"),"#FFF7E8","#F4E3BF"));
             }
-            Action agents=()=>{Guid g;if(Guid.TryParse((string)msg["project"],out g))Process.Start("https://pinbase.app/app/memory/project/"+g+"/tools");};
+            Action agents=()=>{Guid g;if(Guid.TryParse((string)msg["project"],out g))Process.Start("https://pinbase.app/app/agents/project/"+g+"/tools");};
             if(complete){
                 ButtonFor(T("Zu Agents","Open Agents"),agents);
                 ButtonFor(T("Fertig","Done"),finish,true);

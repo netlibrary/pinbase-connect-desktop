@@ -41,7 +41,8 @@ const start = async t => {
       }
       assert.equal(url, memoryUrl)
       const { id, method, params } = JSON.parse(opts.body)
-      calls.push(method === 'initialize' ? 'initialize' : params.name)
+      calls.push(method === 'tools/call' ? params.name : method)
+      if (method === 'tools/list') return Response.json({ jsonrpc: '2.0', id, result: { tools: [{ name: 'project_preview' }] } })
       if (method === 'tools/call') assert.deepEqual(params.arguments, { project: options.projects[0] })
       return Response.json({ jsonrpc: '2.0', id, result: { _meta: { 'pinbase/place': { project: 'demo' } } } })
     }
@@ -60,7 +61,7 @@ test('one setup, no duplicates, preserves permissions, other hooks, MCP entries,
   assert.equal(await read(user), original)
   assert.equal(await enable(plan.revision), 'installed')
   assert.equal(await enable(), 'installed')
-  assert.deepEqual(calls, ['login', 'initialize', 'memory_briefing'])
+  assert.deepEqual(calls, ['login', 'initialize', 'tools/list', 'project_preview'])
   const active = await inspect(options)
   assert.ok(active.complete)
   assert.equal((await read(hooks))[0], '\uFEFF')
@@ -96,7 +97,8 @@ test('one setup, no duplicates, preserves permissions, other hooks, MCP entries,
 
 test('existing access, broken settings, disabled or manual hooks are not changed', async t => {
   const { calls, user, hooks, enable } = await start(t)
-  for (const mcpServers of [{ [serverName]: {} }, { misc: { url: memoryUrl } }, { manual: { command: 'node', args: ['pinbase-memory-hook.mjs'] } }]) {
+  for (const mcpServers of [{ [serverName]: {} }, { misc: { url: memoryUrl } }, { manual: { command: 'node', args: ['pinbase-memory-hook.mjs'] } },
+    { 'pinbase-agents': {} }, { own: { command: 'node', args: ['C:/Users/a/.pinbase/agents/pinbase-agents-hook.mjs', '--stdio'] } }]) {
     await save(user, { mcpServers })
     await assert.rejects(enable(), /conflict/)
     assert.deepEqual((await json(user)).mcpServers, mcpServers)
@@ -109,7 +111,8 @@ test('existing access, broken settings, disabled or manual hooks are not changed
   for (const [body, reason] of [
     ['{"disableAllHooks":true}', /disabled/], ['{"hooks":{"SessionStart":45}}', /damaged/],
     ['{"hooks":{},"hooks":{}}', /damaged/], ['{', /damaged/],
-    ['{"hooks":{"PostToolUse":[{"hooks":[{"command":"node pinbase-memory-hook.mjs"}]}]}}', /conflict/]
+    ['{"hooks":{"PostToolUse":[{"hooks":[{"command":"node pinbase-memory-hook.mjs"}]}]}}', /conflict/],
+    ['{"hooks":{"SessionStart":[{"hooks":[{"command":"node.exe","args":["C:/a/pinbase-agents-hook.mjs"]}]}]}}', /conflict/]
   ]) {
     await writeFile(hooks, body)
     await assert.rejects(enable(), reason)

@@ -6,13 +6,13 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { grantStore, exclusive } from './claude-access.mjs'
 import { inside, atomic } from './mcp-bridge.mjs'
-import { memoryUrl, serverName, sessionTool } from './pinbase.mjs'
+import { memoryUrl, serverName, toolNames } from './pinbase.mjs'
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 const hash = value => createHash('sha256').update(value).digest('hex')
 const json = async (path, empty) => {
   try { return JSON.parse(await readFile(path, 'utf8')) }
-  catch (e) { if (empty && e.code === 'ENOENT') return empty; throw e }
+  catch (e) { if (empty !== undefined && e.code === 'ENOENT') return empty; throw e }
 }
 
 // A manual exclusion wins even over an allowed parent. An unapproved nested workplace is a boundary too.
@@ -20,7 +20,9 @@ export async function workplace(root, cwd, home = homedir()) {
   if (!isAbsolute(cwd)) return
   const dir = await realpath(cwd)
   if (relative(cwd, dir)) return
-  const prefs = await json(join(home, '.pinbase', 'memory', 'folders.json'), [])
+  // The hooks of Pinbase use the former file until they write the new one.
+  const prefs = await json(join(home, '.pinbase', 'agents', 'folders.json'), null) ??
+    await json(join(home, '.pinbase', 'memory', 'folders.json'), [])
   if (!Array.isArray(prefs) || prefs.some(p => !isAbsolute(p.path) || !['ignore', 'allow'].includes(p.choice) ||
       (p.choice === 'ignore' && inside(p.path, dir)))) return
   const config = await json(join(root, 'machine.json'))
@@ -37,7 +39,7 @@ export async function workplace(root, cwd, home = homedir()) {
 }
 
 export function connection(key, fetcher = fetch) {
-  let session, id = 0
+  let session, names, id = 0
   const send = async msg => {
     const reply = await fetcher(memoryUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
@@ -51,20 +53,25 @@ export function connection(key, fetcher = fetch) {
     if (body.jsonrpc !== '2.0' || body.id !== msg.id) throw Error('reply')
     return body
   }
-  const call = async (name, args) => {
-    const request = name ? { method: 'tools/call', params: { name, arguments: args } }
-      : { method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {},
-        clientInfo: { name: 'claude-code', version: '1.0.0' } } }
+  const ask = async request => {
     const body = await send({ jsonrpc: '2.0', id: ++id, ...request })
     if (!body.result || body.error) throw Error('reply')
     return body.result
+  }
+  /** Calls a tool by its kind, see toolNames. Without one it introduces itself. */
+  const call = async (kind, args) => {
+    if (!kind) return ask({ method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {},
+      clientInfo: { name: 'claude-code', version: '1.0.0' } } })
+    names ??= toolNames((await ask({ method: 'tools/list' })).tools.map(tool => tool.name))
+    if (!names[kind]) throw Error('reply')
+    return ask({ method: 'tools/call', params: { name: names[kind], arguments: args } })
   }
   return { send, call }
 }
 
 // Check the selected Pinbase account before sending a computer or folder name.
 export async function checkProject(call, project) {
-  const result = await call('memory_briefing', { project })
+  const result = await call('preview', { project })
   const place = result._meta?.['pinbase/place']
   if (result.isError || !place?.project || place.rejected) throw Error('project')
 }
@@ -93,7 +100,7 @@ export async function report(input, place, dir, call, now = Date.now()) {
     if (event === 'PostToolUse' && (state.reload || now - state.at < 300000)) return
     const user = prompt ? { user_prompt_at: new Date(now).toISOString() } : {}
     if (known && !state.reload && event !== 'SessionStart') {
-      const alive = await call('memory_session_update', { session_id: state.id, ...user })
+      const alive = await call('update', { session_id: state.id, ...user })
       if (!alive.isError) {
         const info = alive._meta?.['pinbase/session']
         const seen = new Set(state.told ?? [])
@@ -106,7 +113,7 @@ export async function report(input, place, dir, call, now = Date.now()) {
     }
     await call()
     await checkProject(call, place.project)
-    const result = await call(sessionTool, {
+    const result = await call('start', {
       client_session: session, project: place.project, os: 'windows', machine: hostname(), folder: place.folder,
       ...user, ...(known ? { session_id: state.id, resume: true } : {})
     })

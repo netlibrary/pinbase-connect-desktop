@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { desktopUrl, memoryUrl, serverName, taskTools } from './pinbase.mjs'
+import { desktopUrl, memoryUrl, serverName, serverNames, toolNames } from './pinbase.mjs'
 
 /** Rules come from Pinbase and AGENTS.md. Claude Code loads neither a CLAUDE.md nor notes of its own. */
 export const claudeEnv = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
@@ -61,7 +61,7 @@ export function desktopArguments({ mode, access, grant }, rules) {
     : { permissions: { ask: rules.ask, deny: [...rules.deny, 'CronCreate',
       'Edit(**/.codex/**)', 'Write(**/.codex/**)', 'Bash(*.codex*)', 'PowerShell(*.codex*)'] },
     // Another entry for Pinbase would work with the access of the user instead of this folder.
-    deniedMcpServers: [{ serverUrl: memoryUrl }] }
+    deniedMcpServers: [{ serverUrl: memoryUrl }, ...serverNames.filter(name => name !== serverName).map(name => ({ serverName: name }))] }
   return [...userOnly,
     ...(mode === 'read'
       ? ['--permission-mode', 'dontAsk', '--strict-mcp-config', '--tools', ['Read', 'Glob', 'Grep', ...changes].join(',')]
@@ -69,11 +69,11 @@ export function desktopArguments({ mode, access, grant }, rules) {
     '--mcp-config', JSON.stringify({ mcpServers: servers }), '--settings', JSON.stringify(settings)]
 }
 
-/** What Claude Code has to know beyond the task itself. Without a mode it was started from the terminal. */
-export function claudeNotes(mode) {
+/** What Claude Code has to know beyond the task itself. Without a mode it was started from the terminal. names: see toolNames */
+export function claudeNotes(mode, names = toolNames()) {
   return [
     'Before you work on the task, read AGENTS.md in the project folder if it exists and you have not read it in this chat. Its rules apply.',
-    ...(mode ? ['For Pinbase use only the MCP server ' + serverName + ' (tools ' + taskTools.map(tool => `mcp__${serverName}__${tool}`).join(' and ') + ').'] : []),
+    ...(mode ? ['For Pinbase use only the MCP server ' + serverName + ' (tools ' + [names.start, names.task].map(tool => `mcp__${serverName}__${tool}`).join(' and ') + ').'] : []),
     ...(mode === 'read' ? ['Commands cannot run here. If the task needs one, say so in finish.'] : [])
   ]
 }

@@ -79,6 +79,7 @@ test('Codex uses thread/resume on a new app-server and verifies the returned thr
       "require('node:readline').createInterface({input:process.stdin}).on('line',line=>{",
       "const {id,method,params}=JSON.parse(line)",
       "if(method==='initialize')send({id,result:{}})",
+      "if(method==='mcpServerStatus/list')send({id,result:{data:[{name:'pinbase-memory',tools:{task:{},session_start:{}}}]}})",
       "if(method.startsWith('thread/')){",
       "if(method!=='"+method+"' || (method==='thread/resume' && params.threadId!=='"+thread+"') || params.cwd!==process.cwd())return send({id,error:true})",
       "send({id,result:{thread:{id:'"+(invalid?randomUUID():thread)+"',cwd:process.cwd(),status:{type:'idle'}}}})}",

@@ -8,15 +8,16 @@ import { connectCodex, sameFolder } from './codex-client.mjs'
 export { sameFolder } from './codex-client.mjs'
 import { agentSlots, within } from './agents.mjs'
 import { claudeClient } from './connect.mjs'
-import { computerUrl, memoryUrl, serverName } from './pinbase.mjs'
+import { askNames, computerUrl, desktopUrl, memoryUrl, serverName } from './pinbase.mjs'
 import { runBook } from './process-tree.mjs'
 
 import { chatBook, claudeChats, taskChannel } from './task-channel.mjs'
 
 const desktopVersion = '1.11.0'
-const variableName = 'PINBASE_MEMORY_KEY_CODEX'
-// Eine leere Variable zählt nicht. Steht etwas darin, hat sie Vorrang vor dem Zugang von Pinbase Desktop.
-const memoryVariable = () => process.env[variableName]?.trim() ? process.env[variableName] : null
+// So heißt die Variable in den Anleitungen von Pinbase, in der neuen zuerst.
+const variableNames = ['PINBASE_AGENTS_KEY_CODEX', 'PINBASE_MEMORY_KEY_CODEX']
+/** Der Name, unter dem ein Zugang steht. Eine leere Variable zählt nicht, eine andere hat Vorrang vor dem Zugang von Pinbase Desktop. */
+const variableName = () => variableNames.find(name => process.env[name]?.trim())
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 export function validate(config) {
@@ -49,8 +50,9 @@ export async function readyCodex(folder, connect = connectCodex, platform = proc
   const server = 'mcp_servers.' + serverName + '.'
   let env
   // Nur der Variablenname wird konfiguriert. Codex liest seinen Zugang selbst.
-  if (memoryVariable()) {
-    args.unshift('-c',server+'url="'+memoryUrl+'"', '-c',server+'bearer_token_env_var="'+variableName+'"')
+  const variable = variableName()
+  if (variable) {
+    args.unshift('-c',server+'url="'+memoryUrl+'"', '-c',server+'bearer_token_env_var="'+variable+'"')
   } else if (access) {
     // Ein zufälliger Name, damit keine vorbereitete Projektdatei ihn nennen kann. In Befehlen des Agenten ist er leer.
     const name = 'PINBASE_ACCESS_' + randomBytes(8).toString('hex')
@@ -130,7 +132,7 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   validate(config)
   const {anchor,tool,places} = config
   const machine = hostname()
-  const variable = tool === 'codex' ? memoryVariable() : null
+  const variable = tool === 'codex' ? process.env[variableName()] : undefined
   // The Windows app is paired as "codex" and serves both agents.
   const access = tool === 'codex' ? desktop?.access : undefined
   // The key in the variable is for Codex only.
@@ -167,7 +169,8 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   async function start(slot) {
     const {folder} = slot
     if (slot.agent === 'claude') return claudeClient(folder, undefined, tool === 'claude' ? {runs:live.runs}
-      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id], starter:desktop.starter}})
+      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id], starter:desktop.starter,
+        names:async () => askNames(desktopUrl, {authorization:'Bearer '+(await access.read()).key,'pinbase-grant':slot.grant}, fetcher)}})
     const projectId = config.taskApprovals?.includes(slot.id) ? slot.projectId : undefined
     return readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
   }
@@ -295,8 +298,8 @@ async function main() {
       console.log(config.taskApprovals?.includes(p.id) ? '[Pinbase task approval]' : '[workspace]', JSON.stringify(p.folder))
     }
     console.log('Configuration format checked. No connection or task started.')
-    if (config.taskApprovals?.length && !memoryVariable()) {
-      console.error('Codex task approval requires PINBASE_MEMORY_KEY_CODEX in the agent environment.')
+    if (config.taskApprovals?.length && !variableName()) {
+      console.error('Codex task approval requires ' + variableNames[0] + ' in the agent environment.')
       process.exitCode = 1
     }
     return

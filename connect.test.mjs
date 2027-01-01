@@ -75,7 +75,9 @@ test('Claude Code bleibt im lokalen Ordner und setzt nur eigene Chats einmal for
   // Ohne ermittelten Namen gelten die üblichen. Frei sind nur die zwei Werkzeuge, die ein Auftrag braucht.
   const free = calls[0].args.at(-3).split(',')
   assert.ok(free.includes('mcp__claude_ai_Pinbase__memory_task'))
-  assert.ok(free.every(name => /^mcp__(?:claude_ai_Pinbase|pinbase|Pinbase|pinbase-memory)__memory_(?:task|session_start)$/.test(name)))
+  assert.ok(['mcp__claude_ai_Pinbase_Agents__task', 'mcp__pinbase-agents__session_start'].every(name => free.includes(name)))
+  assert.ok(free.every(name => /^mcp__(?:claude_ai_Pinbase(?:_Agents)?|pinbase|Pinbase|pinbase-memory|pinbase-agents)__(?:memory_)?(?:task|session_start)$/.test(name)))
+  assert.equal(new Set(free).size, free.length)
   assert.equal(calls[0].args.at(-2),'--session-id')
   assert.match(calls[0].child.stdin.read().toString(), /action claim/)
   assert.equal(client.busy,true)
@@ -97,7 +99,8 @@ const result = (text, denied = [], more) => ({type:'result', subtype:'success', 
 
 test('Servernamen werden wie in Claude Code zu Werkzeugnamen', () => {
   const ids = {'claude.ai Pinbase':'claude_ai_Pinbase', 'claude.ai Pinbase (2)':'claude_ai_Pinbase_2', 'Mein Pinbase.x':'Mein_Pinbase_x', 'a__b':'a__b'}
-  for (const [name, id] of Object.entries(ids)) assert.deepEqual(pinbaseTools([name]), [`mcp__${id}__memory_session_start`, `mcp__${id}__memory_task`])
+  for (const [name, id] of Object.entries(ids)) assert.deepEqual(pinbaseTools([name]),
+    ['session_start', 'memory_session_start', 'task', 'memory_task'].map(tool => `mcp__${id}__${tool}`))
 })
 
 test('Pinbase wird an der Adresse erkannt, nicht am Namen', async () => {
@@ -175,13 +178,17 @@ test('aus der Ausgabe bleiben nur die letzte Antwort und die Namen abgelehnter W
     await run.rest()
     return run.report
   }
-  const task = 'mcp__claude_ai_Pinbase__memory_task'
+  const task = 'mcp__claude_ai_Pinbase__task'
   const text = Buffer.from('kein JSON\n' + lines(result('Grüße', ['Bash','Edit','Bash'])))
   const cut = text.indexOf(Buffer.from('ü')) + 1
   assert.deepEqual(await read(text.subarray(0, cut), text.subarray(cut)), {denied:['Bash','Edit'], answer:'Grüße'})
   for (const action of ['finish','ask']) {
     assert.deepEqual(await read(lines(use('1',task,{action}), answered('1'), result('Gesendet'))), {denied:[]})
     assert.deepEqual(await read(lines(use('1',task,{action}), answered('1',true), result('Antwort',[task]))), {denied:[task], answer:'Antwort'})
+  }
+  assert.deepEqual(await read(lines(use('1','mcp__pinbase__memory_task',{action:'finish'}), answered('1'), result('Gesendet'))), {denied:[]})
+  for (const other of ['task', 'mcp__x__my_task', 'mcp__x__task_list']) {
+    assert.deepEqual(await read(lines(use('1',other,{action:'finish'}), answered('1'), result('Antwort'))), {denied:[], answer:'Antwort'})
   }
   assert.deepEqual(await read(lines(use('1',task,{action:'claim'}), answered('1'), result('Antwort'))), {denied:[], answer:'Antwort'})
   assert.deepEqual(await read(lines(result('Limit erreicht',[],{is_error:true}))), {denied:[]})
