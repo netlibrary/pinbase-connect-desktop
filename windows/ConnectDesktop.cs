@@ -17,7 +17,7 @@ namespace Pinbase {
     sealed class ConnectDesktop : ApplicationContext {
         const string Product = "Pinbase Desktop";
         static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pinbase", "Connect Desktop");
-        static readonly string[] Modules = {"desktop.mjs","claude-setup.mjs","claude-access.mjs","pinbase-claude-link.mjs", "pairing.mjs", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-states.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs","hook-foreign.mjs","hook-kept.mjs","hook-compare.mjs"};
+        static readonly string[] Modules = {"desktop.mjs","claude-setup.mjs","claude-access.mjs","pinbase-claude-link.mjs", "pairing.mjs", "device.mjs", "pinbase.mjs", "task-channel.mjs", "process-tree.mjs", "agents.mjs", "agent-states.mjs", "agent-access.mjs", "access-helper.mjs", "claude-run.mjs", "connect.mjs", "activity.mjs", "command-kind.mjs", "codex-client.mjs", "admin.mjs","mcp-setup.mjs","mcp-bridge.mjs","hooks.mjs","hook-file.mjs","hook-orders.mjs","hook-rules.mjs","hook-guard.mjs","hook-runs.mjs","hook-foreign.mjs","hook-kept.mjs","hook-compare.mjs"};
         static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         static string T(string de, string en) { return German ? de : en; }
         readonly JavaScriptSerializer json = new JavaScriptSerializer();

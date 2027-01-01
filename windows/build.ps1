@@ -35,7 +35,7 @@ if($WebViewFolder) {
   $webView=@('/define:WEBVIEW')+@($programs | Where-Object { $_ -ne 'WebView2Loader.dll' } | ForEach-Object { "/r:dist\app\$_" })
 }
 "[assembly: System.Reflection.AssemblyVersion(""$version.0"")]" | Set-Content -Encoding Ascii 'dist\Version.cs'
-$files=@('connect.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agents.mjs','agent-states.mjs','agent-access.mjs','access-helper.mjs','claude-run.mjs','codex-client.mjs','desktop.mjs','claude-setup.mjs','claude-access.mjs','pinbase-claude-link.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
+$files=@('connect.mjs','activity.mjs','command-kind.mjs','device.mjs','pinbase.mjs','task-channel.mjs','process-tree.mjs','agents.mjs','agent-states.mjs','agent-access.mjs','access-helper.mjs','claude-run.mjs','codex-client.mjs','desktop.mjs','claude-setup.mjs','claude-access.mjs','pinbase-claude-link.mjs','pairing.mjs','admin.mjs','mcp-setup.mjs','mcp-bridge.mjs','hooks.mjs','hook-file.mjs','hook-orders.mjs','hook-rules.mjs','hook-guard.mjs','hook-runs.mjs','hook-foreign.mjs','hook-kept.mjs','hook-compare.mjs')
 $resources = $files | ForEach-Object { "/resource:$_,$_" }
 # The chats and their local agent: every file below chat and local-agent but the tests, named chat/... and local-agent/... The list is too long for a command line.
 $chat=@(Get-ChildItem -LiteralPath 'chat','local-agent' -Recurse -File | ForEach-Object { $_.FullName.Substring($PWD.Path.Length+1).Replace('\','/') } |

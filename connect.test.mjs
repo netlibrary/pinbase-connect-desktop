@@ -53,7 +53,7 @@ test('widerrufen, nicht erreichbar und lokaler Startfehler bleiben unterscheidba
   await receive(client, state, token, async () => Response.json({task}))
   assert.equal(state.failed, task.version)
   await receive(client, state, token, async (_,opts) => {
-    assert.deepEqual(JSON.parse(opts.body), {...state,busy:false,receiving:[task.id]})
+    assert.deepEqual(JSON.parse(opts.body), {...state,busy:false,receiving:[task.id],activity:{run:task.version}})
     return Response.json({task:null})
   })
   assert.equal(state.failed, undefined)

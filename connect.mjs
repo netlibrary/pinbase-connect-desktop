@@ -6,6 +6,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
+import { runActivity } from './activity.mjs'
 import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
 import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
 import { computerUrl, isTool, memoryUrl, serverName, serverNames, taskTools, toolNames } from './pinbase.mjs'
@@ -161,14 +162,15 @@ const LONGEST_LINE = 16 * 1024 * 1024
 /**
  * Liest die Ausgabe von Claude Code mit. Behalten werden nur die letzte Antwort und die Namen abgelehnter Werkzeuge,
  * nie Befehle, Dateiinhalte oder andere Eingaben. Hat Claude in Pinbase geantwortet oder gefragt, entfällt die Antwort.
- * login heißt, dass die Anmeldung bei Claude nicht mehr gilt.
+ * login heißt, dass die Anmeldung bei Claude nicht mehr gilt. see(event) bekommt jedes Ereignis, siehe activity.mjs.
  */
-export function readRun(stream) {
+export function readRun(stream, see) {
   let rest = '', skip = false, answer, denied = [], replied = false, login = false
   const calls = new Set()
   const read = line => {
     let event
     try { event = JSON.parse(line) } catch { return }
+    see?.(event)
     const content = Array.isArray(event?.message?.content) ? event.message.content : []
     if (event?.type === 'assistant') {
       if (event.error === 'authentication_failed') login = true
@@ -219,7 +221,7 @@ export function readRun(stream) {
  */
 export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree, app, state = claudeState,
   servers = launch === spawn ? pinbaseServers : () => [], entry = launch === spawn ? projectEntry : () => false, now = Date.now } = {}) {
-  let child, settled, run, current, halt, names, starting, mode, lookedUp = -Infinity, told = false
+  let child, settled, moved, watch, run, current, halt, names, starting, mode, lookedUp = -Infinity, told = false
   const closing = new AbortController()
   const ended = []
   // Das Ende gilt erst, wenn auch alles beendet ist, was der Lauf gestartet hat.
@@ -243,6 +245,10 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
     get busy() { return !!child || !!starting },
     get endedVersion() { return ended[0]?.version },
     get endedFailure() { return ended[0]?.failure },
+    /** Was der laufende Auftrag gerade tut und geändert hat. Ohne Zustellversion gibt es keine Meldung. */
+    get activity() { return child && current ? {run:current, now:watch.now, ...watch.changes} : undefined },
+    get endedChanges() { return ended[0]?.changes },
+    onActivity(callback) { moved = callback },
     /** Was Claude am Ende sagte, falls in Pinbase nichts ankam, und welche Werkzeuge abgelehnt wurden. Verlässt den Rechner nicht. */
     get endedReport() { return ended[0]?.report },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
@@ -298,7 +304,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
         {cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
           env: {...process.env, ...claudeEnv, ...(app ? { PINBASE_DESKTOP_TASK: '1' } : {})}}))
       child = started.child
-      const output = readRun(child.stdout)
+      watch = runActivity(cwd, () => moved?.())
+      const output = readRun(child.stdout, watch.claude)
       run = started.run
       current = input.delivery ? input.version : undefined
       halt = undefined
@@ -312,7 +319,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           // Heißt Pinbase inzwischen anders, fragt der nächste Lauf neu nach.
           if (report.denied.some(name => ownCall.test(name))) names = undefined
           if (report.login) state.refused()
-          if (input.delivery) ended.push({version:input.version, report,
+          if (input.delivery) ended.push({version:input.version, report, changes:watch.changes,
             failure:status ? 'AGENT' : report.denied.length ? deniedReason(mode, report.denied) : 'UNCONFIRMED'})
           if (status) console.error('Claude Code · check the task in Pinbase')
           settled?.()
@@ -338,6 +345,15 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
   const failure = local.failed ? local.failure : client.endedFailure
+  // Ein beendeter Lauf nennt noch einmal alle Dateien, aber kein Wort mehr.
+  const activity = failed ? {run:failed, ...(local.failed ? local.changes : client.endedChanges)} : client.activity
+  const known = activity?.files && JSON.stringify([activity.run, activity.files, activity.total])
+  if (!failed && known && known === local.known) {
+    delete activity.files
+    delete activity.total
+  }
+  // Nur ein Server, der gerade antwortet und Meldungen kennt, bekommt bei einem Wechsel einen zusätzlichen Abruf.
+  delete local.reports
   const response = await fetcher(computerUrl, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
@@ -346,15 +362,18 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
       busy: client.busy || (client.offline ?? false) || !!local.occupied,
       // Free, but another agent works in the same folder right now.
       ...(local.hold ? { hold: true } : {}),
-      receiving: client.receiving, bindings:routes?.bindings, failed, failure })
+      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity })
   })
   if (response.status === 401) return false
   if (!response.ok) throw new Error('offline')
-  const { task, keep, stop } = await response.json()
+  const { task, keep, stop, activity:reports } = await response.json()
+  if (reports === true) local.reports = true
+  if (known) local.known = known
   if (failed) client.acknowledgeEnd?.(failed)
   if (uuid(stop)) client.stop?.(stop)
   delete local.failed
   delete local.failure
+  delete local.changes
   if (!task && routes && keep !== undefined) routes.keep(keep)
   if (task) {
     const input = delivery(task, projectId)

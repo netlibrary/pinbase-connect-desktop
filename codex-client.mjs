@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises'
 import { normalize, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
+import { runActivity } from './activity.mjs'
 import { isTool, memoryUrl, serverName, toolNames } from './pinbase.mjs'
 import { born, stopTree } from './process-tree.mjs'
 
@@ -202,6 +203,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   const ended = []
   // Nur eine unverändert unbestätigte Zustellung kann der Server als fehlgeschlagen markieren.
   let settled
+  // Verfolgt den laufenden Auftrag, siehe activity.mjs. moved hört, wenn er etwas anderes tut.
+  let watch, moved
   // Zustellversion, die gerade startet, und der angeforderte Stopp. Danach nimmt dieser Prozess nichts mehr an.
   let starting, halt
   // Solange turn/start läuft: Anfragen des neuen Turns. Codex schickt sie oft zusammen mit der Antwort, also bevor seine Rechte feststehen.
@@ -218,7 +221,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     if (denied || status !== 'completed') inventory.clear()
     permissions.delete(id)
     const version = turns.get(id)?.version
-    if (version) ended.push({version, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
+    if (version) ended.push({version, changes:watch?.changes, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
     if (!turns.delete(id)) return false
     settled?.()
     return true
@@ -283,6 +286,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   createInterface({ input: child.stdout }).on('line', line => {
     let msg
     try { msg = JSON.parse(line) } catch { return }
+    watch?.codex(msg.method, msg.params)
     if (msg.method === 'turn/completed') {
       if (!finish(msg.params.turn.id,msg.params.turn.status) && busy) completed.set(msg.params.turn.id,msg.params.turn.status)
       console.log('Codex · ' + msg.params.turn.status)
@@ -346,6 +350,13 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     },
     get endedVersion() { return ended[0]?.version },
     get endedFailure() { return ended[0]?.failure },
+    get endedChanges() { return ended[0]?.changes },
+    /** Was der laufende Auftrag gerade tut und geändert hat. Ohne Zustellversion gibt es keine Meldung. */
+    get activity() {
+      const version = starting ?? [...turns.values()][0]?.version
+      return version && watch ? {run:version, now:watch.now, ...watch.changes} : undefined
+    },
+    onActivity(callback) { moved = callback },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
     memoryReady: () => inventory.ready(),
@@ -383,6 +394,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
       if (input.reply && !threadId) throw new Error('unknown')
       busy = true
       starting = input.delivery ? input.version : undefined
+      watch = starting && runActivity(cwd, () => moved?.())
       try {
         const { thread } = input.reply
           ? await call('thread/resume', { threadId, excludeTurns: true, cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write' })

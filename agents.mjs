@@ -28,14 +28,18 @@ function reason(error, agent) {
  *
  * verify(folder) throws if the folder is not the confirmed one. blocked(slot) says why an agent may not work right now:
  * undefined for nothing, null for wait. usable(slot) is the same question for an idle process without asking anyone.
+ * While an agent works, every report carries what it is doing. If that changes, one more report follows, see follow().
  * holds() tells whether Pinbase knows a slot that takes nothing because its folder is in use.
  */
 export function agentSlots({ anchor, machine, launch, verify, blocked, usable, permits, holds, stopping, onProblem, fetcher, live }) {
   const slots = new Map()
   let closed = false, count = 0, turns = 0
+  // The last access of this computer, the timer and the time of the last report that only told a change
+  let access, timer, extra = -Infinity
   const owns = s => !closed && slots.get(s.slot.grant) === s && permits(s.slot)
   const working = s => !!s.client?.busy && !s.client.offline
   const unreported = s => !!(s.interrupted || s.local?.failed || s.client?.endedVersion)
+  const moved = s => !s.running && owns(s) && working(s) && !!s.local?.reports && !!s.client.activity && s.client.activity.now !== s.word
   const peersOf = s => [...slots.values()].filter(q => q !== s && sameFolder(q.slot.folder, s.slot.folder))
   const wake = s => live.wake?.(s.slot.grant)
 
@@ -48,7 +52,8 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
   function retire(s) {
     const {client, local} = s
     const version = local.failed ?? client.endedVersion
-    if (version) s.interrupted = {version, failure:local.failed ? local.failure : client.endedFailure}
+    if (version) s.interrupted = {version, failure:local.failed ? local.failure : client.endedFailure,
+      changes:local.failed ? local.changes : client.endedChanges}
     drop(s)
   }
   /** Without a grant or an approval even running work ends at once. */
@@ -84,6 +89,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
         return null
       }
       client.onSettled?.(() => { for (const q of [s, ...peersOf(s)]) wake(q) })
+      client.onActivity?.(follow)
       s.client = client
     }
     const {client} = s
@@ -112,6 +118,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     if (s.interrupted) {
       local.failed = s.interrupted.version
       local.failure = s.interrupted.failure
+      local.changes = s.interrupted.changes
       s.interrupted = undefined
     }
     // A server that does not know hold would hand out a task. It only sees an agent at work.
@@ -120,6 +127,8 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     s.held = waits
     const first = s.asking = idle && !waits && !stopping()
     const asked = () => { s.asking = false; s.release() }
+    s.word = client.activity?.now
+    s.told = performance.now()
     try {
       return await receive(client, local, token, fetcher, () => {
         s.turn = ++turns
@@ -143,6 +152,48 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     } catch (error) { if (ready) problem = reason(error, s.slot.agent) }
     s.problem = owns(s) && problem || undefined
     if (s.problem) onProblem?.(s.problem)
+  }
+
+  /** One more report in between. If it fails nothing happens, the next one carries the same. */
+  async function tell(s) {
+    // The run can be over by now. Its end goes out on its own.
+    if (!working(s)) return
+    const accepted = await ask(s, access, true).catch(() => true)
+    if (accepted || !owns(s)) return
+    s.problem = 'access'
+    onProblem?.(s.problem)
+  }
+  /**
+   * Tells Pinbase that an agent is doing something else now: for each agent two seconds after its last report at the earliest,
+   * for the whole computer once a second. Whatever changes until then is not told. Who was heard longest ago comes first.
+   */
+  function follow() {
+    clearTimeout(timer)
+    for (;;) {
+      const next = [...slots.values()].filter(moved).sort((a, b) => a.told - b.told)[0]
+      if (!next) return
+      const wait = Math.max(next.told + 2000, extra + 1000) - performance.now()
+      if (wait > 0) {
+        timer = setTimeout(follow, Math.ceil(wait))
+        return
+      }
+      extra = performance.now()
+      begin(next, tell)
+    }
+  }
+  /** Runs work for a slot. Nothing else reports for it until that is over. */
+  function begin(s, work) {
+    const {promise, resolve} = Promise.withResolvers()
+    s.asked = promise
+    s.release = resolve
+    // Every slot of a round is in line before the first one goes on.
+    return s.running = Promise.resolve().then(() => work(s)).finally(() => {
+      s.running = undefined
+      s.release()
+      if (s.again) wake(s)
+      s.again = false
+      follow()
+    })
   }
 
   function enforce() {
@@ -184,26 +235,19 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     },
     /** Checks the slots with these grants. One check per slot at a time, a slow one is not started twice. */
     visit(grants, token, woken = false) {
+      access = token
       return Promise.all(grants.map(grant => {
         const s = slots.get(grant)
         if (s.running) {
           s.again ||= woken
           return s.running
         }
-        const {promise, resolve} = Promise.withResolvers()
-        s.asked = promise
-        s.release = resolve
-        // Every slot of a round is in line before the first one goes on.
-        return s.running = Promise.resolve().then(() => check(s, token)).finally(() => {
-          s.running = undefined
-          s.release()
-          if (s.again) wake(s)
-          s.again = false
-        })
+        return begin(s, s => check(s, token))
       }))
     },
     close() {
       closed = true
+      clearTimeout(timer)
       for (const s of slots.values()) s.client?.close()
     }
   }
