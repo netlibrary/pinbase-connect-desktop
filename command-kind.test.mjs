@@ -26,6 +26,21 @@ test('alles andere ist Arbeit im Terminal, auch wenn darin von Tests die Rede is
     'python -c "npm test"', 'rm -rf tests', 'mkdir test', 'bash -c "bash -c \'bash -c \\"bash -c x\\"\'"', 'echo x > a.test.mjs', 'docker run x', 'make latest', 'gradlew assemble'])
 })
 
+test('ein Name mit vielen Trennzeichen hält die App nicht auf', () => {
+  const name = 'bash ./test' + '_a'.repeat(30), start = performance.now()
+  commandKind(name)
+  // Erst der kurze Name, damit ein Rückfall hier scheitert und nicht für immer rechnet.
+  assert.ok(performance.now() - start < 500)
+  const parts = ['_a', '-a', '.a', '_', '-', '.', '_-', '.-', 'test-', 'test_', 'test.', '.test', 'tests:', ':test', 'aTest', '-test', 'e2e-']
+  for (const before of ['', 'test', 'tests_', 'e2e-', 'run-all-test', 'test-results/x/test-'])
+    for (const part of parts)
+      for (const count of [30, 100, 4000])
+        for (const program of ['node', 'bash', 'make', 'npm run', 'python', '']) commandKind(program + ' ' + before + part.repeat(count))
+  assert.ok(performance.now() - start < 5000)
+  all('TESTING', ['bash ./test_a_b-c.d.sh', 'node test-results.js', 'bash test.sh', './run_all_tests.ps1', 'python e2e_' + 'a_'.repeat(100) + '.py'])
+  all('TERMINAL', ['node test-results/x/test-failed-1-agent-activity-two-runs-at-the-same-time-stop-only-one-of-them-1440-dark-en.png', 'bash testing.sh', 'bash test_' + 'a'.repeat(300) + '.sh'])
+})
+
 test('auch ein sehr langer oder kaputter Befehl ist sofort eingeordnet', () => {
   const start = performance.now()
   for (const command of ['<<a '.repeat(50_000), '"'.repeat(200_001), '\\"'.repeat(100_000), '>'.repeat(100_000), 'bash -c '.repeat(30_000), 'x=1 '.repeat(50_000), '<<a\n'.repeat(50_000)]) commandKind(command)

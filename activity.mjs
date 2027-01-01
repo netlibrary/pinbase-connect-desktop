@@ -26,8 +26,12 @@ function wayTo(folder, path) {
   const way = relative(folder, path)
   return !way || way === '..' || way.startsWith('..' + sep) || isAbsolute(way) ? null : way
 }
-/** Below a whole drive or the folder of all users, a way would name the user. */
-const namesUsers = folder => /^(?:[a-z]:)?[\\/]*(?:(?:users|home|documents and settings)[\\/]*)?$/i.test(folder) || wayTo(folder, homedir()) !== null
+/** In a whole drive, the folder of all users or the home folder itself, a way could name the user. */
+const namesUsers = folder => /^(?:[a-z]:)?[\\/]*(?:(?:users|home|documents and settings)[\\/]*)?$/i.test(folder) ||
+  !relative(folder, homedir()) || wayTo(folder, homedir()) !== null
+/** Claude Code names the folders of its own notes after the whole path of a project, like C--Users-name-project. */
+const homeInName = homedir().replace(/[^a-z\d]/gi, '-').toLowerCase() + '-'
+const namesHome = way => way.toLowerCase().split('/').some(part => (part + '-').startsWith(homeInName))
 /** Claude Code also takes ~ for the home folder and on Windows /c/ for a drive. */
 const written = path => {
   const full = path.replace(/^~(?=$|[\\/])/, () => homedir())
@@ -61,7 +65,7 @@ export function runActivity(folder, moved = () => {}) {
   function changed(path, change) {
     if (!root || typeof path !== 'string' || !path) return
     const way = wayTo(root, placeOf(resolve(folder, written(path))))?.replaceAll(sep, '/')
-    if (!way || !sendable(way)) return
+    if (!way || !sendable(way) || namesHome(way)) return
     const key = windows ? way.toLowerCase() : way, before = files.get(key), all = together(before?.change, change)
     touched = true
     if (all) files.set(key, { path: before?.path ?? way, change: all })

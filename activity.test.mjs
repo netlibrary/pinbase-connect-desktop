@@ -139,12 +139,21 @@ test('kein Pfad führt aus dem Projektordner, und nichts Unsichtbares steht dari
     ...(process.platform === 'win32' ? [{ path: 'M.txt', change: 'ADDED' }] : [])])
 })
 
-test('ein ganzes Laufwerk und der Ordner der Benutzer bekommen keine Liste', () => {
-  for (const folder of [parse(homedir()).root, dirname(homedir()), ...(process.platform === 'win32' ? ['C:\\Users\\', 'd:/users'] : ['/home'])]) {
+test('ein ganzes Laufwerk, der Ordner der Benutzer und der eigene bekommen keine Liste', () => {
+  for (const folder of [parse(homedir()).root, dirname(homedir()), homedir(), homedir() + '/', ...(process.platform === 'win32' ? ['C:\\Users\\', 'd:/users'] : ['/home'])]) {
     const { run, write } = claude(folder)
     write(join(homedir(), 'projekt', 'a.txt'), true)
     assert.deepEqual([run.changes, run.now], [undefined, 'THINKING'], folder)
   }
+})
+
+test('nach dem Benutzerordner benannte Ordner von Claude Code fehlen in der Liste', t => {
+  const { run, write } = claude(project(t)), home = homedir().replace(/[^a-z\d]/gi, '-')
+  for (const name of [home, home + '-projekt', home.toUpperCase() + '-projekt']) write(`projects/${name}/memory/notiz.md`, true)
+  assert.equal(run.changes, undefined)
+  write(`src/x${home}-projekt.md`, true)
+  write(`src/${home}er.md`, true)
+  assert.equal(run.changes.total, 2)
 })
 
 test('höchstens 200 Einträge und 300 Zeichen, gezählt wird alles', t => {

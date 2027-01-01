@@ -25,11 +25,18 @@ const testGoals = /^(?:[\w.-]*:)*(?:tests?(?![a-z])\S*|\w+Tests?|[\w-]+[-_]tests
 const builders = new Set(['mvn', 'mvnw', 'gradle', 'gradlew', 'make', 'just', 'task', 'rake', 'turbo', 'nx'])
 /** Names of scripts in package.json, like "test", "test:unit" or "e2e" */
 const testScript = /(?:^|[:_-])(?:tests?|e2e|vitest|jest|playwright|cypress)(?:$|[:_-])/i
-const testFile = /^(?:run[-_.]?)?(?:all[-_.]?)?(?:tests?|e2e)(?:[-_.][\w-]+)*\.(?:sh|ps1|cmd|bat|py|[cm]?[jt]s)$|[._-](?:test|spec)\.\w+$/i
+// One class for everything after the separator: a name with many of them must never take long, because the whole app waits.
+const testFile = /^(?:run[-_.]?)?(?:all[-_.]?)?(?:tests?|e2e)(?:[-_.][\w.-]*)?\.(?:sh|ps1|cmd|bat|py|[cm]?[jt]s)$|[._-](?:test|spec)\.\w+$/i
+/** No name of a file is longer on any system. */
+const LONGEST_NAME = 255
 const withValue = new Set(['--prefix', '-c', '--filter', '-w', '--workspace', '--dir', '--cwd', '--project', '-p'])
 
 const fileName = word => word.split(/[\\/]/).at(-1)
 const programOf = word => fileName(word).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|[cm]?js)$/, '')
+const isTestFile = word => {
+  const name = fileName(word)
+  return name.length <= LONGEST_NAME && testFile.test(name)
+}
 const isOption = word => word.startsWith('-') || /^\/[a-z]$/i.test(word)
 /** The words that are neither an option nor its value */
 const plain = words => words.filter((word, i) => !isOption(word) && !word.startsWith('+') && !withValue.has(words[i - 1]?.toLowerCase()))
@@ -106,7 +113,7 @@ function inner(words) {
 
 function isTest([first = '', ...rest]) {
   const program = programOf(first), args = plain(rest)
-  if (testPrograms.has(program) || testFile.test(fileName(first))) return true
+  if (testPrograms.has(program) || isTestFile(first)) return true
   if (Object.hasOwn(testWords, program)) return testWords[program].includes(args[0])
   if (builders.has(program)) return args.some(arg => testGoals.test(arg))
   if (['npm', 'pnpm', 'yarn', 'bun'].includes(program)) {
@@ -120,7 +127,7 @@ function isTest([first = '', ...rest]) {
     if (at >= 0) return ['pytest', 'unittest', 'nose2', 'tox', 'nox'].includes(rest[at + 1])
     return fileName(args[0] ?? '') === 'manage.py' ? args[1] === 'test' : !!args[0] && isTest([args[0]])
   }
-  return shells.has(program) && !!args[0] && testFile.test(fileName(args[0]))
+  return shells.has(program) && !!args[0] && isTestFile(args[0])
 }
 
 function isReading(words) {
