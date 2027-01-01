@@ -13,7 +13,7 @@ import { runBook } from './process-tree.mjs'
 
 import { chatBook, claudeChats, taskChannel } from './task-channel.mjs'
 
-export const desktopVersion = '1.12.0'
+export const desktopVersion = '1.12.1'
 // So heißt die Variable in den Anleitungen von Pinbase, in der neuen zuerst.
 const variableNames = ['PINBASE_AGENTS_KEY_CODEX', 'PINBASE_MEMORY_KEY_CODEX']
 /** Der Name, unter dem ein Zugang steht. Eine leere Variable zählt nicht, eine andere hat Vorrang vor dem Zugang von Pinbase Desktop. */
