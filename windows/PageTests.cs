@@ -424,7 +424,8 @@ setTimeout(()=>{r.done=1},1500)
 })</script>";
             static void Hostile() {
                 var start=new ProcessStartInfo(node,"--input-type=module -e \"const{hostilePage}=await import(process.argv[1]),p=await hostilePage();console.log(JSON.stringify(p.html));"+
-                    "process.stdin.on('data',d=>{let wrong='';try{p.judge(JSON.parse(d))}catch(e){wrong=e.message}console.log(JSON.stringify(wrong||p.packets));process.exit()})\" "+new Uri(Path.GetFullPath(@"chat\test\hostile.mjs")).AbsoluteUri)
+                    // In a UTF-8 console .NET sends a byte order mark first, trim() takes it away.
+                    "let line='';process.stdin.on('data',d=>{line+=d;if(!line.endsWith(String.fromCharCode(10))) return;let wrong='';try{p.judge(JSON.parse(line.trim()))}catch(e){wrong=e.message}console.log(JSON.stringify(wrong||p.packets));process.exit()})\" "+new Uri(Path.GetFullPath(@"chat\test\hostile.mjs")).AbsoluteUri)
                     {UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,StandardOutputEncoding=Encoding.UTF8};
                 using(var job=new Job()) using(var judge=Process.Start(start)) using(var counter=new Counter()) using(Real("hostile")) {
                     job.Add(judge.Handle);
