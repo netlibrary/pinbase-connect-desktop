@@ -62,7 +62,9 @@ svg { flex: none; }
 .warning { display: flex; align-items: center; gap: 7px; color: var(--warning); font-weight: 580; }
 .link { color: var(--primary); font-weight: 560; margin-left: 8px; }
 .link:hover { text-decoration: underline; }
-.mark { fill: #2f74f4; }
+.mark .low { stop-color: light-dark(#0b5af5, #538df8); }
+.mark .middle { stop-color: light-dark(#3a8bf5, #4aa5ff); }
+.mark .high { stop-color: light-dark(#7b61f2, #a08bff); }
 .spin { animation: turn 1.1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
 

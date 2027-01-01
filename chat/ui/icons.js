@@ -46,11 +46,18 @@ export const sidebarIcon = () => svg(19, { fill: 'none', stroke: 'currentColor',
 export const stopIcon = () => h('svg', { width: 14, height: 14, viewBox: '0 0 14 14', 'aria-hidden': 'true' },
   h('rect', { x: 1, y: 1, width: 12, height: 12, rx: 2.5, fill: 'currentColor' }))
 
-export const pinbaseMark = (width, height) =>
-  h('svg', { class: 'mark', width, height, viewBox: '22 -8 460 528', 'aria-hidden': 'true' }, [
-    h('path', { d: 'M126 20H262A192 192 0 0 1 262 404H240A28 28 0 0 1 240 348H262A136 136 0 0 0 262 76H119C99 76 89 87 80 98C68 113 50 108 50 91C50 50 82 20 126 20Z' }),
-    h('path', { d: 'M126 184H222C244 184 259 191 271 203C277 209 277 215 271 221C259 233 244 240 222 240H126C115 240 106 246 106 255V421C106 430 115 436 126 436H158A28 28 0 0 1 158 492H126C82 492 50 462 50 421V255C50 214 82 184 126 184Z' })
+// Shape and gradient of the brand's mark (aktuell/marke-verlauf.svg), its colours per theme are in style.css
+export const pinbaseMark = (width, height) => {
+  const id = `mark-${width}`
+  return h('svg', { class: 'mark', width, height, viewBox: '22 -8 460 528', 'aria-hidden': 'true' }, [
+    h('defs', h('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1: 50, y1: 492, x2: 454, y2: 20 },
+      ['low', 'middle', 'high'].map((name, i) => h('stop', { class: name, offset: [0, 0.52, 1][i] })))),
+    h('g', { fill: `url(#${id})` }, [
+      h('path', { d: 'M78 20H262A192 192 0 0 1 262 404H240A28 28 0 0 1 240 348H262A136 136 0 0 0 262 76H78A28 28 0 0 1 78 20Z' }),
+      h('path', { d: 'M126 184H247.5A28 28 0 0 1 247.5 240H126C115 240 106 246 106 255V421C106 430 115 436 126 436H158A28 28 0 0 1 158 492H126C82 492 50 462 50 421V255C50 214 82 184 126 184Z' })
+    ])
   ])
+}
 
 const round = { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
 const logos = {
