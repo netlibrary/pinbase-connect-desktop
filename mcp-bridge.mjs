@@ -4,6 +4,7 @@ import { join, resolve, dirname, relative, isAbsolute } from 'node:path'
 import { readFile, realpath, mkdir, rename, writeFile, unlink } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 export const profiles = () => join(process.env.LOCALAPPDATA || homedir(), 'Pinbase', 'Connect Desktop', 'mcp')
@@ -42,13 +43,24 @@ export async function protect(value, open = false) {
   if (!result) throw Error('storage')
   return open ? Buffer.from(result, 'base64').toString('utf8') : result
 }
-/** `check` runs right before the new file takes the place of the old one. If it throws, the old one stays. */
+/**
+ * `check` runs right before the new file takes the place of the old one. If it throws, the old one stays.
+ * Windows refuses while any program has the old one open, even for reading. That is mostly over in a moment.
+ */
 export async function atomic(file, body, check) {
   const temp = file + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(temp, body, { mode: 0o600, flag: 'wx', flush: true })
-    await check?.()
-    await rename(temp, file)
+    for (let pause = 10; ; pause *= 2) {
+      await check?.()
+      try {
+        await rename(temp, file)
+        break
+      } catch (e) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || pause > 320) throw e
+      }
+      await wait(pause)
+    }
   } finally {
     await unlink(temp).catch(() => {})
   }

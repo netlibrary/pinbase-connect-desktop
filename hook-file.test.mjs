@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { commit, edit, locate, readTarget, reasonOf } from './hook-file.mjs'
@@ -181,5 +181,24 @@ test('The new text is on the disk before the last look, and a change until then 
   writeFileSync(p.files.claude, '{"other":1}')
   await assert.rejects(commit(target, '{"new":1}'), e => e.message === 'changed' && !e.written)
   assert.equal(readFileSync(p.files.claude, 'utf8'), '{"other":1}')
+  assert.deepEqual(readdirSync(join(p.home, 'c')), ['settings.json'])
+})
+
+test('A file that somebody reads for a moment is replaced all the same, and the last look comes before every try', { skip: process.platform !== 'win32' }, async t => {
+  const p = profile(t), file = p.files.claude
+  writeFileSync(file, 'old')
+  const read = openSync(file)
+  let looks = 0
+  await atomic(file, 'new', () => { if (++looks === 2) closeSync(read) })
+  assert.deepEqual([readFileSync(file, 'utf8'), looks], ['new', 2])
+  // What changed in the meantime stays.
+  const again = openSync(file)
+  let first = true
+  await assert.rejects(atomic(file, 'newer', () => {
+    if (!first) throw Error('changed')
+    first = false
+  }), /changed/)
+  closeSync(again)
+  assert.equal(readFileSync(file, 'utf8'), 'new')
   assert.deepEqual(readdirSync(join(p.home, 'c')), ['settings.json'])
 })
