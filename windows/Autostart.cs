@@ -48,6 +48,7 @@ namespace Pinbase {
             Drop(RunKey,Entry);
             Drop(OwnKey,AskedValue);
             Drop(OwnKey,NotificationPreferences.ValueName);
+            user.DeleteSubKeyTree(WindowsNotifications.SenderKey,false);
         }
     }
 

@@ -144,7 +144,7 @@ The ready-made notice hook runs `node` with a one-line script that writes two wo
 
 ### Windows notifications
 
-The Start menu shortcut, the running process and the toast notifier share the app ID `Pinbase.Desktop`. The shortcut supplies the Pinbase Desktop name and icon. The x64 build uses the Windows Runtime metadata from `System32\WinMetadata`. On an installed test system, verify that the sender and icon match the shortcut after both a fresh installation and an upgrade. Test activation while the app is running.
+The Start menu shortcut, the running process and the toast notifier share the app ID `Pinbase.Desktop`. The shortcut supplies the Pinbase Desktop name and icon. Each start also writes both to `HKCU\Software\Classes\AppUserModelId\Pinbase.Desktop`, for an app that runs without the shortcut; uninstalling removes the key. Before the first message of a sender, Windows answers the question for its setting with `0x80070490`, which does not count as turned off. The x64 build uses the Windows Runtime metadata from `System32\WinMetadata`. On an installed test system, verify that the sender and icon match the shortcut after both a fresh installation and an upgrade. Test activation while the app is running.
 
 The local `Notifications` value under `HKCU\Software\Pinbase\Agent Connector` stores the mode and pause deadline in UTC milliseconds. A missing value means important only. Muting and pausing suppress background prompts as well as toasts. Pending requests remain accessible from the menu until they expire. No message is queued for replay. Uninstall removes the value and upgrades preserve it.
 

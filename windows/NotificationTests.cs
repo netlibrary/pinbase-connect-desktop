@@ -35,7 +35,10 @@ namespace Pinbase {
         const string Own=@"Software\Pinbase\Agent Connector";
         static object Field(object target,string key) {return target.GetType().GetField(key,Any).GetValue(target);}
         static object Get(object target,string key) {return target.GetType().GetProperty(key,Any).GetValue(target,null);}
-        static object Call(object target,string key,params object[] args) {return target.GetType().GetMethod(key,Any).Invoke(target,args);}
+        static object Call(object target,string key,params object[] args) {
+            var type=target as Type;
+            return (type ?? target.GetType()).GetMethod(key,Any).Invoke(type==null ? target : null,args);
+        }
         static void Expect(bool ok,string message) {if(!ok)throw new Exception("Notifications: "+message);}
         static Window Menu(object app) {return (Window)Field(Field(app,"menu"),"window");}
         static void Press(Button button) {button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
@@ -90,6 +93,35 @@ namespace Pinbase {
             Expect(clicks==1,"a hidden notification cannot open a dialog");
         }
 
+        // Without the shortcut of the installer, Windows takes name and icon from the registry.
+        static void CheckSender(Assembly assembly,Type native,string appId) {
+            string key=@"Software\Classes\AppUserModelId\"+appId;
+            string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Pinbase-Sender-"+Guid.NewGuid().ToString("N"));
+            try {
+                using(var registry=new TestRegistry()) using(var icon=new System.Drawing.Icon(@"windows\pinbase.ico",32,32)) {
+                    var user=registry.Root;
+                    for(int i=0;i<2;i++) Call(native,"Register",user,icon,folder);
+                    using(var place=user.OpenSubKey(key)) {
+                        Expect(place!=null && (string)place.GetValue("DisplayName")=="Pinbase Desktop","name of the sender without a shortcut");
+                        string picture=(string)place.GetValue("IconUri");
+                        Expect(System.IO.Path.IsPathRooted(picture) && System.IO.Path.GetDirectoryName(picture)==folder,"its icon is next to the other files of the app");
+                        using(var image=System.Drawing.Image.FromFile(picture)) Expect(image.Width>=32 && image.RawFormat.Equals(System.Drawing.Imaging.ImageFormat.Png),"icon as PNG");
+                    }
+                    using(var other=user.CreateSubKey(@"Software\Classes\AppUserModelId\Other")) other.SetValue("DisplayName","Other");
+                    Call(AutostartTests.Create(assembly,user),"Clear");
+                    using(var place=user.OpenSubKey(key)) using(var other=user.OpenSubKey(@"Software\Classes\AppUserModelId\Other"))
+                        Expect(place==null && other!=null,"uninstalling removes only the own sender");
+                }
+            } finally {if(System.IO.Directory.Exists(folder))System.IO.Directory.Delete(folder,true);}
+            // Windows has no setting for a sender that never showed a message. The first one must still go out.
+            Func<Func<NotificationSetting>,bool> off=setting=>(bool)Call(native,"Off",setting);
+            Expect(!off(()=>{throw System.Runtime.InteropServices.Marshal.GetExceptionForHR(unchecked((int)0x80070490));}),"the first message of a new installation");
+            Expect(!off(()=>NotificationSetting.Enabled) && off(()=>NotificationSetting.DisabledForUser) && off(()=>NotificationSetting.DisabledForApplication),"the choice in Windows counts");
+            bool failed=false;
+            try {off(()=>{throw new InvalidOperationException();});} catch(TargetInvocationException) {failed=true;}
+            Expect(failed,"other errors are no permission");
+        }
+
         internal static void Check(Assembly assembly,Func<object,IDisposable> create) {
             var native=assembly.GetType("Pinbase.WindowsNotifications",true);
             string sample="A & B <test> „ä“";
@@ -106,6 +138,7 @@ namespace Pinbase {
             var shortcut=installer.SelectSingleNode("//w:Shortcut[@Directory='ProgramMenuFolder' and @Name='Pinbase Desktop' and @Icon='Connector.ico']",ns);
             var identity=shortcut==null ? null : shortcut.SelectSingleNode("w:ShortcutProperty[@Key='System.AppUserModel.ID']/@Value",ns);
             Expect(identity!=null && identity.Value==appId,"shortcut name, icon and sender identity");
+            CheckSender(assembly,native,appId);
             var json=new JavaScriptSerializer();
             using(var registry=new TestRegistry()) {
                 var user=registry.Root;

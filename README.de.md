@@ -71,6 +71,8 @@ Desktop trägt den MCP-Server `pinbase-memory` und drei Hooks in dein Claude-Pro
 
 Ist Pinbase schon eingerichtet, prüfe in Claude Code mit `/mcp` und `/hooks` die vorhandenen Einträge. Desktop überschreibt sie nicht. Über **Pinbase-Zugang verwalten** → **Zugang und Hooks entfernen** widerrufst du den von Desktop angelegten Zugang. Andere und nachträglich bearbeitete Einträge bleiben erhalten.
 
+Dafür liegen eigene Programmdateien von Desktop in deinem Benutzerprofil. Startet eine neuere Version, bringt sie diese Dateien auf ihren Stand. Wurde eine davon von Hand geändert, lässt Desktop alle unverändert und sagt es dir einmal je Version.
+
 ## Agentenchat, Terminal und Server
 
 **Claude Code im Terminal:** Richte Pinbase in Claude Code für alle Projekte ein. Ein Eintrag nur für ein Projekt gilt bei Aufträgen nicht. Meldet das Terminal so einen Eintrag, führe `claude mcp add --transport http --scope user pinbase https://api.pinbase.app/mcp` aus, öffne `claude` und melde dich dort unter `/mcp` an. Mit dem Connector aus claude.ai ist das nicht nötig.
