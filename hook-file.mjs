@@ -180,7 +180,7 @@ export async function readTarget(tool, env, home) {
   try {
     const target = await readJsonTarget(file)
     if (target.bom && tool === 'codex') throw Error('damaged')
-    return { ...target, tool, hooks: hooksOf(target.text, tool).hooks }
+    return { ...target, tool, ...hooksOf(target.text, tool) }
   } catch (e) {
     throw Object.assign(e, { file })
   }

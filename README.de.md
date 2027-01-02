@@ -73,6 +73,8 @@ In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner w
 
 Desktop trägt den MCP-Server `pinbase-agents` und fünf Hooks in dein Claude-Profil ein. Drei davon melden unter anderem den Rechner, den freigegebenen Ordner und den Zeitpunkt des letzten Kontakts. Die beiden anderen warten neben einem offenen Chat und wecken ihn, wenn er in der Abstimmung gefragt ist. Eine ältere Einrichtung bekommt sie mit dem Update einmal dazu. Die Hooks übertragen keine Eingaben oder Chatverläufe. Die Freigabe im Browser regelt den Projektzugriff. Deine Ordnerrechte bleiben gleich.
 
+Mit dem Häkchen **In der Abstimmung ohne Nachfrage antworten** ergänzt Desktop in `permissions.allow` genau zwei Regeln, `mcp__pinbase-agents__messages_read` und `mcp__pinbase-agents__message_send`. Es ist bei der Einrichtung gesetzt. Unter **Pinbase-Zugang verwalten** änderst du es jederzeit. Ein Update setzt es nie von selbst. Beim Entfernen gehen nur die Regeln mit, die Desktop ergänzt hat.
+
 Ist Pinbase schon eingerichtet, prüfe in Claude Code mit `/mcp` und `/hooks` die vorhandenen Einträge. Desktop überschreibt sie nicht. Über **Pinbase-Zugang verwalten** → **Zugang und Hooks entfernen** widerrufst du den von Desktop angelegten Zugang. Andere und nachträglich bearbeitete Einträge bleiben erhalten.
 
 Dafür liegen eigene Programmdateien von Desktop in deinem Benutzerprofil. Startet eine neuere Version, bringt sie diese Dateien auf ihren Stand. Wurde eine davon von Hand geändert, lässt Desktop alle unverändert und sagt es dir einmal je Version.
@@ -119,7 +121,7 @@ Wird ein Agent in der Abstimmung eines Projekts gefragt, antwortet der Chat, in 
 
 - **Codex, Chat offen:** Codex holt die Zeile nach einigen Sekunden ab oder sobald die laufende Antwort fertig ist. Hast du die letzte Antwort abgebrochen, erst nach deiner nächsten Nachricht.
 - **Codex, Chat geschlossen:** Pinbase Desktop setzt ihn mit seinen eigenen Rechten fort. Rückfragen nach weiteren Rechten lehnt es ab.
-- **Claude Code, Chat offen:** Ein Hook weckt ihn sofort, auch wenn im selben Ordner mehrere Chats offen sind. Claude Code fragt dich dort, ob es `messages_read` und `message_send` benutzen darf, solange du beides nicht dauerhaft erlaubt hast. Pinbase ändert diese Erlaubnis nicht.
+- **Claude Code, Chat offen:** Ein Hook weckt ihn sofort, auch wenn im selben Ordner mehrere Chats offen sind. Claude Code fragt dich dort, ob es `messages_read` und `message_send` benutzen darf, solange du beides nicht dauerhaft erlaubt hast, etwa mit dem Häkchen in Pinbase Desktop.
 - **Claude Code, Chat geschlossen:** Pinbase Desktop setzt ihn fort. Er kann dabei nur lesen und in der Abstimmung antworten.
 
 Lässt sich der Chat nicht erreichen, antwortet der letzte Chat, den Pinbase selbst führt, sonst ein neuer. Für beide gelten die Rechte, die du für den Ordner gewählt hast.

@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { closeSync, linkSync, openSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { claudeSetup, install, inspect, refresh, remove } from './claude-setup.mjs'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { claudeSetup, install, inspect, refresh, remove, setMessages } from './claude-setup.mjs'
 import { entriesOf } from './hook-foreign.mjs'
 import { describe } from './hooks.mjs'
 import { formerName, memoryUrl, serverName } from './pinbase.mjs'
@@ -107,6 +107,117 @@ test('one setup, no duplicates, preserves permissions, other hooks, MCP entries,
   assert.deepEqual((await json(hooks)).hooks.SessionStart, settings.hooks.SessionStart)
   assert.equal(calls.filter(c => c === 'revoke').length, 1)
   assert.equal((await inspect(options)).installed, false)
+})
+
+const rules = ['messages_read', 'message_send'].map(tool => `mcp__${serverName}__${tool}`)
+
+test('a setup with the choice allows exactly reading and writing messages, and takes only its own rules along', async t => {
+  const { options, hooks, calls, deps } = await start(t)
+  const own = { ...settings, permissions: { allow: ['Bash(git status)', rules[0]], deny: ['Read(work)'] } }
+  const before = '\uFEFF' + JSON.stringify(own, null, 2).replaceAll('\n', '\r\n')
+  await writeFile(hooks, before)
+  const chosen = { ...options, messages: true }
+  const plan = await inspect(options)
+  assert.equal(plan.messages, false)
+  await install(chosen, plan.revision, () => {}, new AbortController().signal, deps)
+  assert.deepEqual((await json(hooks)).permissions, { allow: ['Bash(git status)', ...rules], deny: ['Read(work)'] })
+  assert.match(await read(hooks), /"mcp__pinbase-agents__messages_read",\r\n {6}"mcp__pinbase-agents__message_send"\r\n {4}\]/)
+  const active = await inspect(options)
+  assert.ok(active.complete && active.messages)
+  assert.deepEqual(active.info.rules, [rules[1]])
+  assert.equal(await remove(options, active.revision, deps), 'removed')
+  assert.deepEqual((await json(hooks)).permissions, own.permissions)
+  assert.equal(calls.filter(c => c === 'login').length, 1)
+})
+
+test('the choice can be changed later, without a new sign-in and without touching other rules', async t => {
+  const { options, hooks, calls, enable, disable } = await start(t)
+  await enable()
+  const signs = calls.length
+  const turn = async on => setMessages(options, (await inspect(options)).seen, on)
+  const plain = await read(hooks)
+  await turn(true)
+  assert.deepEqual((await json(hooks)).permissions, { ...settings.permissions, allow: rules })
+  assert.ok((await inspect(options)).messages)
+  const full = await read(hooks)
+  await turn(true)
+  assert.equal(await read(hooks), full)
+  await turn(false)
+  assert.deepEqual((await json(hooks)).permissions, { ...settings.permissions, allow: [] })
+  const off = await inspect(options)
+  assert.equal(off.messages, false)
+  assert.equal('rules' in off.info, false)
+  assert.ok(off.complete)
+  // What the user allowed is taken away only if he turns it off here, never with the setup.
+  const data = JSON.parse(plain.replace(/^\uFEFF/, ''))
+  await save(hooks, { ...data, permissions: { allow: [rules[0], 'Edit', rules[1], rules[0]] } })
+  await turn(true)
+  assert.equal('rules' in (await inspect(options)).info, false)
+  await turn(false)
+  assert.deepEqual((await json(hooks)).permissions, { allow: ['Edit'] })
+  await save(hooks, { ...data, permissions: { allow: rules } })
+  await turn(true)
+  await assert.rejects(setMessages(options, 'old', false), /changed/)
+  assert.equal(await disable(), 'removed')
+  assert.deepEqual((await json(hooks)).permissions, { allow: rules })
+  assert.equal(calls.slice(signs).includes('login'), false)
+})
+
+test('Claude Code may write its own file while the choice is changed', async t => {
+  const { options, hooks, user, enable } = await start(t)
+  await enable()
+  const before = await inspect(options)
+  await save(user, { ...await json(user), numStartups: 2 })
+  await setMessages(options, before.seen, true)
+  assert.ok((await inspect(options)).messages)
+  await setMessages(options, (await inspect(options)).seen, false)
+})
+
+test('a change that cannot be written leaves no note behind', { skip: process.platform !== 'win32' }, async t => {
+  const { options, hooks, enable } = await start(t)
+  await enable()
+  const plan = await inspect(options), plain = await read(hooks)
+  await chmod(hooks, 0o444)
+  await assert.rejects(setMessages(options, plan.seen, true), /EPERM/)
+  await chmod(hooks, 0o666)
+  assert.equal(await read(hooks), plain)
+  assert.equal(await read(plan.manifest.file), plan.manifest.text)
+  assert.equal((await inspect(options)).messages, false)
+})
+
+test('a rule of the user for the whole server counts as allowed', async t => {
+  const { options, hooks } = await start(t)
+  for (const [allow, messages] of [[['mcp__' + serverName], true], [[`mcp__${serverName}__*`], true], [['mcp__' + serverName + '-two'], false], [[rules[0]], false]]) {
+    await save(hooks, { permissions: { allow } })
+    assert.equal((await inspect(options)).messages, messages)
+  }
+})
+
+test('permissions in an unknown shape are never written, and a setup can still be removed', async t => {
+  const { options, hooks, enable, disable, user } = await start(t)
+  for (const permissions of ['all', { allow: 'all' }, { allow: null }]) {
+    const body = JSON.stringify({ permissions })
+    await writeFile(hooks, body)
+    await assert.rejects(inspect({ ...options, messages: true }), /damaged/)
+    assert.equal(await read(hooks), body)
+  }
+  await writeFile(hooks, '{"permissions":{"allow":[],"allow":[]}}')
+  await assert.rejects(inspect({ ...options, messages: true }), /damaged/)
+  await writeFile(hooks, '{"permissions":{"allow":"all"}}')
+  await enable()
+  await assert.rejects(setMessages(options, (await inspect(options)).seen, true), /damaged/)
+  assert.equal((await json(hooks)).permissions.allow, 'all')
+  assert.equal(await disable(), 'removed')
+  assert.equal(await read(user), original)
+})
+
+test('an update never adds the rules on its own', async t => {
+  const { root, home, options, hooks, enable } = await start(t)
+  await enable()
+  const { manifest, info } = await inspect(options)
+  await save(manifest.file, { ...info, version: '1.12.1', waiting: undefined })
+  await refresh(root, '1.13.0', { home, env: {} })
+  assert.deepEqual((await json(hooks)).permissions, settings.permissions)
 })
 
 test('existing access, broken settings, disabled or manual hooks are not changed', async t => {
@@ -220,6 +331,29 @@ test('only the local review can start setup or removal, and a change to the fold
   assert.equal(state, 'removed')
   assert.equal(await read(user), original)
   assert.equal(config.claude[config.anchor], 'read')
+})
+
+test('the window learns the choice, and only the open review can change it', async t => {
+  const { root, home, options, hooks, deps } = await start(t)
+  let last
+  const desk = claudeSetup(root, e => { last = e }, () => true, { ...deps, profile: { home, env: {} } })
+  desk.pair({ anchor: options.anchor, places: [{ id: options.anchor, projectId: options.projects[0] }], claude: { [options.anchor]: 'read' } })
+  const turn = async (...step) => { await desk.handle(...step); return [last.state, last.messages] }
+  assert.deepEqual(await turn('messages', true), ['changed', undefined])
+  assert.deepEqual(await turn('inspect'), ['preview', false])
+  assert.deepEqual(await turn('messages', true), ['changed', undefined])
+  await turn('inspect')
+  assert.deepEqual(await turn('install', true), ['installed', undefined])
+  assert.deepEqual((await json(hooks)).permissions.allow, rules)
+  assert.deepEqual(await turn('inspect'), ['managed', true])
+  assert.deepEqual(await turn('messages', false), ['managed', false])
+  assert.deepEqual((await json(hooks)).permissions.allow, [])
+  assert.deepEqual(await turn('messages', true), ['managed', true])
+  assert.deepEqual(await turn('remove'), ['removed', undefined])
+  await turn('inspect')
+  // Only a clear yes counts.
+  await turn('install', 'true')
+  assert.deepEqual((await json(hooks)).permissions.allow, [])
 })
 
 test('closing the review cancels a pending login and prevents a second start', async t => {

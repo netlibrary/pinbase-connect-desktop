@@ -521,7 +521,7 @@ namespace Pinbase {
             string notice=prompts.Count==0 && m.ContainsKey("notice") ? m["notice"] as string : null;
             switch((string)m["type"]) {
                 case "claudeSetup":
-                    if(agentsWindow!=null) agentsWindow.SetupState((string)m["state"],m.ContainsKey("folders") && (bool)m["folders"]);
+                    if(agentsWindow!=null) agentsWindow.SetupState((string)m["state"],m.ContainsKey("folders") && (bool)m["folders"],m.ContainsKey("messages") && (bool)m["messages"]);
                     break;
                 case "claudeEdited":
                     Info(T("Die Dateien von Pinbase für Claude Code wurden geändert und deshalb nicht aktualisiert. Im Menü unter Claude Code kannst du Pinbase neu einrichten.",
@@ -660,7 +660,7 @@ namespace Pinbase {
         void CheckAgents() { Send(new {action="agentsCheck",path=Agents.SearchPath()}); }
         AgentsDialog AgentWindow() {
             return agentsWindow??(agentsWindow=new AgentsDialog(T,ProductIcon,agents,CheckAgents,OpenComputers,SyncPrompts,
-                step=>Send(new {action="claudeSetup",step}),()=>File.Exists(Path.Combine(Root,"claude-code","setup.json"))));
+                (step,allow)=>Send(new {action="claudeSetup",step,allow}),()=>File.Exists(Path.Combine(Root,"claude-code","setup.json"))));
         }
         FoldersDialog FolderWindow() {
             return folders??(folders=new FoldersDialog(T,ProductIcon,ChangeFolder,OpenComputers,SyncPrompts));

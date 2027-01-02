@@ -68,7 +68,9 @@ Both agents can work at the same time in different folders. In the same folder, 
 2. Review the changes, select **Approve in browser** and confirm the projects in Pinbase. Windows protects access for your user account. You do not need to copy a key.
 3. Under **Folders**, approve the project folder for Claude Code if you have not already done so. Start a new Claude Code chat in that folder. Your first message loads project rules. Resuming the chat keeps the same session.
 
-Desktop adds the `pinbase-agents` MCP server and five hooks to your Claude profile. Three of them report the computer, approved folder and last contact time. The other two wait beside an open chat and wake it when it is asked in the discussion. An earlier setup gets them once with the update. The hooks do not send your prompts or transcripts. The browser approval controls project access. Folder permissions stay the same.
+Desktop adds the `pinbase-agents` MCP server and five hooks to your Claude profile. Three of them report the computer, approved folder and last contact time. The other two wait beside an open chat and wake it when it is asked in Coordination. An earlier setup gets them once with the update. The hooks do not send your prompts or transcripts. The browser approval controls project access. Folder permissions stay the same.
+
+With **Reply in Coordination without asking** checked, Desktop adds exactly two rules to `permissions.allow`: `mcp__pinbase-agents__messages_read` and `mcp__pinbase-agents__message_send`. It is checked during setup. You can change it at any time under **Manage Pinbase access**. An update never sets it on its own. Removing the access takes along only the rules that Desktop added.
 
 If Pinbase is already set up, check the existing entries with `/mcp` and `/hooks` in Claude Code. Desktop leaves them in place. Choose **Manage Pinbase access** → **Remove access and hooks** to revoke the access created by Desktop. Other entries and any entries you edited are kept.
 
@@ -112,12 +114,12 @@ In version 1.9.2 and later you can ask a chat to pass a task to another tool or 
 
 ## Discussion in the chat you already have
 
-When an agent is asked in the discussion of a project, the chat answers in which you last worked on the project with that tool. This also applies if its questions and results stay in the chat itself. Pinbase Desktop gives it one short line that begins with "Pinbase ·". The chat reads the messages itself and answers with your own access to Pinbase. Only chats in folders you approved for this tool on this computer are called.
+When an agent is asked in the Coordination of a project, the chat answers in which you last worked on the project with that tool. This also applies if its questions and results stay in the chat itself. Pinbase Desktop gives it one short line that begins with "Pinbase ·". The chat reads the messages itself and answers with your own access to Pinbase. Only chats in folders you approved for this tool on this computer are called.
 
 - **Codex, chat open:** Codex picks the line up after a few seconds or once the current answer is finished. If you interrupted the last answer, it does so after your next message.
 - **Codex, chat closed:** Pinbase Desktop continues it with its own permissions. It declines requests for more.
-- **Claude Code, chat open:** A hook wakes it at once, even if several chats are open in the same folder. Claude Code asks you there whether it may use `messages_read` and `message_send`, unless you have allowed them permanently. Pinbase does not change these permissions.
-- **Claude Code, chat closed:** Pinbase Desktop continues it. It can only read and answer in the discussion.
+- **Claude Code, chat open:** A hook wakes it at once, even if several chats are open in the same folder. Claude Code asks you there whether it may use `messages_read` and `message_send`, unless you have allowed them permanently, for example with the checkbox in Pinbase Desktop.
+- **Claude Code, chat closed:** Pinbase Desktop continues it. It can only read and answer in Coordination.
 
 If the chat cannot be reached, the last chat that Pinbase itself runs answers, otherwise a new one. Both have the rights you chose for the folder.
 

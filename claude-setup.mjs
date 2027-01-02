@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } fr
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
-import { formerName, hookFile, memoryUrl, serverName, serverNames } from './pinbase.mjs'
+import { formerName, hookFile, memoryUrl, messageTools, serverName, serverNames } from './pinbase.mjs'
 import { commit, edit, groupsOf, hooksOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
 import { grantStore, revoke, signIn } from './claude-access.mjs'
 import { checkProject, connection, waitOption } from './pinbase-claude-link.mjs'
@@ -69,6 +69,53 @@ function serverPlan(text, desired, remove) {
   delete servers[name]
   if (!same(parse(next), data)) throw Error('changed')
   return next
+}
+
+/** The rules by which Claude Code lets a chat read and write messages in Pinbase without asking, for the server of this name */
+const messageRules = name => messageTools.map(tool => `mcp__${name}__${tool}`)
+
+function allowed(data) {
+  const permissions = Object.hasOwn(data, 'permissions') ? data.permissions : {}
+  if (!object(permissions)) throw Error('damaged')
+  const allow = Object.hasOwn(permissions, 'allow') ? permissions.allow : []
+  if (!Array.isArray(allow)) throw Error('damaged')
+  return allow
+}
+
+/** Whether these tools run without asking, also by a rule of the user for the whole server */
+const unasked = (data, rules) => {
+  const allow = [data.permissions?.allow].flat()
+  return rules.every(rule => [rule, rule.replace(/__[^_]\w*$/, ''), rule.replace(/__[^_]\w*$/, '__*')].some(way => allow.includes(way)))
+}
+
+/** The settings with these rules among the allowed ones, or without them. All others stay as they are. */
+function rulesPlan(text, rules, on) {
+  if (!rules.length) return text
+  const data = parse(text), before = allowed(data)
+  const parts = () => {
+    const root = scan(text), section = member(root, 'permissions')
+    return { root, section, list: section && member(section, 'allow') }
+  }
+  for (const rule of rules) {
+    const { root, section, list } = parts()
+    if (on) {
+      if (allowed(parse(text)).includes(rule)) continue
+      text = list ? insert(text, list, undefined, rule)
+        : section ? insert(text, section, 'allow', [rule]) : insert(text, root, 'permissions', { allow: [rule] })
+      continue
+    }
+    for (let now = list; now;) {
+      const i = allowed(parse(text)).indexOf(rule)
+      if (i < 0) break
+      const { start, end } = now.items[i], left = now.items[i - 1], right = now.items[i + 1]
+      text = text.slice(0, left?.end ?? start) + text.slice(!left && right ? right.start : end)
+      now = parts().list
+    }
+  }
+  const allow = on ? [...before, ...rules.filter(rule => !before.includes(rule))] : before.filter(rule => !rules.includes(rule))
+  const wanted = same(allow, before) ? data : { ...data, permissions: { ...data.permissions, allow } }
+  if (!same(parse(text), wanted)) throw Error('changed')
+  return text
 }
 
 /** Gives the entry of an earlier version its present name. Any other entry stays, also one that has this name already. */
@@ -139,7 +186,8 @@ async function location(path) {
   if (!isAbsolute(path) || relative(path, await realpath(path))) throw Error('damaged')
 }
 
-export async function inspect({ root, home = homedir(), env = process.env, node = process.execPath, anchor }) {
+/** messages: whether a new setup also allows Claude Code to read and write messages without asking */
+export async function inspect({ root, home = homedir(), env = process.env, node = process.execPath, anchor, messages }) {
   const base = claudeSetups(root)
   const file = join(base, 'setup.json')
   const { settingsDir, user, profile } = profileOf({ home, env })
@@ -158,12 +206,17 @@ export async function inspect({ root, home = homedir(), env = process.env, node 
   const nextUser = serverPlan(mcp.text, serverOf(info, dir), installed)
   const reports = reporting(info, dir), entries = [...reports, ...waiting(info, dir)]
   const nextHooks = hooksPlan(hooks, entries, installed)
+  const servers = parse(mcp.text).mcpServers
+  const rules = messageRules([serverName, formerName].find(name => installed && same(servers?.[name], serverOf(info, dir))) ?? serverName)
+  const own = rules.filter(rule => installed ? info.rules?.includes(rule) : messages && !allowed(hooks.data).includes(rule))
+  const nextSettings = rulesPlan(nextHooks.text, own, !installed)
   const expected = info.waiting ? entries : reports
   const revision = digest(JSON.stringify([manifest.text, hooks.text, mcp.text, profile, anchor, node]))
   const complete = installed && nextUser !== mcp.text && expected.every(entry => nextHooks.found.includes(entry)) &&
     info.anchor === anchor && (await Promise.all([...modules, 'access.bin'].map(name =>
       lstat(join(dir, name)).then(s => s.isFile() && s.nlink === 1, () => false)))).every(Boolean)
-  return { info, dir, manifest, installed, complete, revision, changes: [[mcp, nextUser], [hooks, nextHooks.text]] }
+  return { info, dir, manifest, installed, complete, revision, settings: hooks, rules, own,
+    seen: digest(JSON.stringify([manifest.text, hooks.text])), messages: unasked(hooks.data, rules), changes: [[mcp, nextUser], [hooks, nextSettings]] }
 }
 
 // Only undo a write that is still exactly ours. No backup copies of other account settings.
@@ -187,6 +240,26 @@ async function writeChanges(changes, signal) {
     if (!restored) throw Error('partial')
     throw e
   }
+}
+
+/**
+ * Lets Claude Code read and write messages without asking, or ask again. Only the rules added here go with the setup.
+ * seen stands for the two files this is about. Claude Code writes its other one all the time.
+ */
+export async function setMessages(options, seen, on) {
+  const plan = await inspect(options)
+  if (!plan.installed || plan.seen !== seen) throw Error('changed')
+  const text = rulesPlan(plan.settings.text, plan.rules, on)
+  const { rules, ...info } = plan.info
+  const own = plan.rules.filter(rule => rules?.includes(rule) || !allowed(plan.settings.data).includes(rule))
+  const noted = JSON.stringify(on && own.length ? { ...info, rules: own } : info)
+  // Noted first: what is there without a note would stay behind when the setup is removed.
+  if (on) await commit(plan.manifest, noted)
+  try { await writeChanges([[plan.settings, text]]) } catch (e) {
+    if (on) await commit(await readJsonTarget(plan.manifest.file), plan.manifest.text)
+    throw e
+  }
+  if (!on) await commit(plan.manifest, noted)
 }
 
 const shipped = name => readFile(new URL('./' + name, import.meta.url), 'utf8')
@@ -294,7 +367,8 @@ export async function install(options, revision, open, signal, deps = {}) {
     for (const file of modules)
       await copyFile(new URL('./' + file, import.meta.url), join(plan.dir, file), constants.COPYFILE_EXCL)
     const files = Object.fromEntries(await Promise.all(modules.map(async name => [name, [digest(await shipped(name))]])))
-    await commit(plan.manifest, JSON.stringify({ ...plan.info, version: deps.version, files, waiting: true }))
+    await commit(plan.manifest, JSON.stringify({ ...plan.info, version: deps.version, files, waiting: true,
+      ...(plan.own.length ? { rules: plan.own } : {}) }))
     registered = true
     await vault.install({ ...plan.info, grant })
     saved = true
@@ -347,7 +421,8 @@ export function claudeSetup(root, notify, ready, deps = {}) {
       updating = copies()
       if (await updating === 'edited') notify({ type: 'claudeEdited' })
     },
-    async handle(step) {
+    /** allow belongs to install and messages: whether Claude Code may read and write messages without asking */
+    async handle(step, allow) {
       if (step === 'cancel') return cancel()
       if (pending) {
         if (step === 'inspect' && pending.signal.aborted) reopen = true
@@ -359,6 +434,11 @@ export function claudeSetup(root, notify, ready, deps = {}) {
       const { signal } = pending
       try {
         const options = current()
+        if (step === 'messages') {
+          if (!offered?.remove) return show('changed')
+          await setMessages(options, offered.seen, allow === true)
+          step = 'inspect'
+        }
         if (step === 'inspect') {
           // A copy may have been in use at the start.
           await updating
@@ -366,9 +446,9 @@ export function claudeSetup(root, notify, ready, deps = {}) {
           const plan = await inspect(options)
           if (signal.aborted) return
           if (!plan.installed && !ready()) return show('missing')
-          review = { revision: plan.revision, remove: plan.installed, projects: options.projects }
+          review = { revision: plan.revision, seen: plan.seen, remove: plan.installed, projects: options.projects }
           return show(plan.installed ? (!plan.complete ? 'incomplete' : ['edited', 'known'].includes(edited) ? 'outdated' : 'managed') : 'preview',
-            { folders: options.projects.length > 0 })
+            { folders: options.projects.length > 0, messages: plan.messages })
         }
         if (!offered || step !== (offered.remove ? 'remove' : 'install') ||
             !same(offered.projects, options.projects)) return show('changed')
@@ -378,7 +458,7 @@ export function claudeSetup(root, notify, ready, deps = {}) {
           signal.throwIfAborted()
           notify({ type: 'claudeBrowser', url })
         }
-        const result = await install(options, offered.revision, open, signal, deps)
+        const result = await install({ ...options, messages: allow === true }, offered.revision, open, signal, deps)
         show(result, { folders: options.projects.length > 0 })
       } catch (e) {
         if (['revoke', 'partial'].includes(e.message)) reopen = false

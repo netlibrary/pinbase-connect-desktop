@@ -285,7 +285,7 @@ async function main() {
       if(msg.action==='stop'){stop();return}
       // Withdrawing an approval still ends running work while the app waits for it.
       if(stopping && msg.action!=='folderSave') return
-      if(msg.action==='claudeSetup'){void claude.handle(msg.step);return}
+      if(msg.action==='claudeSetup'){void claude.handle(msg.step,msg.allow);return}
       if(msg.action==='agentsCheck'){
         // A running app keeps the PATH it was started with. This one names what was installed since then as well.
         if(typeof msg.path==='string' && msg.path && msg.path.length<32768 && !/\p{Cc}/u.test(msg.path)) process.env.PATH=msg.path

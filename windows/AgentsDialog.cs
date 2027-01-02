@@ -15,10 +15,14 @@ namespace Pinbase {
         readonly Func<string,string,string> T;
         readonly Agents agents;
         readonly Action check,computers,changed;
-        readonly Action<string> configure;
+        // The step of the setup, and whether Claude Code may read and write messages without asking
+        readonly Action<string,bool> configure;
         readonly Func<bool> managed;
         string setup;
         bool folders;
+        // What the settings of Claude Code say, and the choice for a new setup
+        bool messages,quiet=true;
+        CheckBox asks;
         readonly Window win;
         readonly StackPanel body=new StackPanel{Margin=new Thickness(24,20,24,22)};
         readonly DockPanel buttons=new DockPanel{LastChildFill=false};
@@ -37,7 +41,7 @@ namespace Pinbase {
 
         // check asks the worker for the current state, computers opens the page in Pinbase.
         internal AgentsDialog(Func<string,string,string> translate,System.Drawing.Icon icon,Agents list,Action check,Action computers,Action changed,
-            Action<string> configure=null,Func<bool> managed=null) {
+            Action<string,bool> configure=null,Func<bool> managed=null) {
             T=translate;agents=list;this.check=check;this.computers=computers;this.changed=changed;
             this.configure=configure;this.managed=managed;
             win=HooksDialog.WindowOf(icon,600,body,buttons);
@@ -49,7 +53,7 @@ namespace Pinbase {
                 if(closing)return;
                 e.Cancel=true;
                 if(setup=="saving")return;
-                if(setup!=null) {configure("cancel");setup=null;}
+                if(setup!=null) {configure("cancel",false);setup=null;}
                 Shown=first=step=false;login=null;
                 win.Hide();
                 win.Dispatcher.BeginInvoke(changed);
@@ -152,16 +156,21 @@ namespace Pinbase {
         internal bool AwaitingBrowser {get{return Shown && setup=="waiting";}}
         void BeginSetup(string step) {
             setup=step=="install"?"waiting":step=="remove"?"saving":"checking";
+            if(step=="inspect")quiet=true;
             Render();
-            configure(step);
+            configure(step,step=="install" && quiet);
         }
-        internal void SetupState(string state,bool allowed) {
+        internal void SetupState(string state,bool allowed,bool unasked=false) {
             if(setup==null)return;
-            setup=state;folders=allowed;
+            bool again=asks!=null && asks.IsKeyboardFocusWithin;
+            setup=state;folders=allowed;messages=unasked;
+            // The worker has looked again, so the choice shows what is really set.
+            drawn=null;
             Render();
+            if(again && asks!=null)asks.Focus();
         }
         void Back() {
-            if(setup=="waiting" || setup=="checking" || setup=="preview" || setup=="managed" || setup=="incomplete" || setup=="outdated")configure("cancel");
+            if(setup=="waiting" || setup=="checking" || setup=="preview" || setup=="managed" || setup=="incomplete" || setup=="outdated")configure("cancel",false);
             setup=null;Render();
         }
         string Reason() {
@@ -186,8 +195,10 @@ namespace Pinbase {
                 Head(Ui.Terminal,app,T("Pinbase einrichten","Set up Pinbase"));
                 Add(T("Wähle im Browser, auf welche Projekte Claude Code zugreifen darf.","Choose which projects Claude Code can access in your browser."),18,14);
                 Add(T("Desktop ergänzt in deinem Claude-Profil den Pinbase-Zugang und Hooks. Sie laden beim ersten Beitrag die Projektregeln, melden den letzten Kontakt und wecken einen offenen Chat, wenn er in der Abstimmung gefragt ist. Deine Ordnerrechte bleiben gleich.",
-                    "Desktop adds Pinbase access and hooks to your Claude profile. They load project rules on your first message, report the last contact and wake an open chat when it is asked in the discussion. Folder permissions stay the same."),12);
+                    "Desktop adds Pinbase access and hooks to your Claude profile. They load project rules on your first message, report the last contact and wake an open chat when it is asked in Coordination. Folder permissions stay the same."),12);
                 FolderHint();
+                // What is allowed already stays so, whatever is chosen here.
+                if(!messages)Messages(quiet);
                 buttons.Children.Add(Ui.ButtonOf(T("Abbrechen","Cancel"),false,Dock.Left,Back));
                 buttons.Children.Add(Ui.ButtonOf(T("Im Browser freigeben","Approve in browser"),true,Dock.Right,()=>BeginSetup("install"),true));
             } else if(setup=="managed" || setup=="incomplete" || setup=="outdated") {
@@ -196,6 +207,7 @@ namespace Pinbase {
                 if(setup=="outdated")Add(T("Die Dateien von Pinbase für Claude Code wurden geändert. Desktop aktualisiert sie deshalb nicht. Entferne den Zugang und richte ihn neu ein.",
                     "The Pinbase files for Claude Code were changed, so Desktop does not update them. Remove the access and set it up again."),18,14);
                 FolderHint();
+                if(ok)Messages(messages);
                 Add(T("Beim Entfernen widerruft Desktop diesen Zugang und entfernt nur die eigenen, unveränderten Einträge. Deine Chats bleiben erhalten.",
                     "Removing revokes this access and removes only unchanged Desktop entries. Your chats stay available."),14);
                 buttons.Children.Add(Ui.ButtonOf(T("Zurück","Back"),false,Dock.Left,Back));
@@ -220,6 +232,20 @@ namespace Pinbase {
                 if(added && !folders)buttons.Children.Add(Ui.ButtonOf(T("Ordner auswählen","Choose folder"),true,Dock.Right,()=>{win.Close();computers();}));
             }
         }
+        // Before the setup this is only a choice. Later it changes the settings of Claude Code at once.
+        void Messages(bool on) {
+            asks=Ui.Choice<CheckBox>(T("In der Abstimmung ohne Nachfrage antworten","Reply in Coordination without asking"),
+                T("Claude Code darf dort Nachrichten lesen und schreiben. Sonst fragt es dich in offenen Chats vorher.","Claude Code may read and write messages there. Otherwise it asks you first in open chats."),new Thickness(15,13,15,13));
+            asks.IsChecked=on;
+            RoutedEventHandler change=(s,e)=>{
+                bool now=((CheckBox)s).IsChecked==true;
+                if(setup=="preview")quiet=now;
+                else {body.IsHitTestVisible=false;configure("messages",now);}
+            };
+            asks.Checked+=change;asks.Unchecked+=change;
+            var box=HooksDialog.Box(asks);box.Margin=new Thickness(0,16,0,0);
+            body.Children.Add(box);
+        }
         void FolderHint() {
             Add(folders?T("Nur in Ordnern, die du auf diesem PC für Claude Code freigegeben hast.","Only in folders you approved for Claude Code on this PC."):
                 T("Du brauchst noch einen für Claude Code freigegebenen Projektordner.","You still need to approve a project folder for Claude Code."),14);
@@ -233,6 +259,7 @@ namespace Pinbase {
             drawn=state;
             bool focused=body.IsKeyboardFocusWithin || buttons.IsKeyboardFocusWithin;
             body.Children.Clear();buttons.Children.Clear();
+            asks=null;body.IsHitTestVisible=true;
             string machine=Environment.MachineName,connected=String.Format(T("{0} ist verbunden","{0} is connected"),machine);
             var ready=agents.Items.Where(a=>a.Ready).ToList();
             var missing=agents.Items.Where(a=>a.State=="missing").ToList();
@@ -280,7 +307,8 @@ namespace Pinbase {
             foreach(bool allowed in new[]{false,true}) {
                 setup="checking";
                 foreach(string state in new[]{"checking","preview","waiting","installed","managed","incomplete","outdated","saving","removed","changed","denied","conflict","revoke"}) {
-                    SetupState(state,allowed);
+                    SetupState(state,allowed,allowed);
+                    if((asks!=null)!=(state=="preview" && !allowed || state=="managed") || asks!=null && asks.IsChecked!=(state=="preview" || allowed))return false;
                     bool choice=state=="preview" || state=="managed" || state=="incomplete" || state=="outdated" || (state=="installed" && !allowed);
                     if(buttons.Children.Count!=(choice?2:state=="saving"?0:1))return false;
                 }
