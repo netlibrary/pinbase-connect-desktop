@@ -10,25 +10,28 @@ export const userOnly = ['--setting-sources', 'user']
 const changes = ['Edit', 'Write', 'NotebookEdit']
 
 const rooted = /^(Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep)\(\/(?!\/)(.*)\)$/s
-/**
- * What the settings in the project folder forbid or want to be asked about, as {deny, ask}. Nothing else is taken from
- * them. If a file cannot be read, nobody knows what it forbids: it throws "claude_rules".
- */
-export async function projectRules(folder) {
-  // A single leading slash means the project folder, but only in its own settings. Elsewhere it needs the full path,
+/** What a single leading slash means in the settings of this folder */
+function rootOf(folder) {
+  // It means the project folder, but only in its own settings. Elsewhere it needs the full path,
   // where a wildcard stands for every character with a meaning in patterns.
   const path = folder.replaceAll('\\', '/').replace(/^([a-z]):/i, (_, drive) => '/' + drive.toLowerCase()).replace(/\/$/, '')
   // On a network share the rule applies to more than it names, never to less.
-  const root = path.startsWith('//') ? './' : '/' + path.replace(/[^\p{L}\p{N}/._ -]/gu, '?') + '/'
+  return path.startsWith('//') ? './' : '/' + path.replace(/[^\p{L}\p{N}/._ -]/gu, '?') + '/'
+}
+/**
+ * What the settings in these project folders forbid or want to be asked about together, as {deny, ask}. Nothing else is
+ * taken from them. If a file cannot be read, nobody knows what it forbids: it throws "claude_rules".
+ */
+export async function projectRules(...folders) {
   const rules = { deny: [], ask: [] }
-  for (const name of ['settings.json', 'settings.local.json']) {
+  for (const [folder, name] of folders.flatMap(folder => ['settings.json', 'settings.local.json'].map(name => [folder, name]))) {
     try {
       const text = (await readFile(join(folder, '.claude', name), 'utf8')).replace(/^\uFEFF/, '').trim()
       const own = text ? JSON.parse(text)?.permissions : undefined
       for (const kind of ['deny', 'ask']) {
         const list = own?.[kind] ?? []
         if (!Array.isArray(list) || !list.every(rule => typeof rule === 'string')) throw Error('rules')
-        rules[kind].push(...list.map(rule => rule.replace(rooted, (_, tool, rest) => `${tool}(${root}${rest})`)))
+        rules[kind].push(...list.map(rule => rule.replace(rooted, (_, tool, rest) => `${tool}(${rootOf(folder)}${rest})`)))
       }
     } catch (error) {
       if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw Error('claude_rules')
@@ -67,6 +70,16 @@ export function desktopArguments({ mode, access, grant }, rules) {
       ? ['--permission-mode', 'dontAsk', '--strict-mcp-config', '--tools', ['Read', 'Glob', 'Grep', ...changes].join(',')]
       : ['--permission-mode', 'acceptEdits']),
     '--mcp-config', JSON.stringify({ mcpServers: servers }), '--settings', JSON.stringify(settings)]
+}
+
+/**
+ * A call from Pinbase continues a chat of the user, with the access and the rules of the user. It reads the project and
+ * answers in the discussion. Anything else ends without a question, also what the user allows in general.
+ * servers: the names under which Claude Code can know Pinbase
+ */
+export function callArguments(rules, servers) {
+  return [...userOnly, '--permission-mode', 'dontAsk', '--tools', 'Read,Glob,Grep',
+    '--settings', JSON.stringify({ permissions: rules, allowedMcpServers: servers.map(serverName => ({ serverName })) })]
 }
 
 /** What Claude Code has to know beyond the task itself. Without a mode it was started from the terminal. names: see toolNames */

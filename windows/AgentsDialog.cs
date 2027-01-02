@@ -185,8 +185,8 @@ namespace Pinbase {
             if(setup=="preview") {
                 Head(Ui.Terminal,app,T("Pinbase einrichten","Set up Pinbase"));
                 Add(T("Wähle im Browser, auf welche Projekte Claude Code zugreifen darf.","Choose which projects Claude Code can access in your browser."),18,14);
-                Add(T("Desktop ergänzt in deinem Claude-Profil den Pinbase-Zugang und drei Hooks. Sie laden beim ersten Beitrag die Projektregeln und melden den letzten Kontakt. Deine Ordnerrechte bleiben gleich.",
-                    "Desktop adds Pinbase access and three hooks to your Claude profile. They load project rules on your first message and report the last contact. Folder permissions stay the same."),12);
+                Add(T("Desktop ergänzt in deinem Claude-Profil den Pinbase-Zugang und Hooks. Sie laden beim ersten Beitrag die Projektregeln, melden den letzten Kontakt und wecken einen offenen Chat, wenn er in der Abstimmung gefragt ist. Deine Ordnerrechte bleiben gleich.",
+                    "Desktop adds Pinbase access and hooks to your Claude profile. They load project rules on your first message, report the last contact and wake an open chat when it is asked in the discussion. Folder permissions stay the same."),12);
                 FolderHint();
                 buttons.Children.Add(Ui.ButtonOf(T("Abbrechen","Cancel"),false,Dock.Left,Back));
                 buttons.Children.Add(Ui.ButtonOf(T("Im Browser freigeben","Approve in browser"),true,Dock.Right,()=>BeginSetup("install"),true));

@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { closeSync, linkSync, openSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { claudeSetup, install, inspect, refresh, remove } from './claude-setup.mjs'
+import { entriesOf } from './hook-foreign.mjs'
 import { describe } from './hooks.mjs'
 import { formerName, memoryUrl, serverName } from './pinbase.mjs'
 
@@ -56,6 +57,10 @@ const start = async t => {
   return { root, home, user, hooks, options, calls, deps, enable, disable }
 }
 
+/** The entry that waits for a call, for this installation. It stands at the opening of a chat and at every input. */
+const waitingHook = ({ command, args }) => ({ hooks: [{ type: 'command', command, args: [args[0], '--hook', '--event=wait'],
+  asyncRewake: true, timeout: 604800 }] })
+
 test('one setup, no duplicates, preserves permissions, other hooks, MCP entries, BOM and later changes', async t => {
   const { options, calls, user, hooks, enable, disable } = await start(t)
   const plan = await inspect(options)
@@ -78,9 +83,15 @@ test('one setup, no duplicates, preserves permissions, other hooks, MCP entries,
     assert.ok(!(await read(file)).includes(access))
     assert.ok(!(await read(file)).includes('pbr_'))
   }
-  assert.equal(changed.hooks.SessionStart.length, 2)
-  for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) {
-    const handler = changed.hooks[event].at(-1).hooks[0]
+  assert.equal(changed.hooks.SessionStart.length, 3)
+  for (const event of ['SessionStart', 'UserPromptSubmit']) assert.deepEqual(changed.hooks[event].at(-1), waitingHook(mcp))
+  assert.equal(changed.hooks.UserPromptSubmit.length, 2)
+  // Pinbase shows it as its own one and does not offer to manage it.
+  const { command, args } = changed.hooks.UserPromptSubmit[1].hooks[0]
+  assert.equal(describe('UserPromptSubmit', null, 'command', command, args).own, 'memory')
+  assert.ok(entriesOf({ text: JSON.stringify(changed), hooks: changed.hooks }, 'claude').every(entry => entry.fixed === null))
+  for (const [event, at] of [['SessionStart', 1], ['UserPromptSubmit', 0], ['PostToolUse', 0]]) {
+    const handler = changed.hooks[event][at].hooks[0]
     assert.deepEqual(handler.args, [mcp.args[0], '--hook'])
     assert.equal(handler.command, mcp.command)
     assert.equal(!!handler.async, event === 'PostToolUse')
@@ -355,6 +366,75 @@ test('an update gives the entry of an earlier version its present name and leave
   await writeFile(user, before)
   assert.equal(await disable(), 'removed')
   assert.equal(await read(user), original)
+})
+
+/** A setup of a version whose hooks did not wait for calls */
+const withoutWaiting = async t => {
+  const env = await outdated(t)
+  const { waiting, ...note } = env.note
+  assert.equal(waiting, true)
+  await save(env.file, note)
+  const all = await json(env.hooks)
+  const wait = all.hooks.UserPromptSubmit.pop()
+  assert.deepEqual(all.hooks.SessionStart.pop(), wait)
+  await save(env.hooks, all)
+  return { ...env, where: { home: env.home, env: {} }, all, wait }
+}
+
+test('an earlier setup gets the waiting hooks once, together with the copies that know it', async t => {
+  const { root, hooks, file, options, where, all, wait, now, disable, user } = await withoutWaiting(t)
+  assert.ok((await inspect(options)).complete)
+  assert.equal(await refresh(root, '1.13.0', where), 'updated')
+  assert.deepEqual(await now(), await shipped())
+  const next = structuredClone(all)
+  for (const event of ['SessionStart', 'UserPromptSubmit']) next.hooks[event].push(wait)
+  assert.deepEqual(await json(hooks), next)
+  assert.equal((await json(file)).waiting, true)
+  assert.ok((await inspect(options)).complete)
+  assert.equal(await refresh(root, '1.13.0', where), undefined)
+  // Who removes them does not get them back.
+  await save(hooks, all)
+  assert.equal(await refresh(root, '1.14.0', where), undefined)
+  assert.deepEqual(await json(hooks), all)
+  assert.equal(await disable(), 'retained')
+  assert.deepEqual((await json(hooks)).hooks, { ...settings.hooks, UserPromptSubmit: [], PostToolUse: [] })
+  assert.equal(await read(user), original)
+})
+
+test('an earlier setup can be removed as it is, and changed or missing hooks get no waiting one', async t => {
+  const { root, hooks, file, where, all, now, disable } = await withoutWaiting(t)
+  const changed = structuredClone(all)
+  changed.hooks.PostToolUse[0].hooks[0].timeout = 99
+  await save(hooks, changed)
+  assert.equal(await refresh(root, '1.13.0', where), 'updated')
+  assert.deepEqual(await now(), await shipped())
+  assert.deepEqual(await json(hooks), changed)
+  assert.equal((await json(file)).waiting, undefined)
+  await writeFile(hooks, '{')
+  assert.equal(await refresh(root, '1.14.0', where), undefined)
+  assert.equal(await read(hooks), '{')
+  await save(hooks, all)
+  assert.equal(await disable(), 'removed')
+  assert.deepEqual((await json(hooks)).hooks, { ...settings.hooks, UserPromptSubmit: [], PostToolUse: [] })
+})
+
+test('a crash after the waiting hooks were added does not add them again', async t => {
+  const { root, hooks, file, where, all, wait } = await withoutWaiting(t)
+  for (const event of ['SessionStart', 'UserPromptSubmit']) all.hooks[event].push(wait)
+  await save(hooks, all)
+  await refresh(root, '1.13.0', where)
+  assert.deepEqual(await json(hooks), all)
+  assert.equal((await json(file)).waiting, true)
+})
+
+test('removing takes along what the hooks have left behind', async t => {
+  const { options, enable, disable } = await start(t)
+  await enable()
+  const { dir } = await inspect(options)
+  await mkdir(join(dir, 'sessions'))
+  for (const end of ['json', 'wait', 'wake']) await writeFile(join(dir, 'sessions', 'a'.repeat(64) + '.' + end), '{}')
+  assert.equal(await disable(), 'removed')
+  await assert.rejects(readdir(dir), { code: 'ENOENT' })
 })
 
 test('an entry or hook that the user removed does not come back with an update', async t => {

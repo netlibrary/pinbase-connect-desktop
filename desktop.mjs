@@ -1,5 +1,5 @@
 import { installer } from './mcp-setup.mjs'
-import { claudeSetup } from './claude-setup.mjs'
+import { claudeSetup, claudeSetups } from './claude-setup.mjs'
 import { keptHooks } from './hook-kept.mjs'
 import { hookOrders, noticeServer } from './hook-orders.mjs'
 import { dropRuns, runsDir } from './hook-runs.mjs'
@@ -377,6 +377,7 @@ async function main() {
     await desktop.hooks.load()
     desktop.admin=admin
     desktop.starter=process.argv[3]
+    desktop.setups=claudeSetups(root)
     desktop.wait=wait
     desktop.wake=()=>wake?.()
     desktop.display()

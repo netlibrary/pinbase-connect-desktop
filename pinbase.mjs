@@ -29,6 +29,10 @@ const tools = {
 }
 /** Every name of the only two tools a task from Pinbase needs. Permissions cover them all: the server may be updated at any time. */
 export const taskTools = [...tools.start, ...tools.task]
+/** The only tools of Pinbase a called chat needs to read its messages and to answer */
+export const messageTools = ['messages_read', 'message_send']
+/** What every line begins with that Pinbase puts into a chat of the user. The hooks tell it from the input of the user by that. */
+export const callMark = 'Pinbase · '
 /** Whether a tool is the one meant by `kind`, whatever the server calls it */
 export const isTool = (kind, name) => tools[kind].includes(name)
 /**

@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connectCodex, sameFolder } from './codex-client.mjs'
 export { sameFolder } from './codex-client.mjs'
 import { agentSlots, within } from './agents.mjs'
+import { chatCalls } from './chat-calls.mjs'
 import { claudeClient } from './connect.mjs'
 import { askNames, computerUrl, desktopUrl, memoryUrl, serverName } from './pinbase.mjs'
 import { runBook } from './process-tree.mjs'
@@ -169,12 +170,15 @@ export function receiver(config, launch, fetcher = fetch, desktop, live = {}) {
   async function start(slot) {
     const {folder} = slot
     if (slot.agent === 'claude') return claudeClient(folder, undefined, tool === 'claude' ? {runs:live.runs}
-      : {app:{grant:slot.grant, access:access.file, mode:() => config.claude?.[slot.id], starter:desktop.starter,
+      : {app:{grant:slot.grant, access:access.file, setups:desktop.setups, mode:() => config.claude?.[slot.id], starter:desktop.starter,
         names:async () => askNames(desktopUrl, {authorization:'Bearer '+(await access.read()).key,'pinbase-grant':slot.grant}, fetcher)}})
     const projectId = config.taskApprovals?.includes(slot.id) ? slot.projectId : undefined
     return readyCodex(folder, connectCodex, process.platform, projectId, credential?.key)
   }
-  const agents = agentSlots({anchor, machine, permits, blocked, fetcher, live,
+  // Chats of the user are called with the access of the user, never with the one of this computer.
+  const calls = live.calls ?? (launch ? undefined : (slot, changed) => chatCalls({tool:slot.agent, folder:slot.folder, changed,
+    setups:desktop?.setups, starter:desktop?.starter, runs:live.runs}))
+  const agents = agentSlots({anchor, machine, permits, blocked, fetcher, live, calls,
     launch:launch || start, verify:launch ? () => {} : checkFolder,
     usable, holds:() => !!twoAgents, stopping:() => !!desktop?.stopping,
     onProblem:code => { if (code === 'memory') checked = false }})

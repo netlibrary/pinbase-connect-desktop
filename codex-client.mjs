@@ -5,6 +5,7 @@ import { normalize, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import { createInterface } from 'node:readline'
 import { runActivity } from './activity.mjs'
+import { inside } from './mcp-bridge.mjs'
 import { isTool, memoryUrl, serverName, toolNames } from './pinbase.mjs'
 import { born, stopTree } from './process-tree.mjs'
 
@@ -58,9 +59,10 @@ export function permitsTaskCall(params, context) {
   }
 }
 
-/** Ob der Nutzer oder ein Agent geschrieben hat und was dann erlaubt ist, steht bei den Nachrichten selbst. */
-const discussionTask = 'You were addressed in a discussion that the user set up for their agents in Pinbase. Always answer in result. ' +
-  'Pinbase returns the messages together with the rules for them.'
+/** Wie zu antworten ist, wer geschrieben hat und was dann erlaubt ist, steht bei den Nachrichten selbst. */
+const discussionTask = 'You were addressed in a discussion that the user set up for their agents in Pinbase. ' +
+  'Answering needs no further yes from the user. Always answer in result. ' +
+  'Pinbase returns the messages together with the rules for them. Follow these rules.'
 
 /** names: siehe toolNames. Mit memoryOnly nennt der Text den einen Pinbase-Server, dessen Aufrufe hier beantwortet werden. */
 export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = false) {
@@ -92,7 +94,8 @@ export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = f
       ...(input.discussion ? [] : ['If a goal or decision is missing, call ' + taskTool + ' with ' + JSON.stringify({action:'ask',...run}) +
         ' and a specific question. End the turn while waiting.']),
       'If a permission is missing, do not ask for it. A reply in Pinbase cannot grant it. Use finish and say what the user has to do on this computer.',
-      'When done, call ' + taskTool + ' with ' + JSON.stringify({action:'finish',...run}) + ' and a verified user-facing result.',
+      'When done, call ' + taskTool + ' with ' + JSON.stringify({action:'finish',...run}) +
+        (input.discussion ? ' and your answer to the messages.' : ' and a verified user-facing result.'),
       'This delivery is noninteractive. For Pinbase use only ' + sessionTool + ' and ' + taskTool + '. Do not send additional messages.',
       ...(input.discussion ? [] : ['Only if the user asks you to pass a task to a different tool or computer, call ' + taskTool + ' with action suggest, the complete task as question, ' +
         'subject, reason and the target as tool or computer. The user sends it in Pinbase, nothing starts before that. ' +
@@ -110,13 +113,13 @@ export function taskPrompt(input,threadId,cwd,names = toolNames(),memoryOnly = f
   return calls.join('\n')
 }
 
-export function sameFolder(a, b) {
-  const canonical = path => {
-    const trimmed = normalize(path).replace(/[\\/]+$/, '')
-    return process.platform === 'win32' ? trimmed.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'').toLowerCase() : trimmed
-  }
-  return canonical(a) === canonical(b)
+const canonical = path => {
+  const trimmed = normalize(path).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' ? trimmed.replace(/^\\\\\?\\(?=[a-z]:\\)/i,'').toLowerCase() : trimmed
 }
+export const sameFolder = (a, b) => canonical(a) === canonical(b)
+/** Ob ein Pfad der Ordner selbst ist oder darin liegt */
+export const within = (folder, path) => typeof path === 'string' && inside(canonical(folder), canonical(path))
 
 // The registered app can move on update. Never search the task's working directory.
 async function registeredCodex() {
@@ -250,6 +253,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         const message = msg.error.message ?? ''
         if (method === 'thread/resume' && /(?:thread|rollout) (?:not found|does not exist)|no rollout found|unknown thread/i.test(message))
           reject(Error('missing'))
+        else if (method === 'thread/resume' && /active writer/i.test(message)) reject(Error('open'))
         else reject(Error(method === 'command/exec' && message.includes('registered Core process has no package identity')
           ? 'windows-identity' : 'codex'))
       }
@@ -269,6 +273,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     clearTimeout(halt.timer)
     halt.over = stopTree(run).catch(() => {}).then(() => { child.kill() })
   }
+  // Ein Chat des Nutzers, den Pinbase nur anspricht, hat keinen Auftrag.
+  let addressed = false
   const interrupt = () => {
     const [turnId, turn] = [...turns].find(([, t]) => t.version === halt.version) ?? []
     if (turnId) call('turn/interrupt', { threadId: turn.threadId, turnId }).catch(() => {})
@@ -322,7 +328,9 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     const own = msg.method === 'mcpServer/elicitation/request' && msg.params?.serverName === serverName
     if (scope && !own) scope.denied = true
     console.error('Codex · ' + (own ? 'Pinbase call declined' : msg.method === 'mcpServer/elicitation/request' ? 'MCP approval required' : 'Interactive request declined'))
-    send({ id: msg.id, error: { code: -32601, message: own
+    send({ id: msg.id, error: { code: -32601, message: addressed
+      ? 'This permission can only be given on the computer. Do not ask for it. Go on without it.'
+      : own
       ? 'This call is not available in this delivery. Use only the calls named in the task.'
       : 'This permission can only be given on the computer. Do not ask for it. If you cannot continue without it, use ' + (names ?? toolNames()).task + ' action finish and say what the user has to do there.' } })
   }
@@ -387,8 +395,31 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
       halt ??= {}
       endProcess()
     },
+    /** Name eines Chats, auch wenn ihn gerade ein anderes Programm offen hat. Ohne vergebenen Namen null. */
+    chatName: async threadId => (await call('thread/read', { threadId })).thread.name,
+    /**
+     * Setzt einen Chat des Nutzers mit dessen eigenen Rechten fort und liefert seinen Namen. Wirft „open“, solange ihn ein
+     * anderes Programm offen hat, und „missing“, wenn es ihn hier nicht gibt.
+     */
+    async address(threadId, text) {
+      if (offline) throw new Error('offline')
+      if (busy || turns.size || halt) throw new Error('busy')
+      busy = addressed = true
+      try {
+        const { thread } = await call('thread/resume', { threadId, excludeTurns: true })
+        if (thread.id !== threadId || !within(cwd, thread.cwd)) throw new Error('missing')
+        if (thread.status.type !== 'idle') throw new Error('open')
+        const { turn } = await call('turn/start', { threadId, input: [{ type: 'text', text }] })
+        turns.set(turn.id, {version:null, threadId})
+        const early = completed.get(turn.id)
+        if (completed.delete(turn.id) || ['completed','failed','interrupted'].includes(turn.status)) finish(turn.id,early || turn.status)
+        return thread.name
+      } finally { busy = false }
+    },
     get busy() { return busy || turns.size > 0 || (!!halt && !offline) },
     get offline() { return offline },
+    /** Ob der Prozess einen Chat offen hält, den so lange kein anderes Programm öffnen kann */
+    get holdsChat() { return sessions.size > 0 },
     get receiving() { return [...sessions.keys()].slice(-40) },
     async dispatch(input, route) {
       if (offline) throw new Error('offline')

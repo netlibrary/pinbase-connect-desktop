@@ -41,7 +41,7 @@ function agent(change) {
 }
 
 /** Server und Arbeitsorte. tasks wartet je Freigabe, knows sagt, ob der Server zwei Agenten kennt. */
-function setup(places, {agents = {}, knows = false, desktop, launch} = {}) {
+function setup(places, {agents = {}, knows = false, desktop, launch, books} = {}) {
   const config = {anchor:places[0].id, tool:'codex', taskApprovals:places.map(p => p.id),
     places:places.map(({id,projectId,folder}) => ({id,projectId,folder}))}
   const io = {enabled:places, tasks:{}, stops:{}, asks:[], heartbeats:[], woken:new Set(), agents, status:200, config}
@@ -58,7 +58,7 @@ function setup(places, {agents = {}, knows = false, desktop, launch} = {}) {
     const task = io.tasks[data.grant] ?? null
     delete io.tasks[data.grant]
     return Response.json({task})
-  }, desktop, {wake:grant => { io.woken.add(grant); io.awake?.() }})
+  }, desktop, {books, wake:grant => { io.woken.add(grant); io.awake?.() }})
   const next = async () => {
     const batch = new Set(io.woken)
     io.woken.clear()
@@ -206,6 +206,37 @@ test('das Ende eines Laufs erreicht Pinbase auch, während der andere im Ordner 
   const [report] = io.asks
   assert.deepEqual([report.busy, report.hold, report.failed, report.failure], [false, true, version, 'AGENT'])
   assert.equal(io.agents[a.grant].endedVersion, undefined)
+})
+
+test('Codex gibt den Chat eines Auftrags frei, sobald Pinbase das Ende kennt', async () => {
+  const routes = {bindings:[], keep() {}, reconcile() {}, prepare:() => ({remember() {}})}
+  for (const [books, closed] of [[{codex:{...routes, forPlace:() => routes}}, 1], [undefined, 0]]) {
+    const a = place('a'), made = []
+    const io = setup([a], {books, launch:async () => {
+      const client = agent()
+      Object.defineProperty(client, 'holdsChat', {get:() => client.started.length > 0})
+      made.push(client)
+      return client
+    }})
+    await io.device.poll('test')
+    await io.device.poll('test')
+    assert.equal(made.length, 1)
+    io.tasks[a.grant] = {...order(a), binding:randomUUID()}
+    if (!books) delete io.tasks[a.grant].binding
+    await io.device.poll('test')
+    const [first] = made, [version] = first.started
+    await io.device.poll('test')
+    assert.equal(first.closed, 0)
+    first.finish()
+    // Ein Ende, das nicht ankam, geht noch von derselben Stelle hinaus.
+    io.answer = () => { io.answer = undefined; throw Error('offline') }
+    await io.device.poll('test')
+    assert.equal(first.closed, 0)
+    await io.device.poll('test')
+    assert.equal(io.asks.at(-1).failed, version)
+    await io.device.poll('test')
+    assert.deepEqual([first.closed, made.length], [closed, 1 + closed])
+  }
 })
 
 test('das Ende eines Laufs kommt auch an, wenn der Agent danach nicht bereit ist', async () => {

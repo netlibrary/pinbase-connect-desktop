@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, rm, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { connection, serve, report, workplace } from './pinbase-claude-link.mjs'
+import { connection, serve, report, waitForCall, workplace } from './pinbase-claude-link.mjs'
 import { memoryUrl } from './pinbase.mjs'
 
 const area = async t => {
@@ -69,8 +70,12 @@ test('the first user input gets the rules, resuming uses the same session and po
   }
   const chat = randomUUID()
   const run = (event, data, now) => report({ session_id: chat, hook_event_name: event,
-    prompt: 'PRIVATE_INPUT', transcript_path: 'PRIVATE_INPUT', tool_input: 'PRIVATE_INPUT', ...data }, place, dir, call, now)
+    prompt: 'PRIVATE_INPUT', transcript_path: 'LOCAL_PATH', cwd: join(dir, 'sub'), tool_input: 'PRIVATE_INPUT', ...data }, place, dir, call, now, { program: 4711, start: dir })
   await run('SessionStart')
+  // Pinbase hears nothing of it yet, but this computer knows that the chat is open.
+  const [opened] = await readdir(join(dir, 'sessions'))
+  const local = JSON.parse(await readFile(join(dir, 'sessions', opened), 'utf8'))
+  assert.deepEqual([local.chat, local.process, 'id' in local], [chat, 4711, false])
   await run('PostToolUse')
   await run('UserPromptSubmit', { agent_id: 'sub' })
   assert.deepEqual(calls, [])
@@ -100,8 +105,127 @@ test('the first user input gets the rules, resuming uses the same session and po
   assert.equal(files.length, 1)
   const saved = await readFile(join(dir, 'sessions', files[0]), 'utf8')
   assert.equal((JSON.stringify(calls) + saved).includes('PRIVATE_INPUT'), false)
-  assert.equal((JSON.stringify(calls) + saved).includes(chat), false)
+  // Only this computer knows which chat it is and where it runs.
+  for (const local of [chat, 'LOCAL_PATH', '4711', JSON.stringify(join(dir, 'sub')).slice(1, -1)]) {
+    assert.ok(saved.includes(local))
+    assert.equal(JSON.stringify(calls).includes(local), false)
+  }
+  const { client, process, start: startedIn } = JSON.parse(saved)
+  assert.deepEqual([client, process, startedIn], ['claude', 4711, dir])
   assert.equal(saved.includes('hello'), false)
+})
+
+test('a call keeps the session alive but is no contact of the user', async t => {
+  const dir = await area(t)
+  const place = { anchor: randomUUID(), project: randomUUID(), folder: dir }
+  const id = randomUUID(), calls = []
+  const call = async (name, args) => {
+    if (name) calls.push({ name, args })
+    return name === 'preview' ? { _meta: { 'pinbase/place': { project: 'demo' } } }
+      : { content: [{ text: 'rules' }], _meta: { 'pinbase/session': { id } } }
+  }
+  const chat = randomUUID()
+  const run = (prompt, event = 'UserPromptSubmit') =>
+    report({ session_id: chat, cwd: dir, hook_event_name: event, prompt }, place, dir, call)
+  const machine = ['Pinbase · Abstimmung demo: Neue Nachricht', '<task-notification>\n<summary>', '<cross-session-message from="x">']
+  // Nobody has written here yet, so there is nothing to keep alive.
+  for (const prompt of machine) await run(prompt)
+  assert.deepEqual(calls, [])
+  await run('hello')
+  assert.ok(calls.at(-1).args.user_prompt_at)
+  for (const prompt of machine) {
+    await run(prompt)
+    assert.deepEqual(calls.at(-1), { name: 'update', args: { session_id: id } })
+  }
+  // A chat that was opened again for a call gets its rules, still without a word of the user.
+  await run('', 'SessionStart')
+  assert.match(await run(machine[0]), /rules/)
+  assert.deepEqual([calls.at(-1).name, calls.at(-1).args.resume, 'user_prompt_at' in calls.at(-1).args], ['start', true, false])
+  await run('Erklär mir Pinbase · kurz')
+  assert.ok(calls.at(-1).args.user_prompt_at)
+})
+
+test('the folder a chat was started in stays the same, also if Claude Code does not name it', async t => {
+  const dir = await area(t)
+  const place = { anchor: randomUUID(), project: randomUUID(), folder: dir }, session_id = randomUUID()
+  const call = async name => name === 'preview' ? { _meta: { 'pinbase/place': { project: 'demo' } } }
+    : { content: [], _meta: { 'pinbase/session': { id: randomUUID() } } }
+  for (const folder of ['a', 'b']) {
+    await report({ session_id, cwd: join(dir, folder), hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, place, dir, call, Date.now(), { start: undefined })
+    const [name] = await readdir(join(dir, 'sessions'))
+    const { cwd, start } = JSON.parse(await readFile(join(dir, 'sessions', name), 'utf8'))
+    assert.deepEqual([cwd, start], [join(dir, folder), join(dir, 'a')])
+  }
+})
+
+test('nothing waits any more once the program of the chat has ended', async t => {
+  const dir = await area(t), sessions = join(dir, 'sessions')
+  const program = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true, stdio: 'ignore' })
+  const waits = waitForCall({ session_id: randomUUID(), cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'hello' },
+    { anchor: randomUUID(), project: randomUUID(), folder: dir }, dir, { pause: 20, program: program.pid })
+  while (!(await readdir(sessions).catch(() => [])).some(name => name.endsWith('.wait'))) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(await Promise.race([waits.then(() => 'over'), new Promise(resolve => setTimeout(resolve, 200, 'waits'))]), 'waits')
+  program.kill()
+  assert.equal(await waits, undefined)
+})
+
+test('the waiting hook takes one line, and only the newest one of a chat goes on waiting', async t => {
+  const dir = await area(t)
+  const place = { anchor: randomUUID(), project: randomUUID(), folder: dir }
+  const call = async name => name === 'preview' ? { _meta: { 'pinbase/place': { project: 'demo' } } }
+    : { content: [], _meta: { 'pinbase/session': { id: randomUUID() } } }
+  const input = { session_id: randomUUID(), cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'hello' }
+  const wait = (more, options) => waitForCall({ ...input, ...more }, place, dir, { pause: 5, ...options })
+  // A new chat that was only opened is not known to Pinbase yet.
+  for (const other of [{ agent_id: 'sub' }, { agent_type: 'subagent' }, { hook_event_name: 'PostToolUse' }, { hook_event_name: 'SessionStart' }]) assert.equal(await wait(other), undefined)
+  assert.equal(await waitForCall(input, undefined, dir), undefined)
+  await report(input, place, dir, call)
+  const sessions = join(dir, 'sessions')
+  const file = join(sessions, (await readdir(sessions))[0]).replace(/json$/, 'wake')
+  const text = 'Pinbase · Abstimmung demo: Neue Nachricht'
+  // Opened again, the chat waits without an input.
+  const older = wait({ hook_event_name: 'SessionStart' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const waits = wait()
+  assert.equal(await older, undefined)
+  await writeFile(file, JSON.stringify({ id: randomUUID(), text }))
+  assert.equal(await waits, text)
+  await assert.rejects(readFile(file), { code: 'ENOENT' })
+  // Anything else is no line for a chat. The hook ends with Claude Code.
+  await writeFile(file, JSON.stringify({ text: 'rm -rf' }))
+  assert.equal(await wait({}, { program: 2 ** 30 }), undefined)
+  // Without its own file the setup is gone.
+  const last = wait()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  for (const name of await readdir(sessions)) if (name.endsWith('.wait')) await rm(join(sessions, name))
+  assert.equal(await last, undefined)
+})
+
+test('every open chat of a folder can be woken, but a chat its program has left cannot', async t => {
+  const dir = await area(t), sessions = join(dir, 'sessions')
+  const place = { anchor: randomUUID(), project: randomUUID(), folder: dir }
+  const text = 'Pinbase · Abstimmung demo: Neue Nachricht'
+  const settle = () => new Promise(resolve => setTimeout(resolve, 50))
+  const wait = (session_id, prompt, program, hook_event_name = 'UserPromptSubmit') =>
+    waitForCall({ session_id, cwd: dir, hook_event_name, prompt }, place, dir, { pause: 5, program })
+  const waiting = async () => (await readdir(sessions)).filter(name => name.endsWith('.wait'))
+  // Two programs that surely run: this one and the one that started it.
+  const mine = process.pid, theirs = process.ppid
+  const first = wait(randomUUID(), 'hello', mine)
+  await settle()
+  const [file] = await waiting()
+  // Something in the background of another chat ends, then its user writes.
+  const other = randomUUID(), before = wait(other, '<task-notification>\n<summary>', theirs)
+  await settle()
+  const second = wait(other, 'hello', theirs)
+  assert.equal(await before, undefined)
+  assert.equal((await waiting()).length, 2)
+  await writeFile(join(sessions, file.replace(/wait$/, 'wake')), JSON.stringify({ id: randomUUID(), text }))
+  assert.equal(await first, text)
+  // After /clear the program has a new chat that Pinbase does not know yet.
+  assert.equal(await wait(randomUUID(), undefined, theirs, 'SessionStart'), undefined)
+  assert.equal(await second, undefined)
+  assert.deepEqual(await waiting(), [file])
 })
 
 test('each connection asks once what the server calls its tools and prefers the new names', async () => {

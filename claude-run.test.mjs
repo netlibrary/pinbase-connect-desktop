@@ -76,6 +76,9 @@ test('Verbote aus dem Projekt gelten weiter, alles andere daraus nicht', async t
   assert.deepEqual(await projectRules(folder), {
     deny:[...deny.slice(0, 6), `Read(${root}f/**)`, `Edit(${root}g)`, 'WebFetch'], ask:[`Write(${root}h)`]})
   assert.deepEqual(await projectRules(join(folder, 'fehlt')), none)
+  const other = project(t, {'settings.json':{permissions:{deny:['Read(/b)'], ask:['Bash']}}})
+  const [one, two, both] = await Promise.all([projectRules(folder), projectRules(other), projectRules(folder, other)])
+  assert.deepEqual(both, {deny:[...one.deny, ...two.deny], ask:[...one.ask, 'Bash']})
   assert.deepEqual(await projectRules(project(t, {'settings.json':' \n', 'settings.local.json':{model:'x'}})), none)
 })
 

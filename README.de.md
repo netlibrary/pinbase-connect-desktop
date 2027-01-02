@@ -71,7 +71,7 @@ In verschiedenen Ordnern arbeiten beide Agenten gleichzeitig. Im selben Ordner w
 2. Prüfe, was Desktop ergänzen möchte. Wähle **Im Browser freigeben** und bestätige in Pinbase die gewünschten Projekte. Windows schützt den Zugang für dein Benutzerkonto. Du musst keinen Schlüssel kopieren.
 3. Gib unter **Ordner** den passenden Projektordner für Claude Code frei, falls das noch fehlt. Öffne dort einen neuen Claude-Code-Chat. Mit der ersten Nachricht lädt Pinbase die Regeln. Beim Fortsetzen bleibt es dieselbe Sitzung.
 
-Desktop trägt den MCP-Server `pinbase-agents` und drei Hooks in dein Claude-Profil ein. Die Hooks melden unter anderem den Rechner, den freigegebenen Ordner und den Zeitpunkt des letzten Kontakts. Sie übertragen keine Eingaben oder Chatverläufe. Die Freigabe im Browser regelt den Projektzugriff. Deine Ordnerrechte bleiben gleich.
+Desktop trägt den MCP-Server `pinbase-agents` und fünf Hooks in dein Claude-Profil ein. Drei davon melden unter anderem den Rechner, den freigegebenen Ordner und den Zeitpunkt des letzten Kontakts. Die beiden anderen warten neben einem offenen Chat und wecken ihn, wenn er in der Abstimmung gefragt ist. Eine ältere Einrichtung bekommt sie mit dem Update einmal dazu. Die Hooks übertragen keine Eingaben oder Chatverläufe. Die Freigabe im Browser regelt den Projektzugriff. Deine Ordnerrechte bleiben gleich.
 
 Ist Pinbase schon eingerichtet, prüfe in Claude Code mit `/mcp` und `/hooks` die vorhandenen Einträge. Desktop überschreibt sie nicht. Über **Pinbase-Zugang verwalten** → **Zugang und Hooks entfernen** widerrufst du den von Desktop angelegten Zugang. Andere und nachträglich bearbeitete Einträge bleiben erhalten.
 
@@ -112,6 +112,21 @@ Für neue Aufträge merkt sich die Windows-App im Benutzerprofil, welcher lokale
 Eine Antwort kann nach einem Neustart im selben Chat ankommen, wenn Pinbase Desktop wieder läuft und der ursprüngliche Chat unter demselben Benutzer im freigegebenen Ordner verfügbar ist. Fehlt die Zuordnung, etwa bei Aufträgen aus älteren Versionen, entscheidest du in Pinbase Agents über eine Übergabe an einen neuen Chat.
 
 Ab Version 1.9.2 kannst du einen Chat bitten, eine Aufgabe an ein anderes Werkzeug oder einen anderen Rechner im selben Projekt abzugeben. Der Agent schlägt sie in Pinbase vor. Sie startet erst, wenn du sie dort sendest.
+
+## Abstimmung im vorhandenen Chat
+
+Wird ein Agent in der Abstimmung eines Projekts gefragt, antwortet der Chat, in dem du mit diesem Werkzeug zuletzt am Projekt gearbeitet hast. Das gilt auch, wenn seine Fragen und Ergebnisse direkt im Chat stehen. Pinbase Desktop gibt ihm dafür eine kurze Zeile, die mit „Pinbase ·“ beginnt. Der Chat liest die Nachrichten selbst und antwortet mit deinem eigenen Zugang zu Pinbase. Gerufen werden nur Chats in Ordnern, die du am PC für dieses Werkzeug freigegeben hast.
+
+- **Codex, Chat offen:** Codex holt die Zeile nach einigen Sekunden ab oder sobald die laufende Antwort fertig ist. Hast du die letzte Antwort abgebrochen, erst nach deiner nächsten Nachricht.
+- **Codex, Chat geschlossen:** Pinbase Desktop setzt ihn mit seinen eigenen Rechten fort. Rückfragen nach weiteren Rechten lehnt es ab.
+- **Claude Code, Chat offen:** Ein Hook weckt ihn sofort, auch wenn im selben Ordner mehrere Chats offen sind. Claude Code fragt dich dort, ob es `messages_read` und `message_send` benutzen darf, solange du beides nicht dauerhaft erlaubt hast. Pinbase ändert diese Erlaubnis nicht.
+- **Claude Code, Chat geschlossen:** Pinbase Desktop setzt ihn fort. Er kann dabei nur lesen und in der Abstimmung antworten.
+
+Lässt sich der Chat nicht erreichen, antwortet der letzte Chat, den Pinbase selbst führt, sonst ein neuer. Für beide gelten die Rechte, die du für den Ordner gewählt hast.
+
+Einen Chat, den Pinbase selbst begonnen hat, setzt Pinbase Desktop nicht fort, solange du ihn in Codex oder Claude Code nur offen hast. Die Zustellung schlägt dann fehl. Schließe den Chat und stelle sie in Pinbase neu zu, oder schreib selbst darin weiter.
+
+Damit Pinbase Desktop den Chat findet, merken sich die Hooks von Pinbase auf diesem Rechner seine Kennung, seine Ordner, sein Programm und den Ort seines Verlaufs. Das steht in `~/.pinbase/agents/sessions` oder bei der Einrichtung von Claude Code und wird nicht gesendet. An Pinbase geht nur, ob der Chat erreicht wurde und wie er heißt, falls er einen Namen hat.
 
 ## Hooks anzeigen und verwalten (Windows)
 

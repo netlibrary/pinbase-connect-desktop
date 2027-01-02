@@ -5,9 +5,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual as same } from 'node:util'
 import { formerName, hookFile, memoryUrl, serverName, serverNames } from './pinbase.mjs'
-import { commit, edit, groupsOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
+import { commit, edit, groupsOf, hooksOf, insert, member, readJsonTarget, readTarget, scan } from './hook-file.mjs'
 import { grantStore, revoke, signIn } from './claude-access.mjs'
-import { checkProject, connection } from './pinbase-claude-link.mjs'
+import { checkProject, connection, waitOption } from './pinbase-claude-link.mjs'
 
 const events = ['SessionStart', 'UserPromptSubmit', 'PostToolUse']
 const modules = ['pinbase-claude-link.mjs', 'claude-access.mjs', 'pinbase.mjs', 'mcp-bridge.mjs']
@@ -31,9 +31,22 @@ const parse = text => {
   throw Error('damaged')
 }
 
-function command(info, dir, mode) {
-  return { command: info.node, args: [join(dir, modules[0]), mode] }
+function command(info, dir, ...mode) {
+  return { command: info.node, args: [join(dir, modules[0]), ...mode] }
 }
+
+/** The folder with the setups of Claude Code, each in one of its own */
+export const claudeSetups = root => join(root, 'claude-code')
+
+/** The entries that report a chat to Pinbase, as [event, group] */
+const reporting = (info, dir) => events.map(event => [event, { hooks: [{ type: 'command', ...command(info, dir, '--hook'), timeout: 15,
+  ...(event === 'PostToolUse' ? { async: true } : {}) }] }])
+/**
+ * The entries that wait beside an open chat and wake it when Pinbase calls: from its opening on and again after every
+ * input. An earlier setup gets them with an update, see refresh.
+ */
+const waiting = (info, dir) => ['SessionStart', 'UserPromptSubmit'].map(event => [event, { hooks: [{ type: 'command',
+  ...command(info, dir, '--hook', waitOption), asyncRewake: true, timeout: 604800 }] }])
 
 // Keep every unrelated setting byte-for-byte, including entries edited since setup.
 function serverPlan(text, desired, remove) {
@@ -72,27 +85,46 @@ function renamed(text, desired) {
   return next
 }
 
-function hooksPlan(target, cmd, remove) {
+/** Where an entry of this setup stands, or -1 if the user has changed, doubled or removed it */
+function placeOf(hooks, [event, group]) {
+  const matches = groupsOf(hooks, event).flatMap((g, i) => same(g, group) ? [i] : [])
+  return matches.length === 1 ? matches[0] : -1
+}
+
+/** Adds the entries of this setup or takes them out again. found: those it has found and removed */
+function hooksPlan(target, entries, remove) {
   const data = parse(target.text)
   if (!remove && (data.disableAllHooks || data.allowManagedHooksOnly)) throw Error('disabled')
   const node = member(scan(target.text), 'hooks')
-  let text = target.text, found = 0
   for (const event of events) {
-    const groups = groupsOf(target.hooks, event)
     if (node) member(node, event)
-    const group = { hooks: [{ type: 'command', ...cmd, timeout: 15, ...(event === 'PostToolUse' ? { async: true } : {}) }] }
+    if (!remove && groupsOf(target.hooks, event).some(g => g.hooks.some(linked))) throw Error('conflict')
+  }
+  let text = target.text
+  const found = []
+  for (const entry of entries) {
+    const [event, group] = entry
     if (!remove) {
-      if (groups.some(g => g.hooks.some(linked))) throw Error('conflict')
       text = edit(text, event, null, group, 'claude')
-    } else {
-      const matches = groups.flatMap((g, i) => same(g, group) ? [i] : [])
-      if (matches.length === 1) {
-        text = edit(text, event, matches[0], null, 'claude')
-        found++
-      }
+      continue
     }
+    const at = placeOf(hooksOf(text, 'claude').hooks, entry)
+    if (at < 0) continue
+    text = edit(text, event, at, null, 'claude')
+    found.push(entry)
   }
   return { text, found }
+}
+
+/** The settings with the waiting entries. Undefined if the reporting ones are not all there any more: then the user wants none of them. */
+function withWaiting(target, info, dir) {
+  if (!reporting(info, dir).every(entry => placeOf(target.hooks, entry) >= 0)) return
+  let { text } = target
+  for (const [event, group] of waiting(info, dir)) {
+    const there = groupsOf(target.hooks, event).some(g => g.hooks.some(h => linked(h) && h.args?.includes(waitOption)))
+    if (!there) text = edit(text, event, null, group, 'claude')
+  }
+  return text
 }
 
 function profileOf({ home = homedir(), env = process.env } = {}) {
@@ -108,7 +140,7 @@ async function location(path) {
 }
 
 export async function inspect({ root, home = homedir(), env = process.env, node = process.execPath, anchor }) {
-  const base = join(root, 'claude-code')
+  const base = claudeSetups(root)
   const file = join(base, 'setup.json')
   const { settingsDir, user, profile } = profileOf({ home, env })
   await location(root)
@@ -124,9 +156,11 @@ export async function inspect({ root, home = homedir(), env = process.env, node 
   const hooks = await readTarget('claude', env, home)
   const mcp = await readJsonTarget(user)
   const nextUser = serverPlan(mcp.text, serverOf(info, dir), installed)
-  const nextHooks = hooksPlan(hooks, command(info, dir, '--hook'), installed)
+  const reports = reporting(info, dir), entries = [...reports, ...waiting(info, dir)]
+  const nextHooks = hooksPlan(hooks, entries, installed)
+  const expected = info.waiting ? entries : reports
   const revision = digest(JSON.stringify([manifest.text, hooks.text, mcp.text, profile, anchor, node]))
-  const complete = installed && nextUser !== mcp.text && nextHooks.found === events.length &&
+  const complete = installed && nextUser !== mcp.text && expected.every(entry => nextHooks.found.includes(entry)) &&
     info.anchor === anchor && (await Promise.all([...modules, 'access.bin'].map(name =>
       lstat(join(dir, name)).then(s => s.isFile() && s.nlink === 1, () => false)))).every(Boolean)
   return { info, dir, manifest, installed, complete, revision, changes: [[mcp, nextUser], [hooks, nextHooks.text]] }
@@ -161,10 +195,10 @@ const later = (a, b) => typeof a === 'string' && a.localeCompare(b, 'en', { nume
 /**
  * Brings the copies of an earlier version up to date, all of them or none. 'edited' means that one of them is not
  * as Pinbase Desktop left it, 'known' that the user has already been told so. In the settings of Claude Code only the
- * name of our own server changes.
+ * name of our own server changes, and an earlier setup gets the waiting hooks once. If the user removes them, they stay away.
  */
 export async function refresh(root, version, where) {
-  const base = join(root, 'claude-code')
+  const base = claudeSetups(root)
   const manifest = await readJsonTarget(join(base, 'setup.json'))
   if (!manifest.bytes) return
   const info = parse(manifest.text)
@@ -189,18 +223,27 @@ export async function refresh(root, version, where) {
     if (now !== next) changes.push([target, text])
   }
   // Noted first: wherever this ends, the next start knows both states as its own.
-  const note = JSON.stringify({ ...info, version, files })
+  const noted = { ...info, version, files }
+  const note = JSON.stringify(noted)
   if (note !== manifest.text) await commit(manifest, note)
   // The copies name the server to the agent, so its entry changes first.
   const { user, profile } = profileOf(where)
+  let waits
   if (info.profile === profile) {
     const target = await readJsonTarget(user)
     const text = renamed(target.text, serverOf(info, dir))
     if (text !== target.text) changes.unshift([target, text])
+    if (!info.waiting) {
+      // Only the new copies know how to wait, so the entries come last. Settings that cannot be read do not hold them up.
+      const { home = homedir(), env = process.env } = where ?? {}
+      const hooks = await readTarget('claude', env, home).catch(() => {})
+      waits = hooks && withWaiting(hooks, info, dir)
+      if (waits && waits !== hooks.text) changes.push([hooks, waits])
+    }
   }
-  if (!changes.length) return
-  await writeChanges(changes)
-  return 'updated'
+  if (changes.length) await writeChanges(changes)
+  if (waits) await commit(await readJsonTarget(manifest.file), JSON.stringify({ ...noted, waiting: true }))
+  return changes.length ? 'updated' : undefined
 }
 
 async function tidy(dir) {
@@ -210,7 +253,7 @@ async function tidy(dir) {
   if (await lstat(sessions).then(s => s.isDirectory() && !s.isSymbolicLink(), missing)) {
     await location(sessions)
     for (const name of await readdir(sessions))
-      if (/^[a-f0-9]{64}\.json$/.test(name)) await unlink(join(sessions, name)).catch(missing)
+      if (/^[a-f0-9]{64}\.(?:json|wait|wake)$/.test(name)) await unlink(join(sessions, name)).catch(missing)
     await rmdir(sessions).catch(e => { if (!['ENOENT', 'ENOTEMPTY'].includes(e.code)) throw e })
   }
   await rmdir(dir).catch(e => { if (!['ENOENT', 'ENOTEMPTY'].includes(e.code)) throw e })
@@ -251,7 +294,7 @@ export async function install(options, revision, open, signal, deps = {}) {
     for (const file of modules)
       await copyFile(new URL('./' + file, import.meta.url), join(plan.dir, file), constants.COPYFILE_EXCL)
     const files = Object.fromEntries(await Promise.all(modules.map(async name => [name, [digest(await shipped(name))]])))
-    await commit(plan.manifest, JSON.stringify({ ...plan.info, version: deps.version, files }))
+    await commit(plan.manifest, JSON.stringify({ ...plan.info, version: deps.version, files, waiting: true }))
     registered = true
     await vault.install({ ...plan.info, grant })
     saved = true

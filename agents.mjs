@@ -30,18 +30,21 @@ function reason(error, agent) {
  * undefined for nothing, null for wait. usable(slot) is the same question for an idle process without asking anyone.
  * While an agent works, every report carries what it is doing. If that changes, one more report follows, see follow().
  * holds() tells whether Pinbase knows a slot that takes nothing because its folder is in use.
+ * calls(slot, changed) calls the chats of the user in this workspace, see chat-calls.mjs. Meanwhile its agent counts as working.
  */
-export function agentSlots({ anchor, machine, launch, verify, blocked, usable, permits, holds, stopping, onProblem, fetcher, live }) {
+export function agentSlots({ anchor, machine, launch, verify, blocked, usable, permits, holds, stopping, onProblem, fetcher, live, calls }) {
   const slots = new Map()
   let closed = false, count = 0, turns = 0
   // The last access of this computer, the timer and the time of the last report that only told a change
   let access, timer, extra = -Infinity
   const owns = s => !closed && slots.get(s.slot.grant) === s && permits(s.slot)
-  const working = s => !!s.client?.busy && !s.client.offline
-  const unreported = s => !!(s.interrupted || s.local?.failed || s.client?.endedVersion)
-  const moved = s => !s.running && owns(s) && working(s) && !!s.local?.reports && !!s.client.activity && s.client.activity.now !== s.word
+  const working = s => !!s.client?.busy && !s.client.offline || !!s.calls?.busy
+  const unreported = s => !!(s.interrupted || s.local?.failed || s.client?.endedVersion || s.calls?.called)
+  const moved = s => !s.running && owns(s) && working(s) && !!s.local?.reports && !!s.client?.activity && s.client.activity.now !== s.word
   const peersOf = s => [...slots.values()].filter(q => q !== s && sameFolder(q.slot.folder, s.slot.folder))
   const wake = s => live.wake?.(s.slot.grant)
+  // Who shares the folder may have waited for it.
+  const wakeAll = s => { for (const q of [s, ...peersOf(s)]) wake(q) }
 
   function drop(s) {
     const {client} = s
@@ -59,6 +62,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
   /** Without a grant or an approval even running work ends at once. */
   function end(s) {
     drop(s)
+    s.calls?.stop()
     s.interrupted = s.problem = undefined
   }
   function localOf(s) {
@@ -73,6 +77,9 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
   /** Gets the agent of a slot ready. undefined: it can take work, null: wait, otherwise the problem. */
   async function prepare(s) {
     const {slot} = s
+    // Codex keeps the chats it has worked in to itself until it ends. Only then the user can open them. Pinbase knows the
+    // chat of every task, so a new process continues it.
+    if (s.client?.holdsChat && s.routes && !s.client.busy && !unreported(s)) drop(s)
     await verify(slot.folder)
     // Who still works keeps reporting and gets nothing new.
     if (!s.client?.busy) {
@@ -88,7 +95,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
         client.close()
         return null
       }
-      client.onSettled?.(() => { for (const q of [s, ...peersOf(s)]) wake(q) })
+      client.onSettled?.(() => wakeAll(s))
       client.onActivity?.(follow)
       s.client = client
     }
@@ -107,7 +114,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     const peers = peersOf(s)
     // A result can still go out after its process is gone.
     const client = s.client ?? {busy:true}
-    const idle = ready && !client.busy && !client.offline
+    const idle = ready && !client.busy && !client.offline && !s.calls?.busy
     if (idle && !stopping()) {
       // Whoever worked here last lets the others ask first.
       await within(Promise.all(peers.filter(q => !q.problem && (q.turn - s.turn || q.nr - s.nr) < 0).map(q => q.asked)))
@@ -135,7 +142,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
         // receive hands the task over in this very step. From then on the agent itself is busy.
         queueMicrotask(asked)
         return owns(s) && s.client === client && !stopping()
-      }, s.routes, () => wake(s))
+      }, s.routes, () => wake(s), s.calls)
     } finally {
       asked()
       if (first && !working(s)) for (const q of peers) if (q.held) wake(q)
@@ -227,7 +234,11 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
         slots.delete(grant)
         end(s)
       }
-      for (const slot of list) if (!slots.has(slot.grant)) slots.set(slot.grant, {slot, nr:++count, turn:0})
+      for (const slot of list) if (!slots.has(slot.grant)) {
+        const s = {slot, nr:++count, turn:0}
+        s.calls = calls?.(slot, () => wakeAll(s))
+        slots.set(slot.grant, s)
+      }
       enforce()
       for (const s of slots.values()) {
         if (s.client && (s.client.offline ? !s.running : !s.client.busy && !usable(s.slot))) retire(s)
@@ -248,7 +259,10 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     close() {
       closed = true
       clearTimeout(timer)
-      for (const s of slots.values()) s.client?.close()
+      for (const s of slots.values()) {
+        s.client?.close()
+        s.calls?.stop()
+      }
     }
   }
 }

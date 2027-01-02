@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
 import { runActivity } from './activity.mjs'
+import { isChatOpen } from './chat-states.mjs'
 import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
 import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
 import { computerUrl, isTool, memoryUrl, serverName, serverNames, taskTools, toolNames } from './pinbase.mjs'
@@ -16,8 +17,8 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 export const pairing = (connectionId, token) =>
   createHash('sha256').update(connectionId + ':' + token).digest('hex').slice(0, 20)
 
-/** Name eines neuen Chats, nur für die Anzeige. Er enthält den Projektnamen und steht deshalb nie im Auftrag. */
-const chatTitle = title => typeof title === 'string' ? title.replace(/[\p{C}\s]+/gu,' ').trim().slice(0,120) : ''
+/** Name eines Chats, nur für die Anzeige. Er kann den Projektnamen enthalten und steht deshalb nie im Auftrag. */
+export const chatTitle = title => typeof title === 'string' ? title.replace(/[\p{C}\s]+/gu,' ').trim().slice(0,120) : ''
 
 export function delivery(data, projectId) {
   if (!uuid(projectId) || data?.projectId !== projectId || !uuid(data.id) || !uuid(data.version)
@@ -42,7 +43,7 @@ export function windowsClaude(home, path, isFile = file => statSync(file, { thro
 }
 
 /** Programm für Claude Code. Wirft „claude“, solange es fehlt. */
-function findClaude() {
+export function findClaude() {
   const path = process.env.PATH || ''
   if (process.platform === 'win32') return windowsClaude(homedir(), path)
   for (const dir of path.split(delimiter)) {
@@ -105,7 +106,7 @@ export const claudeState = claudeReadiness()
 const claudeProblems = { missing: 'claude_missing', old: 'claude_old', login: 'claude_login', failed: 'claude' }
 
 // So heißt Pinbase in Claude Code nach der üblichen Einrichtung: als Connector aus claude.ai oder als eigener Eintrag.
-const usualServers = ['claude.ai Pinbase', 'claude.ai Pinbase Agents', 'Pinbase', ...serverNames]
+export const usualServers = ['claude.ai Pinbase', 'claude.ai Pinbase Agents', 'Pinbase', ...serverNames]
 
 /** Namen der Server unter der Adresse von Pinbase aus der Ausgabe von „claude mcp list“ */
 export const pinbaseNames = (list, address = memoryUrl) => list.split(/\r?\n/).flatMap(line => {
@@ -150,13 +151,16 @@ export async function projectEntry(folder, dir = process.env.CLAUDE_CONFIG_DIR |
   return false
 }
 
-/** Nur diese beiden Werkzeuge braucht ein Auftrag für Pinbase, unter jedem ihrer Namen. Alles andere bleibt bei den Regeln des Nutzers. */
-export function pinbaseTools(servers) {
+/**
+ * Die Werkzeuge von Pinbase unter jedem Namen, den Claude Code für sie kennt. Ohne Angabe sind es die beiden, die ein Auftrag
+ * braucht. Alles andere bleibt bei den Regeln des Nutzers.
+ */
+export function pinbaseTools(servers, tools = taskTools) {
   return servers.flatMap(name => {
     // Dieselbe Umschreibung wie in Claude Code. Bei Connectoren aus claude.ai fasst es Unterstriche zusammen.
     let id = name.replace(/[^a-zA-Z0-9_-]/g, '_')
     if (name.startsWith('claude.ai ')) id = id.replace(/_+/g, '_').replace(/^_|_$/g, '')
-    return taskTools.map(tool => `mcp__${id}__${tool}`)
+    return tools.map(tool => `mcp__${id}__${tool}`)
   })
 }
 
@@ -219,12 +223,14 @@ export function readRun(stream, see) {
 
 /**
  * runs merkt sich laufende Prozesse, damit sie nach einem Absturz von Pinbase Desktop nicht weiterarbeiten.
- * app is set by the Windows app: {mode, access, grant, starter, names}. mode() returns what the user allows in this folder right
+ * app is set by the Windows app: {mode, access, grant, starter, names, setups}. mode() returns what the user allows in this folder right
  * now, "read" or "edit". For access and grant see desktopArguments. starter is a program that ends everything Claude Code
- * has started together with it, see windows/Job.cs. names() asks Pinbase what it calls its tools, see toolNames.
+ * has started together with it, see windows/Job.cs. names() asks Pinbase what it calls its tools, see toolNames. isOpen(chat) says
+ * whether the user has a chat open, see chat-states.mjs.
  */
 export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, stop = stopTree, app, state = claudeState,
-  servers = launch === spawn ? pinbaseServers : () => [], entry = launch === spawn ? projectEntry : () => false, now = Date.now } = {}) {
+  servers = launch === spawn ? pinbaseServers : () => [], entry = launch === spawn ? projectEntry : () => false,
+  isOpen = launch === spawn ? chat => isChatOpen(chat, app?.setups) : () => false, now = Date.now } = {}) {
   let child, settled, moved, watch, run, current, halt, names, starting, mode, lookedUp = -Infinity, told = false
   const closing = new AbortController()
   const ended = []
@@ -296,12 +302,16 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
         }
         rules = await projectRules(cwd)
         tools = await app?.names?.().catch(() => {})
+        // Two programs in one chat lose messages. The user can deliver it again when the chat is closed.
+        if (input.reply && await isOpen(session)) throw new Error('open')
       } finally { starting = false }
       if (closing.signal.aborted) throw new Error('unavailable')
       mode = app?.mode()
       const args = ['-p', '--output-format', 'stream-json', '--verbose',
         ...(app ? desktopArguments({...app, mode}, rules) : terminalArguments(rules)),
         '--allowedTools', pinbaseTools(app ? [serverName] : names?.length ? names : usualServers).join(','),
+        // The user finds the new chat under this name. Older versions from the terminal may not know the option.
+        ...(app && !input.reply && input.title ? ['--name=' + input.title] : []),
         input.reply ? '--resume' : '--session-id', session]
       route?.remember(session)
       const started = born(() => launch(app?.starter ?? executable, app?.starter ? ['--run', executable, ...args] : args,
@@ -345,7 +355,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
   }
 }
 
-export async function receive(client, local, token, fetcher = fetch, allowed = () => true, routes, wake) {
+/** calls ruft Chats des Nutzers, siehe chat-calls.mjs. Ohne calls erfährt Pinbase, dass das hier nicht geht. */
+export async function receive(client, local, token, fetcher = fetch, allowed = () => true, routes, wake, calls) {
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
   const failure = local.failed ? local.failure : client.endedFailure
@@ -358,23 +369,27 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
   }
   // Nur ein Server, der gerade antwortet und Meldungen kennt, bekommt bei einem Wechsel einen zusätzlichen Abruf.
   delete local.reports
+  // Ein beendeter Prozess meldet noch sein letztes Ergebnis, bekommt aber keinen Auftrag mehr.
+  const busy = client.busy || (client.offline ?? false) || !!local.occupied || !!calls?.busy
+  const called = calls?.called
   const response = await fetcher(computerUrl, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ projectId, connectionId, machine, folder, tool, anchor, grant,
-      // Ein beendeter Prozess meldet noch sein letztes Ergebnis, bekommt aber keinen Auftrag mehr.
-      busy: client.busy || (client.offline ?? false) || !!local.occupied,
+      busy,
       // Free, but another agent works in the same folder right now.
       ...(local.hold ? { hold: true } : {}),
       // labels: Mit einem Auftrag sollen auch seine Art und der Name des Chats kommen.
-      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity, labels: true })
+      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity, labels: true,
+      ...(calls ? { calls: true, ...(called ? { called } : {}) } : {}) })
   })
   if (response.status === 401) return false
   if (!response.ok) throw new Error('offline')
-  const { task, keep, stop, activity:reports } = await response.json()
+  const { task, keep, stop, activity:reports, call } = await response.json()
   if (reports === true) local.reports = true
   if (known) local.known = known
   if (failed) client.acknowledgeEnd?.(failed)
+  if (called) calls.reported(called.id)
   if (uuid(stop)) client.stop?.(stop)
   delete local.failed
   delete local.failure
@@ -398,7 +413,7 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
       console.error('Pinbase Agent Connector · start failed. Check your agent and task.')
     }
     wake?.()
-  }
+  } else if (call && calls && !busy && !local.hold && allowed()) calls.start(call)
   return true
 }
 
