@@ -269,6 +269,38 @@ test('eine Aufgabe für einen anderen Rechner nur mit Ziel und ohne fremde Felde
   }
 })
 
+test('endet Codex ohne Antwort in Pinbase, zählen seine letzten Worte', async t => {
+  const run = async (items, status = 'completed', more = {}) => {
+    const turn = {id:active.turnId, status}
+    const mock=`
+      const send = x => console.log(JSON.stringify(x))
+      require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+        const {id,method}=JSON.parse(line)
+        if(method==='initialize')send({id,result:{}})
+        if(method==='mcpServerStatus/list')send({id,result:{data:[]}})
+        if(method==='thread/start')send({id,result:{thread:{id:${JSON.stringify(active.threadId)},status:{type:'idle'}}}})
+        if(method==='turn/start')process.stdout.write([{id,result:{turn:{id:${JSON.stringify(active.turnId)},status:'inProgress'}}},
+          ...${JSON.stringify(items.map(item => ({method:'item/completed',params:{threadId:active.threadId,turnId:active.turnId,item}})))},
+          {method:'turn/completed',params:{turn:${JSON.stringify(turn)}}}].map(x=>JSON.stringify(x)+'\\n').join(''))
+      })`
+    const client=await connectCodex(process.cwd(),process.execPath,['-e',mock],projectId)
+    t.after(()=>client.close())
+    const over = new Promise(resolve => client.onSettled(resolve))
+    await client.dispatch({...active.input,...more,version:randomUUID()})
+    if(client.busy)await over
+    return client.endedReport
+  }
+  const said = text => ({type:'agentMessage',id:randomUUID(),text})
+  const called = (action, more) => ({type:'mcpToolCall',id:randomUUID(),server:'pinbase-agents',tool:'task',status:'completed',arguments:{action},...more})
+  assert.deepEqual(await run([said('Ich sehe nach.'),called('claim'),said(' Fertig. ')]),{answer:'Fertig.'})
+  assert.deepEqual(await run([called('finish',{status:'failed'}),said('Fertig.')]),{answer:'Fertig.'})
+  for (const action of ['finish','ask']) assert.equal(await run([called(action),said('Gesendet')]),undefined)
+  assert.equal(await run([said('Halb')],'failed'),undefined)
+  assert.equal(await run([said('Ich teste jetzt.'),{type:'commandExecution',id:'c',status:'completed'}]),undefined)
+  assert.equal(await run([said('Fertig.')],'completed',{discussion:true}),undefined)
+  assert.equal(await run([]),undefined)
+})
+
 test('Codex bekommt die Werkzeugnamen, die der Server nennt, und der erste Aufruf gilt auch direkt mit der Antwort auf den Start',async t=>{
   const args = {project:projectId, role:active.input.roleId, client_session:active.threadId}
   const run = async (names, called) => {

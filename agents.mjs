@@ -56,7 +56,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
     const {client, local} = s
     const version = local.failed ?? client.endedVersion
     if (version) s.interrupted = {version, failure:local.failed ? local.failure : client.endedFailure,
-      changes:local.failed ? local.changes : client.endedChanges}
+      changes:local.failed ? local.changes : client.endedChanges, report:local.failed ? local.report : client.endedReport}
     drop(s)
   }
   /** Without a grant or an approval even running work ends at once. */
@@ -126,6 +126,7 @@ export function agentSlots({ anchor, machine, launch, verify, blocked, usable, p
       local.failed = s.interrupted.version
       local.failure = s.interrupted.failure
       local.changes = s.interrupted.changes
+      local.report = s.interrupted.report
       s.interrupted = undefined
     }
     // A server that does not know hold would hand out a task. It only sees an agent at work.

@@ -207,8 +207,9 @@ test('eine Ablehnung wird gemeldet, Antworttext und Befehle verlassen den Rechne
     children.push({child, args})
     return child
   }, {servers:async () => found.shift()})
+  const order = {}
   const run = async (...events) => {
-    const over = new Promise(resolve => client.onSettled(resolve)), job = {...task, id:randomUUID(), version:randomUUID(), delivery:true}
+    const over = new Promise(resolve => client.onSettled(resolve)), job = {...task, ...order, id:randomUUID(), version:randomUUID(), delivery:true}
     await client.dispatch(job)
     const {child, args} = children.at(-1)
     child.emit('exit', 0)
@@ -221,13 +222,25 @@ test('eine Ablehnung wird gemeldet, Antworttext und Befehle verlassen den Rechne
     assert.equal(client.endedReport, undefined)
     return {failure:endedFailure, report:endedReport, free:args.at(-3)}
   }
-  const first = await run(result('Vertraulich',['Bash']))
-  assert.deepEqual(first, {failure:'APPROVAL', report:{denied:['Bash'], answer:'Vertraulich'}, free:pinbaseTools(['mein']).join(',')})
+  const first = await run(result('Fertig',['Bash']))
+  assert.deepEqual(first, {failure:'APPROVAL', report:{denied:['Bash'], answer:'Fertig'}, free:pinbaseTools(['mein']).join(',')})
   assert.equal(JSON.parse(bodies[0]).failure, 'APPROVAL')
-  assert.doesNotMatch(bodies[0], /Vertraulich|geheim|Bash/)
+  // Die letzten Worte gehen hinaus, von abgelehnten Werkzeugen nur die Art.
+  assert.deepEqual([JSON.parse(bodies[0]).answer, JSON.parse(bodies[0]).denied], ['Fertig', 'COMMAND'])
+  assert.doesNotMatch(bodies[0], /geheim|Bash/)
   // Wird Pinbase selbst abgelehnt, ermittelt der nächste Lauf den Namen neu.
   assert.equal((await run(result('',['mcp__mein__memory_task']))).free, first.free)
   assert.deepEqual(await run(result('')), {failure:'UNCONFIRMED', report:{denied:[]}, free:pinbaseTools(['neu']).join(',')})
+  assert.deepEqual([JSON.parse(bodies.at(-1)).answer, JSON.parse(bodies.at(-1)).denied], [undefined, undefined])
+  // Hat Claude in Pinbase geantwortet, bleibt das letzte Wort hier. Sehr lange Antworten kürzt Pinbase sichtbar.
+  await run(use('1', 'mcp__neu__task', {action:'finish'}), answered('1'), result('Gesendet'))
+  assert.equal(JSON.parse(bodies.at(-1)).answer, undefined)
+  await run(result('x'.repeat(20_000)))
+  assert.equal(JSON.parse(bodies.at(-1)).answer.length, 5000)
+  // In der Abstimmung lesen andere mit.
+  order.discussion = true
+  await run(result('Nur für mich',['Bash']))
+  assert.deepEqual([JSON.parse(bodies.at(-1)).answer, JSON.parse(bodies.at(-1)).denied], [undefined, 'COMMAND'])
 })
 
 test('wird Pinbase Desktop beendet, während es den Namen ermittelt, startet kein Lauf mehr', async () => {

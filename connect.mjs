@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { execFile, spawn } from 'node:child_process'
 import { runActivity } from './activity.mjs'
 import { isChatOpen } from './chat-states.mjs'
-import { claudeEnv, claudeNotes, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
+import { claudeEnv, claudeNotes, deniedKind, deniedReason, desktopArguments, projectRules, terminalArguments, userOnly } from './claude-run.mjs'
 import { connectCodex, sameFolder, taskPrompt } from './codex-client.mjs'
 import { computerUrl, isTool, memoryUrl, serverName, serverNames, taskTools, toolNames } from './pinbase.mjs'
 import { born, runBook, stopTree } from './process-tree.mjs'
@@ -167,9 +167,11 @@ export function pinbaseTools(servers, tools = taskTools) {
 const taskCall = name => /^mcp__.+__/.test(name) && isTool('task', name.split('__').at(-1))
 const ownCall = new RegExp('__(?:' + taskTools.join('|') + ')$')
 const LONGEST_LINE = 16 * 1024 * 1024
+// Pinbase keeps 4000 characters of an answer and shows that the rest is missing.
+const LONGEST_ANSWER = 5000
 /**
  * Liest die Ausgabe von Claude Code mit. Behalten werden nur die letzte Antwort und die Namen abgelehnter Werkzeuge,
- * nie Befehle, Dateiinhalte oder andere Eingaben. Hat Claude in Pinbase geantwortet oder gefragt, entfällt die Antwort.
+ * nie Befehle, Dateiinhalte oder andere Eingaben. Hat Claude in Pinbase geantwortet oder gefragt, entfällt die letzte Antwort.
  * login heißt, dass die Anmeldung bei Claude nicht mehr gilt. see(event) bekommt jedes Ereignis, siehe activity.mjs.
  */
 export function readRun(stream, see) {
@@ -259,7 +261,7 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
     get activity() { return child && current ? {run:current, now:watch.now, ...watch.changes} : undefined },
     get endedChanges() { return ended[0]?.changes },
     onActivity(callback) { moved = callback },
-    /** Was Claude am Ende sagte, falls in Pinbase nichts ankam, und welche Werkzeuge abgelehnt wurden. Verlässt den Rechner nicht. */
+    /** Was Claude am Ende sagte, falls in Pinbase nichts ankam, und welche Werkzeuge abgelehnt wurden. Was davon hinausgeht, steht bei ending. */
     get endedReport() { return ended[0]?.report },
     acknowledgeEnd(version) { if (ended[0]?.version === version) ended.shift() },
     onSettled(callback) { settled = callback },
@@ -330,6 +332,8 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
           child = null
           runs?.drop(run)
           const {report} = output
+          // In der Abstimmung lesen auch andere mit. Dort steht nur, was Claude selbst über Pinbase schreibt.
+          if (input.discussion) delete report.answer
           // Heißt Pinbase inzwischen anders, fragt der nächste Lauf neu nach.
           if (report.denied.some(name => ownCall.test(name))) names = undefined
           if (report.login) state.refused()
@@ -355,12 +359,21 @@ export function claudeClient(cwd, launch = spawn, { runs, find = findClaude, sto
   }
 }
 
+/**
+ * What Pinbase gets to know about the end of a run besides its cause: the last words of the agent if it did not answer in
+ * Pinbase, and the kind of what was denied. Without this the user would wait for an answer that is there.
+ */
+function ending({ answer, denied = [] } = {}) {
+  return { answer: answer?.slice(0, LONGEST_ANSWER), denied: deniedKind(denied) }
+}
+
 /** calls ruft Chats des Nutzers, siehe chat-calls.mjs. Ohne calls erfährt Pinbase, dass das hier nicht geht. */
 export async function receive(client, local, token, fetcher = fetch, allowed = () => true, routes, wake, calls) {
   const { projectId, connectionId, machine, folder, tool, anchor, grant } = local
   const failed = local.failed ?? client.endedVersion
   const failure = local.failed ? local.failure : client.endedFailure
-  // Ein beendeter Lauf nennt noch einmal alle Dateien, aber kein Wort mehr.
+  const end = failed ? ending(local.failed ? local.report : client.endedReport) : {}
+  // Ein beendeter Lauf nennt noch einmal alle Dateien, aber nicht mehr, was er gerade tut.
   const activity = failed ? {run:failed, ...(local.failed ? local.changes : client.endedChanges)} : client.activity
   const known = activity?.files && JSON.stringify([activity.run, activity.files, activity.total])
   if (!failed && known && known === local.known) {
@@ -380,7 +393,7 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
       // Free, but another agent works in the same folder right now.
       ...(local.hold ? { hold: true } : {}),
       // labels: Mit einem Auftrag sollen auch seine Art und der Name des Chats kommen.
-      receiving: client.receiving, bindings:routes?.bindings, failed, failure, activity, labels: true,
+      receiving: client.receiving, bindings:routes?.bindings, failed, failure, ...end, activity, labels: true,
       ...(calls ? { calls: true, ...(called ? { called } : {}) } : {}) })
   })
   if (response.status === 401) return false
@@ -394,6 +407,7 @@ export async function receive(client, local, token, fetcher = fetch, allowed = (
   delete local.failed
   delete local.failure
   delete local.changes
+  delete local.report
   if (!task && routes && keep !== undefined) routes.keep(keep)
   if (task) {
     const input = delivery(task, projectId)

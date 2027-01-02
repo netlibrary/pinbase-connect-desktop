@@ -10,9 +10,14 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { agentAccess } from './agent-access.mjs'
-import { claudeEnv, desktopArguments, projectRules, terminalArguments } from './claude-run.mjs'
+import { claudeEnv, deniedKind, desktopArguments, projectRules, terminalArguments } from './claude-run.mjs'
 import { claudeClient, claudeReadiness, pinbaseTools } from './connect.mjs'
 import { toolNames } from './pinbase.mjs'
+
+test('von abgelehnten Werkzeugen zählt nur die Art, und nur wenn es eine war', () => {
+  for (const [denied, kind] of [[['Bash'], 'COMMAND'], [['PowerShell', 'Bash'], 'COMMAND'], [['Edit', 'Write'], 'FILES'], [['WebFetch'], 'WEB'],
+    [['Bash', 'Edit'], undefined], [['mcp__x__y'], undefined], [[], undefined]]) assert.equal(deniedKind(denied), kind, String(denied))
+})
 
 const none = {deny:[], ask:[]}
 const helper = fileURLToPath(new URL('./access-helper.mjs', import.meta.url))

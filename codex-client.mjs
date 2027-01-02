@@ -207,6 +207,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
   } catch { throw Error('codex_start') }
   const pending = new Map()
   const turns = new Map()
+  // Die letzten Worte je Turn. Hat Codex in Pinbase geantwortet oder gefragt, zählen sie nicht.
+  const words = new Map()
   const permissions = new Map()
   const ended = []
   // Nur eine unverändert unbestätigte Zustellung kann der Server als fehlgeschlagen markieren.
@@ -229,7 +231,10 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     if (denied || status !== 'completed') inventory.clear()
     permissions.delete(id)
     const version = turns.get(id)?.version
-    if (version) ended.push({version, changes:watch?.changes, failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
+    const {text, replied} = words.get(id) ?? {}
+    // Kommt das Ende vor der Antwort auf den Start, folgt es gleich noch einmal.
+    if (turns.has(id)) words.delete(id)
+    if (version) ended.push({version, changes:watch?.changes, ...(text && !replied && status === 'completed' && !turns.get(id).discussion ? {report:{answer:text}} : {}), failure:denied ? 'APPROVAL' : status === 'completed' ? 'UNCONFIRMED' : 'AGENT'})
     if (!turns.delete(id)) return false
     settled?.()
     return true
@@ -298,6 +303,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     let msg
     try { msg = JSON.parse(line) } catch { return }
     watch?.codex(msg.method, msg.params)
+    if (msg.method === 'item/completed' && msg.params?.turnId) said(msg.params)
     if (msg.method === 'turn/completed') {
       if (!finish(msg.params.turn.id,msg.params.turn.status) && busy) completed.set(msg.params.turn.id,msg.params.turn.status)
       console.log('Codex · ' + msg.params.turn.status)
@@ -313,6 +319,16 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
       pending.delete(msg.id)
     }
   })
+  function said({ turnId, item }) {
+    const last = words.get(turnId) ?? {}
+    if (item?.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim()) last.text = item.text.trim()
+    else if (item?.type === 'mcpToolCall' && isTool('task', item.tool)) {
+      if (item.status === 'completed' && ['finish', 'ask'].includes(item.arguments?.action)) last.replied = true
+    // Kommt danach noch Arbeit, war es eine Zwischenmeldung.
+    } else if (['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch'].includes(item?.type)) delete last.text
+    else return
+    words.set(turnId, last)
+  }
   /** Beantwortet eine Anfrage von Codex. */
   function answer(msg) {
     const scope = permissions.get(msg.params?.turnId)
@@ -364,6 +380,8 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
     get endedVersion() { return ended[0]?.version },
     get endedFailure() { return ended[0]?.failure },
     get endedChanges() { return ended[0]?.changes },
+    /** Was Codex am Ende sagte, falls in Pinbase nichts ankam */
+    get endedReport() { return ended[0]?.report },
     /** Was der laufende Auftrag gerade tut und geändert hat. Ohne Zustellversion gibt es keine Meldung. */
     get activity() {
       const version = starting ?? [...turns.values()][0]?.version
@@ -453,7 +471,7 @@ export async function connectCodex(cwd, executable = 'codex', args = ['app-serve
         if (approvedProject && input.delivery) {
           permissions.set(turn.id, {active:true, threadId:thread.id, turnId:turn.id, input, cwd, projectId:approvedProject, ownAccess:!!env})
         }
-        turns.set(turn.id, {version:input.delivery ? input.version : null, threadId:thread.id})
+        turns.set(turn.id, {version:input.delivery ? input.version : null, threadId:thread.id, discussion:input.discussion})
         release()
         if (halt) interrupt()
         const early = completed.get(turn.id)

@@ -91,5 +91,9 @@ export function claudeNotes(mode, names = toolNames()) {
   ]
 }
 
+const kinds = { COMMAND: ['Bash', 'PowerShell'], FILES: changes, WEB: ['WebFetch', 'WebSearch'] }
+/** What was denied if it was only one kind of action. Names of tools and commands stay on this computer. */
+export const deniedKind = denied => denied.length ? Object.keys(kinds).find(kind => denied.every(tool => kinds[kind].includes(tool))) : undefined
+
 /** Why Pinbase could not confirm a task that ended normally although a tool was denied. */
 export const deniedReason = (mode, denied) => mode === 'read' && denied.some(tool => changes.includes(tool)) ? 'READ_ONLY' : 'APPROVAL'

@@ -32,8 +32,8 @@ function agent(change) {
       client.finish('AGENT')
     },
     close() { client.closed++; client.busy = false },
-    finish(failure = 'UNCONFIRMED') {
-      Object.assign(client, {busy:false, endedVersion:client.started.at(-1), endedFailure:failure})
+    finish(failure = 'UNCONFIRMED', report) {
+      Object.assign(client, {busy:false, endedVersion:client.started.at(-1), endedFailure:failure, endedReport:report})
       settled?.()
     }
   }
@@ -346,6 +346,18 @@ test('beim Beenden geht ein Ende noch einmal hinaus, auch wenn der Agent schon w
   assert.equal(await finish(), true)
   assert.deepEqual(io.asks.map(r => [r.failed, r.failure, r.busy]), Array(2).fill([task.version, 'AGENT', true]))
   assert.equal(io.device.unfinished, false)
+})
+
+test('die letzten Worte gehen auch dann hinaus, wenn der Agent schon weg ist oder das Netz fehlte', async t => {
+  t.mock.timers.enable({apis:['Date']})
+  const {io, a, finish} = await quitting()
+  let lost = 0
+  io.answer = data => { if (data.failed && !lost++) throw Error('offline') }
+  io.agents[a.grant].finish('APPROVAL', {answer:'Fertig', denied:['Bash']})
+  io.agents[a.grant].offline = true
+  io.paused = ms => { t.mock.timers.tick(ms); io.awake() }
+  assert.equal(await finish(), true)
+  assert.deepEqual(io.asks.map(r => [r.failure, r.answer, r.denied]), Array(2).fill(['APPROVAL', 'Fertig', 'COMMAND']))
 })
 
 test('beim Beenden zählt auch Trennen, und ein Ergebnis, das niemand annimmt, hält nicht auf', async t => {

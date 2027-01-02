@@ -97,7 +97,7 @@ const codexProgram = events => `${play}
     }
   })`
 
-test('beide Agenten melden im selben Takt nur das Wort und die Dateien, nie Befehl, Inhalt oder ganzen Pfad', {timeout:60_000}, async t => {
+test('beide Agenten melden im selben Takt nur das Wort und die Dateien, am Ende ihre letzte Antwort, nie Befehl, Inhalt oder ganzen Pfad', {timeout:60_000}, async t => {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'pinbase-reports-')))
   const [claude, codex] = ['claude', 'codex'].map(name => slot(name, join(base, 'ordner-' + name)))
   for (const {folder} of [claude, codex]) mkdirSync(folder)
@@ -107,7 +107,7 @@ test('beide Agenten melden im selben Takt nur das Wort und die Dateien, nie Befe
     use('a', 'Edit', {file_path:join(base, SECRET + '.txt'), old_string:SECRET, new_string:SECRET}), done('a', {originalFile:SECRET}),
     use('b', 'WebSearch', {query:SECRET}), done('b'),
     {...use('c', 'Bash', {command:`TOKEN=${SECRET} npm test`}), wait:2500}, done('c', {stdout:SECRET}),
-    {type:'result', is_error:false, result:SECRET, permission_denials:[]}]
+    {type:'result', is_error:false, result:'Fertig', permission_denials:[{tool_name:'mcp__x__' + SECRET}]}]
   const codexSays = [...recorded('codex-dialog.jsonl', codex).filter(e => /^item\//.test(e?.method)),
     {...command('item/started', 'x', `curl -H "Authorization: ${SECRET}" https://example.com/${SECRET}`), wait:2500}, command('item/completed', 'x', SECRET)]
   const clients = {
@@ -141,6 +141,8 @@ test('beide Agenten melden im selben Takt nur das Wort und die Dateien, nie Befe
     asks.slice(1).forEach((ask, i) => assert.ok(ask.at >= asks[i].over))
     assert.ok(during.length >= 2 && during.length <= 8, String(during.length))
     assert.ok(nowOf(during.slice(-2)).includes(s === claude ? 'TESTING' : 'TERMINAL'))
+    // Codex sagt in der Aufnahme nach seinem letzten Befehl nichts mehr.
+    assert.deepEqual([last.data.answer, last.data.denied], [s === claude ? 'Fertig' : undefined, undefined])
     assert.deepEqual([last.data.failed, last.data.activity.run, 'now' in last.data.activity], [runs[s.grant], runs[s.grant], false])
   }
   const files = s => io.asks.find(a => a.grant === s.grant && a.data.failed).data.activity
